@@ -6,6 +6,7 @@ pub mod arz;
 mod bytes;
 pub mod character;
 pub mod error;
+pub mod paths;
 pub mod save;
 pub mod stash;
 
