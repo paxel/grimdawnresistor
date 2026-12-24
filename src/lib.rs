@@ -10,6 +10,7 @@ pub mod game;
 pub mod item;
 pub mod paths;
 pub mod pool;
+pub mod resist;
 pub mod save;
 pub mod stash;
 
