@@ -20,9 +20,9 @@ struct Cli {
     /// The character to equip; without it the characters found are listed
     character: Option<String>,
 
-    /// What comes first: resist (resistances, then damage), damage (damage, then resistances)
-    /// or skills (levels of the character's skills, then resistances, then damage)
-    #[arg(long, default_value = "resist")]
+    /// What comes after the resistances: damage (then skills) or skills (levels of the
+    /// character's skills, then damage)
+    #[arg(long, default_value = "damage")]
     mode: String,
 
     /// The damage types of the build, e.g. fire,burn or elemental, or pets for a pet build; overrides the profile

@@ -1,8 +1,8 @@
 # grimdawnresistor
 
 `gdr` picks the best equipment for a Grim Dawn character. It reads the savegames and the game
-database, looks at everything the characters and stashes hold, and says what to swap: either
-resistances first and damage second, or the other way round.
+database, looks at everything the characters and stashes hold, and says what to swap:
+resistances always come first, then damage or the character's skills.
 
 It only reads. Nothing in the game or the savegames is changed.
 
@@ -21,8 +21,7 @@ cargo install --git https://github.com/paxel/grimdawnresistor
 ```sh
 gdr                              # list the characters found
 gdr Hero --damage fire,burn      # best set for Hero: resistances first, fire damage second
-gdr Hero --damage fire --mode damage
-gdr Hero --damage fire --mode skills   # the set that raises Hero's own skills most
+gdr Hero --damage fire --mode skills   # resistances first, Hero's own skills second
 ```
 
 The answer names, per slot, whether to keep or swap the item and where the new one lies, the
@@ -30,7 +29,7 @@ loose components to put into empty sockets, and the resistances and the damage s
 after:
 
 ```text
-Hero, level 30: resistances first, damage second; difficulty ultimate
+Hero, level 30: resistances first, damage second, skills third; difficulty ultimate
 Chosen from 4 items and 1 loose components.
 
 Slot       Do    Item                             Where
@@ -67,9 +66,8 @@ as part of it.
 
 | Option                 | Meaning                                                                      | Default                      |
 |------------------------|------------------------------------------------------------------------------|------------------------------|
-| `--mode resist`        | Resistances first, damage second                                             | yes                          |
-| `--mode damage`        | Damage first, resistances second                                             |                              |
-| `--mode skills`        | Levels of the character's skills first, then resistances, then damage        |                              |
+| `--mode damage`        | Resistances first, then damage, then the levels of the character's skills    | yes                          |
+| `--mode skills`        | Resistances first, then the levels of the character's skills, then damage    |                              |
 | `--damage fire,burn`   | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile             |
 | `--profile FILE`       | A profile file with damage types and weights                                 | built-in weights             |
 | `--print-profile`      | Print the built-in profile as a starting point for a profile file            |                              |
@@ -117,7 +115,8 @@ gdr Hero --damage pets --mode skills
 
 ### The skills mode
 
-`--mode skills` builds the set around the skills the character has points in. Every bonus level
+Resistances come first in every mode. `--mode skills` puts the skills the character has points
+in second, before damage; `--mode damage` puts them last. Every bonus level
 an item gives to such a skill counts, weighted by the points in that skill: "+1" to a skill
 with 16 points is worth 16, to a skill with one point 1. "+N to all skills" of a mastery counts
 for each of its skills with points. Levels above the highest level a skill can reach count

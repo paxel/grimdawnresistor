@@ -82,16 +82,17 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         pool.add_recipes(&data, &Recipes::open(&recipes_file)?)?;
     }
 
-    // The skills count in the skills mode alone; the other modes search as before.
-    let skills = if options.mode == Mode::SkillsFirst {
-        data.skill_goal(&hero)?.ok_or_else(|| {
-            Error::Input(format!(
+    // Without the skills of the character the skills mode has nothing to
+    // go by; the damage mode only loses its last goal.
+    let skills = match data.skill_goal(&hero)? {
+        Some(skills) => skills,
+        None if options.mode == Mode::Skills => {
+            return Err(Error::Input(format!(
                 "the savegame of {} does not tell its skills in a layout this tool knows; the skills mode needs them",
                 hero.name
-            ))
-        })?
-    } else {
-        SkillGoal::default()
+            )));
+        }
+        None => SkillGoal::default(),
     };
     let problem = Problem {
         pool: &pool,
@@ -157,9 +158,8 @@ fn render(
 ) -> String {
     let mut out = String::new();
     let mode = match options.mode {
-        Mode::ResistFirst => "resistances first, damage second",
-        Mode::DamageFirst => "damage first, resistances second",
-        Mode::SkillsFirst => "skills first, resistances second, damage third",
+        Mode::Damage => "resistances first, damage second, skills third",
+        Mode::Skills => "resistances first, skills second, damage third",
     };
     out.push_str(&format!(
         "{}, level {}: {mode}; difficulty {}\n",
@@ -287,7 +287,7 @@ fn render(
         number(solution.evaluation.damage)
     ));
 
-    if options.mode == Mode::SkillsFirst {
+    if options.mode == Mode::Skills {
         out.push_str(&skill_report(pool, skills, before, solution));
     }
 

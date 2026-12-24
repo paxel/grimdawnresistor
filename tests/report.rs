@@ -14,7 +14,7 @@ use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 fn options(character: &str) -> Options {
     Options {
         character: character.to_string(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         resist: ResistGoal {
             resistances: vec![Resistance::Fire, Resistance::Cold],
             difficulty: Difficulty::Normal,
@@ -108,7 +108,11 @@ fn the_report_says_what_to_move_from_where_and_what_it_brings() {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    assert!(text.starts_with("Hero, level 30: resistances first, damage second; difficulty normal\n"));
+    assert!(
+        text.starts_with(
+            "Hero, level 30: resistances first, damage second, skills third; difficulty normal\n"
+        )
+    );
     assert_eq!(
         line("head"),
         "head swap Fire Helm (instead of Old Helm) shared stash tab 2, column 1 row 1"
@@ -134,9 +138,9 @@ fn locked_slots_and_the_mode_show_in_the_report() {
     let paths = installation("report-locked");
     let mut options = options("Hero");
     options.locked = vec![Slot::Head];
-    options.mode = Mode::DamageFirst;
+    options.mode = Mode::Skills;
     let text = report::run(&paths, &options).unwrap();
-    assert!(text.contains("damage first, resistances second"));
+    assert!(text.contains("resistances first, skills second, damage third"));
     assert!(
         text.lines()
             .any(|l| l.starts_with("head") && l.contains("keep (locked)") && l.contains("Old Helm"))
@@ -235,7 +239,7 @@ fn skilled_installation(name: &str) -> GamePaths {
         "plain",
         "ArmorProtective_Head",
         "Plain Helm",
-        &[("defensiveFire", num(40.0))],
+        &[("offensiveFireModifier", num(40.0))],
     );
     let hound_helm = g.gear(
         "houndhelm",
@@ -255,7 +259,7 @@ fn skilled_installation(name: &str) -> GamePaths {
         &[
             ("augmentSkillName1", text(curse)),
             ("augmentSkillLevel1", int(3)),
-            ("defensiveFire", num(30.0)),
+            ("offensiveFireModifier", num(30.0)),
         ],
     );
     let boots = g.gear(
@@ -297,10 +301,10 @@ fn skilled_installation(name: &str) -> GamePaths {
 }
 
 #[test]
-fn the_skills_mode_builds_the_set_around_the_skills_with_points() {
+fn the_skills_mode_puts_the_skills_with_points_before_damage() {
     let paths = skilled_installation("report-skills");
     let mut options = options("Hero");
-    options.mode = Mode::SkillsFirst;
+    options.mode = Mode::Skills;
     let text = report::run(&paths, &options).unwrap();
     println!("{text}");
     let line = |start: &str| {
@@ -311,7 +315,7 @@ fn the_skills_mode_builds_the_set_around_the_skills_with_points() {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    assert!(text.starts_with("Hero, level 50: skills first, resistances second, damage third;"));
+    assert!(text.starts_with("Hero, level 50: resistances first, skills second, damage third;"));
     assert_eq!(
         line("head"),
         "head swap Hound Helm (instead of Plain Helm) shared stash tab 1, column 1 row 1"
@@ -333,7 +337,7 @@ fn the_skills_mode_builds_the_set_around_the_skills_with_points() {
 }
 
 #[test]
-fn the_other_modes_do_not_look_at_skills() {
+fn the_damage_mode_puts_damage_before_skills() {
     let paths = skilled_installation("report-no-skills");
     let text = report::run(&paths, &options("Hero")).unwrap();
     assert!(text.contains("head       keep  Plain Helm"), "{text}");
@@ -369,7 +373,7 @@ fn bonuses_to_pets_count_as_damage_when_asked_for() {
         save_dir: g.save_dir(),
     };
     let mut options = options("Hero");
-    options.mode = Mode::DamageFirst;
+    options.mode = Mode::Damage;
     let text = report::run(&paths, &options).unwrap();
     assert!(text.contains("keep  Fire Helm"), "{text}");
     options.damage.types = vec![DamageType::Pets];

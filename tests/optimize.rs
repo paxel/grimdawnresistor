@@ -87,9 +87,8 @@ const ALL_SKILLS: &str = "skill:*";
 /// The goals of a set in the order of the mode.
 fn ordered(mode: Mode, e: &grimdawnresistor::optimize::Evaluation) -> [f32; 3] {
     match mode {
-        Mode::ResistFirst => [e.counted, e.damage, 0.0],
-        Mode::DamageFirst => [e.damage, e.counted, 0.0],
-        Mode::SkillsFirst => [e.skills, e.counted, e.damage],
+        Mode::Damage => [e.counted, e.damage, e.skills],
+        Mode::Skills => [e.counted, e.skills, e.damage],
     }
 }
 
@@ -101,7 +100,7 @@ fn names(pool: &Pool, slots: &BTreeMap<Slot, usize>) -> Vec<(Slot, String)> {
 }
 
 #[test]
-fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
+fn resistances_come_first_and_damage_breaks_ties() {
     let pool = Pool {
         items: vec![
             spare(make("Fire Helm", ItemKind::Head, &[("defensiveFire", 80.0)]), 0),
@@ -141,7 +140,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -157,21 +156,6 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
     assert_eq!(solution.evaluation.missing, 0.0);
     assert_eq!(solution.evaluation.damage, 95.0);
     assert!(solution.proven_optimal);
-
-    let solution = Problem {
-        mode: Mode::DamageFirst,
-        ..problem.clone()
-    }
-    .solve();
-    assert_eq!(
-        names(&pool, &solution.slots),
-        vec![
-            (Slot::Head, "Hot Helm".to_string()),
-            (Slot::Feet, "Damage Boots".to_string())
-        ]
-    );
-    assert_eq!(solution.evaluation.damage, 130.0);
-    assert_eq!(solution.evaluation.missing, 20.0);
 }
 
 #[test]
@@ -203,7 +187,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -241,7 +225,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -286,7 +270,7 @@ fn best_hands(
         wearer: Wearer::unrestricted(),
         hands: Hands::of(setup, &pool),
         locked: Vec::new(),
-        mode: Mode::DamageFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -410,7 +394,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -638,16 +622,12 @@ fn the_search_finds_what_trying_everything_finds() {
         };
         let damage = fire_goal();
         let skills = skill_goal();
-        for mode in [Mode::ResistFirst, Mode::DamageFirst, Mode::SkillsFirst] {
+        for mode in [Mode::Damage, Mode::Skills] {
             let problem = Problem {
                 pool: &pool,
                 resist: &resist,
                 damage: &damage,
-                skills: if mode == Mode::SkillsFirst {
-                    &skills
-                } else {
-                    &NO_SKILLS
-                },
+                skills: &skills,
                 wearer: if round % 2 == 1 {
                     wearer
                 } else {
@@ -719,7 +699,7 @@ fn a_search_that_runs_out_of_time_says_so() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::ZERO,
     }
@@ -760,7 +740,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
         },
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -804,7 +784,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         wearer: wearer(310.0),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -857,7 +837,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: parse_slots("ring1, Head, legs").unwrap(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -906,7 +886,7 @@ fn a_locked_hand_keeps_its_weapon() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::OffHand],
-        mode: Mode::DamageFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -983,7 +963,7 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -1030,7 +1010,7 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Head],
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -1109,7 +1089,7 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
         },
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Hands],
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -1162,7 +1142,7 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::DamageFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -1190,7 +1170,7 @@ fn a_worn_item_stays_when_nothing_is_better() {
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
-    for mode in [Mode::ResistFirst, Mode::DamageFirst] {
+    for mode in [Mode::Damage, Mode::Skills] {
         let solution = Problem {
             pool: &pool,
             resist: &resist,
@@ -1258,7 +1238,7 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Feet],
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     };
@@ -1308,7 +1288,7 @@ fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -1344,7 +1324,7 @@ fn craft_problem<'a>(pool: &'a Pool, resist: &'a ResistGoal, damage: &'a DamageG
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, pool),
         locked: Vec::new(),
-        mode: Mode::ResistFirst,
+        mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
@@ -1543,16 +1523,12 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
         let resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
         let damage = fire_goal();
         let skills = skill_goal();
-        for mode in [Mode::ResistFirst, Mode::DamageFirst, Mode::SkillsFirst] {
+        for mode in [Mode::Damage, Mode::Skills] {
             let problem = |pool| Problem {
                 pool,
                 resist: &resist,
                 damage: &damage,
-                skills: if mode == Mode::SkillsFirst {
-                    &skills
-                } else {
-                    &NO_SKILLS
-                },
+                skills: &skills,
                 wearer: Wearer::unrestricted(),
                 hands: Hands::of(None, pool),
                 locked: Vec::new(),
@@ -1596,16 +1572,19 @@ fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
     let skills = skill_goal();
     let pool = Pool {
         items: vec![
-            // +2 Strike is worth 24, and beats everything else.
+            // +2 Strike is worth 24, and beats any damage.
             spare(make("Striker", ItemKind::Head, &[(STRIKE, 2.0)]), 0),
-            spare(make("Fire Hood", ItemKind::Head, &[("defensiveFire", 80.0)]), 1),
+            spare(
+                make("Fire Hood", ItemKind::Head, &[("offensiveFireModifier", 80.0)]),
+                1,
+            ),
             // With the head, +1 to the mastery fills Strike; the +3 of the
             // other chest would be wasted on it, and Guard has room for 2.
             spare(
                 make(
                     "Tutor",
                     ItemKind::Chest,
-                    &[(FIRST_MASTERY, 2.0), ("defensiveFire", 5.0)],
+                    &[(FIRST_MASTERY, 2.0), ("offensiveFireModifier", 5.0)],
                 ),
                 2,
             ),
@@ -1613,12 +1592,12 @@ fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
                 make(
                     "Brute",
                     ItemKind::Chest,
-                    &[(STRIKE, 3.0), ("defensiveFire", 60.0)],
+                    &[(STRIKE, 3.0), ("offensiveFireModifier", 60.0)],
                 ),
                 3,
             ),
-            // No skill at all: the second goal decides.
-            spare(make("Cold Boots", ItemKind::Feet, &[("defensiveCold", 10.0)]), 4),
+            // Resistances come before any skill or damage.
+            spare(make("Strike Boots", ItemKind::Feet, &[(STRIKE, 3.0)]), 4),
             spare(make("Fire Boots", ItemKind::Feet, &[("defensiveFire", 30.0)]), 5),
         ],
         unknown: 0,
@@ -1636,7 +1615,7 @@ fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
-        mode: Mode::SkillsFirst,
+        mode: Mode::Skills,
         replace_components: false,
         time_limit: Duration::from_secs(10),
     }
