@@ -226,6 +226,8 @@ pub struct Problem<'a> {
     /// Slots the search must leave as they are.
     pub locked: Vec<Slot>,
     pub mode: Mode,
+    /// Whether a loose component may take the place of an inserted one.
+    pub replace_components: bool,
     /// How long the search may run before it returns the best set so far.
     pub time_limit: Duration,
 }
@@ -236,7 +238,7 @@ pub struct Solution {
     /// The chosen item per slot, as an index into the pool. A slot that is
     /// missing stays empty.
     pub slots: BTreeMap<Slot, usize>,
-    /// Loose components to put into empty sockets of the chosen items, as
+    /// Loose components to put into sockets of the chosen items, as
     /// indices into the components of the pool. Counted in the evaluation.
     pub components: BTreeMap<Slot, usize>,
     pub evaluation: Evaluation,
@@ -398,16 +400,23 @@ impl<'a> Problem<'a> {
 
     /// Rates a set given as pool indices.
     pub fn evaluate(&self, chosen: &[usize]) -> Evaluation {
-        self.rate(chosen, &[])
+        self.rate(chosen, &[], &[])
     }
 
-    /// Rates a set with loose components (indices into the pool's) added.
-    fn rate(&self, chosen: &[usize], components: &[usize]) -> Evaluation {
+    /// Rates a set with loose components (indices into the pool's) added
+    /// and the inserted components of the items `emptied` taken out.
+    fn rate(&self, chosen: &[usize], components: &[usize], emptied: &[usize]) -> Evaluation {
         let set_stats = self.pool.set_stats(chosen);
+        let mut taken_out = Stats::default();
+        for index in emptied {
+            for (field, amount) in self.pool.items[*index].item.inserted.iter() {
+                taken_out.add(field, -amount);
+            }
+        }
         let items: Vec<&Stats> = chosen
             .iter()
             .map(|i| &self.pool.items[*i].item.stats)
-            .chain([&set_stats])
+            .chain([&set_stats, &taken_out])
             .chain(
                 components
                     .iter()
@@ -504,9 +513,9 @@ impl<'a> Problem<'a> {
         self.keep_equal_worn(&worn, &mut slots);
         let chosen: Vec<usize> = slots.values().copied().collect();
         let components = self.fill_sockets(&slots);
-        let added: Vec<usize> = components.values().copied().collect();
+        let (added, emptied) = self.socket_changes(&slots, &components);
         Solution {
-            evaluation: self.rate(&chosen, &added),
+            evaluation: self.rate(&chosen, &added, &emptied),
             slots,
             components,
             proven_optimal: !search.timed_out,
@@ -522,8 +531,8 @@ impl Problem<'_> {
             let chosen: Vec<usize> = slots.values().copied().collect();
             // With the components its empty sockets can take: a new item
             // with a free socket may be the better one for that alone.
-            let added: Vec<usize> = self.fill_sockets(slots).values().copied().collect();
-            let e = self.rate(&chosen, &added);
+            let (added, emptied) = self.socket_changes(slots, &self.fill_sockets(slots));
+            let e = self.rate(&chosen, &added, &emptied);
             self.wearable(&chosen).then_some((e.counted, e.damage))
         };
         loop {
@@ -548,14 +557,31 @@ impl Problem<'_> {
         }
     }
 
-    /// Picks loose components for the empty sockets of a chosen set: again
-    /// and again the one that improves the set most, until none does. Each
-    /// component is used at most as often as the pool holds it. This comes
-    /// after the search and is not part of what the search proves.
+    /// The loose components that `filled` puts in, and the items that lose
+    /// their inserted component for it.
+    fn socket_changes(
+        &self,
+        slots: &BTreeMap<Slot, usize>,
+        filled: &BTreeMap<Slot, usize>,
+    ) -> (Vec<usize>, Vec<usize>) {
+        let emptied = filled
+            .keys()
+            .filter_map(|slot| slots.get(slot).copied())
+            .filter(|index| !self.pool.items[*index].item.saved.component.is_empty())
+            .collect();
+        (filled.values().copied().collect(), emptied)
+    }
+
+    /// Picks loose components for the sockets of a chosen set: again and
+    /// again the one that improves the set most, until none does. Sockets
+    /// that hold a component are only touched when replacing is allowed.
+    /// Each component is used at most as often as the pool holds it. This
+    /// comes after the search and is not part of what the search proves.
     fn fill_sockets(&self, slots: &BTreeMap<Slot, usize>) -> BTreeMap<Slot, usize> {
         let chosen: Vec<usize> = slots.values().copied().collect();
-        let score = |added: &[usize]| {
-            let e = self.rate(&chosen, added);
+        let score = |filled: &BTreeMap<Slot, usize>| {
+            let (added, emptied) = self.socket_changes(slots, filled);
+            let e = self.rate(&chosen, &added, &emptied);
             match self.mode {
                 Mode::ResistFirst => (e.counted, e.damage),
                 Mode::DamageFirst => (e.damage, e.counted),
@@ -563,13 +589,14 @@ impl Problem<'_> {
         };
         let mut left: Vec<u32> = self.pool.components.iter().map(|c| c.count).collect();
         let mut filled: BTreeMap<Slot, usize> = BTreeMap::new();
-        let mut added: Vec<usize> = Vec::new();
-        let mut current = score(&added);
+        let mut current = score(&filled);
         loop {
             let mut best: Option<(Slot, usize, (f32, f32))> = None;
             for (slot, index) in slots {
                 let item = &self.pool.items[*index].item;
-                if !item.saved.component.is_empty() || filled.contains_key(slot) || self.locked.contains(slot)
+                if (!item.saved.component.is_empty() && !self.replace_components)
+                    || filled.contains_key(slot)
+                    || self.locked.contains(slot)
                 {
                     continue;
                 }
@@ -581,9 +608,9 @@ impl Problem<'_> {
                     {
                         continue;
                     }
-                    added.push(number);
-                    let with = score(&added);
-                    added.pop();
+                    filled.insert(*slot, number);
+                    let with = score(&filled);
+                    filled.remove(slot);
                     if better(with, best.map_or(current, |b| b.2)) {
                         best = Some((*slot, number, with));
                     }
@@ -593,7 +620,6 @@ impl Problem<'_> {
                 return filled;
             };
             filled.insert(slot, number);
-            added.push(number);
             left[number] -= 1;
             current = with;
         }

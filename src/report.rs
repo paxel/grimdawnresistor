@@ -29,6 +29,8 @@ pub struct Options {
     pub weapons: Option<WeaponSetup>,
     /// Slots that stay as they are.
     pub locked: Vec<Slot>,
+    /// Whether a loose component may take the place of an inserted one.
+    pub replace_components: bool,
     pub time_limit: Duration,
 }
 
@@ -84,6 +86,7 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         },
         hands: Hands::of(options.weapons, &pool),
         locked: options.locked.clone(),
+        replace_components: options.replace_components,
         mode: options.mode,
         time_limit: options.time_limit,
     };
@@ -201,15 +204,22 @@ fn render(
     out.push_str(&table(&rows));
 
     if !solution.components.is_empty() {
-        out.push_str("\nComponents for empty sockets:\n");
+        out.push_str("\nComponents to insert:\n");
         let rows: Vec<Vec<String>> = solution
             .components
             .iter()
             .map(|(slot, component)| {
                 let loose = &pool.components[*component];
+                let old = solution
+                    .slots
+                    .get(slot)
+                    .and_then(|index| pool.items[*index].item.component.as_deref());
                 vec![
                     format!("  {slot}"),
-                    loose.component.name.clone(),
+                    match old {
+                        Some(old) => format!("{} (replaces {old})", loose.component.name),
+                        None => loose.component.name.clone(),
+                    },
                     loose.location.to_string(),
                 ]
             })

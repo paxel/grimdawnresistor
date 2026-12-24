@@ -27,6 +27,7 @@ fn options(character: &str) -> Options {
         },
         weapons: None,
         locked: Vec::new(),
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     }
 }

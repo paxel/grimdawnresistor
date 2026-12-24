@@ -23,6 +23,7 @@ pub fn make(name: &str, kind: ItemKind, values: &[(&str, f32)]) -> Item {
         requirements: Requirements::default(),
         set: None,
         component: None,
+        inserted: Stats::default(),
         augment: None,
         component_slot: format!("{kind:?}").to_ascii_lowercase(),
         saved: SavedItem::default(),
@@ -113,6 +114,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     let solution = problem.solve();
@@ -172,6 +174,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     let solution = problem.solve();
@@ -207,6 +210,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     }
     .solve();
@@ -249,6 +253,7 @@ fn best_hands(
         hands: Hands::of(setup, &pool),
         locked: Vec::new(),
         mode: Mode::DamageFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     }
     .solve();
@@ -370,6 +375,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     }
     .solve();
@@ -597,6 +603,7 @@ fn the_search_finds_what_trying_everything_finds() {
                 hands: Hands::of(wide.then_some(WeaponSetup::Dual), &pool),
                 locked: locked.clone(),
                 mode,
+                replace_components: false,
                 time_limit: Duration::from_secs(30),
             };
             let solution = problem.solve();
@@ -661,6 +668,7 @@ fn a_search_that_runs_out_of_time_says_so() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::ZERO,
     }
     .solve();
@@ -699,6 +707,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     assert_eq!(
@@ -740,6 +749,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     // (310 + 60) * 1.10 = 407: helm, belt and ring only work together.
@@ -790,6 +800,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
         hands: Hands::of(None, &pool),
         locked: parse_slots("ring1, Head, legs").unwrap(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     let solution = problem.solve();
@@ -836,6 +847,7 @@ fn a_locked_hand_keeps_its_weapon() {
         hands: Hands::of(None, &pool),
         locked: vec![Slot::OffHand],
         mode: Mode::DamageFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     }
     .solve();
@@ -910,6 +922,7 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     // Alone the good items give 62; the three pieces give 30 + 45 = 75.
@@ -954,6 +967,7 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Head],
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     // Locked helm 1 + ring 5 + set of two 20 + plain ring 6 = 32; a second
@@ -1029,6 +1043,7 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Hands],
         mode: Mode::ResistFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     };
     let solution = problem.solve();
@@ -1079,6 +1094,7 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
         mode: Mode::DamageFirst,
+        replace_components: false,
         time_limit: Duration::from_secs(10),
     }
     .solve();
@@ -1119,6 +1135,7 @@ fn a_worn_item_stays_when_nothing_is_better() {
             hands: Hands::of(None, &pool),
             locked: Vec::new(),
             mode,
+            replace_components: false,
             time_limit: Duration::from_secs(10),
         }
         .solve();
@@ -1131,4 +1148,60 @@ fn a_worn_item_stays_when_nothing_is_better() {
             "{mode:?}"
         );
     }
+}
+
+/// A worn item with a component in it that gives `inserted` fire resistance.
+fn socketed(name: &str, kind: ItemKind, slot: Slot, inserted: f32) -> PoolItem {
+    let mut item = make(name, kind, &[("defensiveFire", 5.0 + inserted)]);
+    item.component = Some("Old Dust".to_string());
+    item.inserted.add("defensiveFire", inserted);
+    item.saved.component = "records/dust.dbr".to_string();
+    worn(item, slot)
+}
+
+#[test]
+fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() {
+    let pool = Pool {
+        items: vec![
+            socketed("Helm", ItemKind::Head, Slot::Head, 4.0),
+            socketed("Belt", ItemKind::Waist, Slot::Waist, 30.0),
+            socketed("Boots", ItemKind::Feet, Slot::Feet, 4.0),
+        ],
+        unknown: 0,
+        sets: Default::default(),
+        components: vec![loose(
+            "Ember",
+            &["head", "waist", "feet"],
+            9,
+            &[("defensiveFire", 12.0)],
+        )],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: vec![Slot::Feet],
+        mode: Mode::ResistFirst,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    };
+    let kept = problem.solve();
+    assert!(kept.components.is_empty());
+    assert_eq!(kept.evaluation.resistances[0].value, 53.0);
+
+    let replaced = Problem {
+        replace_components: true,
+        ..problem.clone()
+    }
+    .solve();
+    // The belt's component is better than the ember, the boots are locked.
+    assert_eq!(
+        replaced.components.keys().copied().collect::<Vec<_>>(),
+        vec![Slot::Head]
+    );
+    assert_eq!(replaced.evaluation.resistances[0].value, 61.0);
 }

@@ -60,6 +60,10 @@ struct Cli {
     #[arg(long)]
     lock: Option<String>,
 
+    /// Let a better loose component replace an inserted one; the old one is lost
+    #[arg(short = 'R', long)]
+    replace_components: bool,
+
     /// Seconds the search may take
     #[arg(long, default_value_t = report::DEFAULT_TIME_LIMIT.as_secs())]
     time_limit: u64,
@@ -128,6 +132,7 @@ fn run(cli: &Cli) -> Result<String> {
             .map(parse_slots)
             .transpose()?
             .unwrap_or_default(),
+        replace_components: cli.replace_components,
         time_limit: Duration::from_secs(cli.time_limit),
     };
     report::run(&paths, &options)

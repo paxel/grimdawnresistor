@@ -352,6 +352,8 @@ pub struct Item {
     pub set: Option<String>,
     /// Name of the inserted component.
     pub component: Option<String>,
+    /// What the inserted component and its completion bonus add to `stats`.
+    pub inserted: Stats,
     /// Name of the applied augment.
     pub augment: Option<String>,
     /// The item type as components name it: `head`, `ring`, `sword`, `shield`, …
@@ -386,15 +388,20 @@ impl GameData {
         }
         let component = self.optional(&saved.component)?;
         let augment = self.optional(&saved.augment)?;
-        let extras = [
-            self.optional(&saved.modifier)?,
-            self.optional(&saved.component_bonus)?,
-            component.clone(),
-            augment.clone(),
-        ];
-        for record in extras.iter().flatten() {
+        for record in [self.optional(&saved.modifier)?, augment.clone()]
+            .iter()
+            .flatten()
+        {
             stats.add_record(record, 0);
         }
+        let mut inserted = Stats::default();
+        for record in [self.optional(&saved.component_bonus)?, component.clone()]
+            .iter()
+            .flatten()
+        {
+            inserted.add_record(record, 0);
+        }
+        stats.add_all(&inserted);
 
         let tag = |record: &Record, field: &str| record.text(field).map(|tag| self.text(tag));
         let parts = [
@@ -423,6 +430,7 @@ impl GameData {
             requirements,
             set: base.text("itemSetName").map(crate::arz::normalize),
             component: component.as_ref().and_then(|r| tag(r, "description")),
+            inserted,
             augment: augment.as_ref().and_then(|r| tag(r, "description")),
             component_slot: base
                 .text("Class")

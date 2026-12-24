@@ -39,7 +39,7 @@ feet       keep  Good Boots
 ring1      swap  Hot Ring                         Mule, bag 1, column 3 row 4
 ...
 
-Components for empty sockets:
+Components to insert:
   feet  Ember  shared stash tab 2, column 1 row 1
 
 Resistance  Before  After  Cap
@@ -75,6 +75,7 @@ as part of it.
 | `--resistances LIST`   | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances  |
 | `--weapons SETUP`      | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds     |
 | `--lock LIST`          | Slots that keep their item, e.g. `ring1,relic`                               | none                         |
+| `-R`                   | Long `--replace-components`: loose components may replace inserted ones      | off                          |
 | `--time-limit SECONDS` | How long the search may take                                                 | `30`                         |
 | `--game-dir DIR`       | The game installation, the folder with `database` and `resources`            | found on its own             |
 | `--save-dir DIR`       | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own             |
