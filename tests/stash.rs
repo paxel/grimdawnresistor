@@ -1,6 +1,7 @@
 mod common;
 
-use common::{item, materials_bytes, shared_stash_bytes};
+use common::{item, materials_bytes, recipes_bytes, shared_stash_bytes};
+use grimdawnresistor::recipes::Recipes;
 use grimdawnresistor::stash::{Materials, SharedStash};
 
 #[test]
@@ -99,5 +100,34 @@ fn reads_the_installed_material_storage() {
     let path = saves.join(Materials::file_name(false));
     if path.exists() {
         assert!(!Materials::open(&path).unwrap().entries.is_empty());
+    }
+}
+
+#[test]
+fn reads_the_learned_recipes() {
+    let blueprints = ["records/items/crafting/blueprints/a.dbr", "records/b lue.dbr"];
+    let recipes = Recipes::parse(&recipes_bytes(&blueprints), "test").unwrap();
+    assert_eq!(recipes.learned, blueprints);
+    assert_eq!(Recipes::file_name(false), "formulas.gst");
+    assert_eq!(Recipes::file_name(true), "formulas.gsh");
+}
+
+#[test]
+fn a_file_that_is_no_recipe_file_is_an_error() {
+    let mut bytes = recipes_bytes(&["records/a.dbr"]);
+    assert!(Recipes::parse(&bytes[..bytes.len() - 2], "test").is_err());
+    bytes.extend([3, 0, 0, 0, b'n', b'e', b'w', 1, 0, 0, 0]);
+    assert!(Recipes::parse(&bytes, "test").is_err());
+    assert!(Recipes::parse(&materials_bytes(&[]), "test").is_err());
+}
+
+#[test]
+fn reads_the_installed_recipes() {
+    let Some(saves) = common::real_save_dir() else {
+        return;
+    };
+    let path = saves.join(Recipes::file_name(false));
+    if path.exists() {
+        assert!(!Recipes::open(&path).unwrap().learned.is_empty());
     }
 }

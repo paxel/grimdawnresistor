@@ -588,6 +588,8 @@ impl Problem<'_> {
             }
         };
         let mut left: Vec<u32> = self.pool.components.iter().map(|c| c.count).collect();
+        // The material storage is one budget for all that is taken or crafted.
+        let mut stock = self.pool.stock.clone();
         let mut filled: BTreeMap<Slot, usize> = BTreeMap::new();
         let mut current = score(&filled);
         loop {
@@ -605,6 +607,7 @@ impl Problem<'_> {
                     if left[number] == 0
                         || component.level_requirement > self.wearer.level
                         || !component.fits.contains(&item.component_slot)
+                        || !covers(&stock, &loose.needs)
                     {
                         continue;
                     }
@@ -621,9 +624,21 @@ impl Problem<'_> {
             };
             filled.insert(slot, number);
             left[number] -= 1;
+            for (record, count) in &self.pool.components[number].needs {
+                if let Some(stored) = stock.get_mut(record) {
+                    *stored -= count;
+                }
+            }
             current = with;
         }
     }
+}
+
+/// True when the material storage `stock` holds everything in `needs`.
+fn covers(stock: &BTreeMap<String, u32>, needs: &[(String, u32)]) -> bool {
+    needs
+        .iter()
+        .all(|(record, count)| stock.get(record).copied().unwrap_or(0) >= *count)
 }
 
 /// The group with only the items that a set with the most damage can hold.

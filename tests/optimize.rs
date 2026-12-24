@@ -101,6 +101,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
             ),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -161,6 +162,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
             spare(make("Best Ring", ItemKind::Ring, &[("defensiveCold", 45.0)]), 0),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -197,6 +199,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
             0,
         )],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -240,6 +243,7 @@ fn best_hands(
     let pool = Pool {
         items,
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -362,6 +366,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
             ),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -549,6 +554,7 @@ fn the_search_finds_what_trying_everything_finds() {
         let mut pool = Pool {
             items,
             unknown: 0,
+            stock: Default::default(),
             components: Vec::new(),
             sets: Default::default(),
         };
@@ -654,6 +660,7 @@ fn a_search_that_runs_out_of_time_says_so() {
     let pool = Pool {
         items,
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -688,6 +695,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
     let pool = Pool {
         items: vec![spare(too_high, 0), spare(too_heavy, 1), spare(fits, 2)],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -729,6 +737,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
     let pool = Pool {
         items: vec![spare(heavy, 0), spare(belt, 1), spare(ring, 2)],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -787,6 +796,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
             spare(make("Belt", ItemKind::Waist, &[("defensiveCold", 20.0)]), 3),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -834,6 +844,7 @@ fn a_locked_hand_keeps_its_weapon() {
             spare(make("Good Axe", ItemKind::OneHand, &dmg(40.0)), 1),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -908,6 +919,7 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
             spare(make("Good Belt", ItemKind::Waist, &[("defensiveFire", 12.0)]), 5),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         // Nothing for one piece, 5 for two, 5 + 40 for three.
         sets: flame_set(&[&[], &[("defensiveFire", 5.0)], &[("defensiveFire", 45.0)]]),
@@ -954,6 +966,7 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
             spare(make("Plain Ring", ItemKind::Ring, &[("defensiveFire", 6.0)]), 3),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: flame_set(&[&[], &[("defensiveFire", 20.0)], &[("defensiveFire", 60.0)]]),
     };
@@ -997,6 +1010,7 @@ fn loose(name: &str, fits: &[&str], count: u32, values: &[(&str, f32)]) -> Loose
         },
         location: Location::SharedStash { tab: 2, x: 0, y: 0 },
         count,
+        needs: Vec::new(),
     }
 }
 
@@ -1022,6 +1036,7 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
             ),
         ],
         unknown: 0,
+        stock: Default::default(),
         sets: Default::default(),
         components: vec![
             loose("Ember", &["head", "feet", "hands"], 1, &[("defensiveFire", 20.0)]),
@@ -1076,6 +1091,7 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
             ),
         ],
         unknown: 0,
+        stock: Default::default(),
         sets: Default::default(),
         components: vec![loose(
             "Ember",
@@ -1115,6 +1131,7 @@ fn a_worn_item_stays_when_nothing_is_better() {
             spare(make("Other Amulet", ItemKind::Amulet, &[]), 1),
         ],
         unknown: 0,
+        stock: Default::default(),
         components: Vec::new(),
         sets: Default::default(),
     };
@@ -1168,6 +1185,7 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
             socketed("Boots", ItemKind::Feet, Slot::Feet, 4.0),
         ],
         unknown: 0,
+        stock: Default::default(),
         sets: Default::default(),
         components: vec![loose(
             "Ember",
@@ -1204,4 +1222,42 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
         vec![Slot::Head]
     );
     assert_eq!(replaced.evaluation.resistances[0].value, 61.0);
+}
+
+#[test]
+fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
+    // Two embers in the storage: either both go into sockets, or one craft
+    // uses them up. The craft is worth more than one ember, less than two.
+    let mut ember = loose("Ember", &["head", "feet"], 2, &[("defensiveFire", 10.0)]);
+    ember.location = Location::Materials;
+    ember.needs = vec![("ember".to_string(), 1)];
+    let mut flame = loose("Flame", &["head", "feet"], 1, &[("defensiveFire", 15.0)]);
+    flame.needs = vec![("ember".to_string(), 2)];
+    let pool = Pool {
+        items: vec![
+            spare(make("Helm", ItemKind::Head, &[("defensiveFire", 1.0)]), 0),
+            spare(make("Boots", ItemKind::Feet, &[("defensiveFire", 1.0)]), 1),
+        ],
+        unknown: 0,
+        stock: [("ember".to_string(), 2)].into_iter().collect(),
+        sets: Default::default(),
+        components: vec![ember, flame],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        mode: Mode::ResistFirst,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    }
+    .solve();
+    // The greedy pick takes the flame first; no ember is left for the other socket.
+    assert_eq!(solution.components.len(), 1);
+    assert_eq!(solution.evaluation.resistances[0].value, 17.0);
 }

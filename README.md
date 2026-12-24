@@ -54,6 +54,7 @@ No better set exists among these items.
 
 - what the chosen character wears, carries and keeps in its personal stash,
 - the shared stash, and for components also the shared material storage,
+- components the smith can make from a learned recipe with what the material storage holds,
 - the bags and personal stashes of the other characters, but not what they wear.
 
 Softcore and hardcore are kept apart. Only items the character can wear with its level and

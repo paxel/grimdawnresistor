@@ -13,6 +13,7 @@ pub mod item;
 pub mod optimize;
 pub mod paths;
 pub mod pool;
+pub mod recipes;
 pub mod report;
 pub mod resist;
 pub mod save;

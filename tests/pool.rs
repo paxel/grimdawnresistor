@@ -6,6 +6,7 @@ use grimdawnresistor::game::GameData;
 use grimdawnresistor::item::{ItemKind, Slot};
 use grimdawnresistor::paths::GamePaths;
 use grimdawnresistor::pool::{Location, Pool};
+use grimdawnresistor::recipes::Recipes;
 use grimdawnresistor::stash::{Materials, SharedStash};
 
 fn open(game: &common::TestGame) -> GameData {
@@ -459,4 +460,72 @@ fn components_of_the_material_storage_are_loose_components() {
     assert_eq!((loose.component.name.as_str(), loose.count), ("Ember", 318));
     assert_eq!(loose.location, Location::Materials);
     assert_eq!(loose.location.to_string(), "material storage");
+}
+
+#[test]
+fn a_component_of_a_learned_recipe_is_offered_as_often_as_the_materials_allow() {
+    let mut g = game("recipes");
+    let silver = g.attachment("silver", "ItemRelic", "Silver", &[("head", common::int(1))]);
+    let scrap = g.attachment("scrap", "QuestItem", "Scrap", &[]);
+    let steel = g.attachment(
+        "steel",
+        "ItemRelic",
+        "Blessed Steel",
+        &[("head", common::int(1)), ("defensiveFire", num(20.0))],
+    );
+    let salt = g.attachment("salt", "ItemRelic", "Salt", &[("head", common::int(1))]);
+    let formula = |g: &mut common::TestGame, id: &str, result: &str, first: &str| {
+        g.attachment(
+            id,
+            "ItemArtifactFormula",
+            id,
+            &[
+                ("artifactName", common::text(result)),
+                ("artifactCreationCost", common::text("1500")),
+                ("reagentBaseBaseName", common::text(&scrap)),
+                ("reagentBaseQuantity", common::int(3)),
+                ("reagent1BaseName", common::text(first)),
+                ("reagent1Quantity", common::int(3)),
+            ],
+        )
+    };
+    let steel_formula = formula(&mut g, "steelformula", &steel, &silver.to_uppercase());
+    let salt_formula = formula(&mut g, "saltformula", &salt, "records/items/attach/missing.dbr");
+    let data = open(&g);
+
+    let materials = Materials::parse(
+        &common::materials_bytes(&[(silver.as_str(), 7), (scrap.as_str(), 100)]),
+        "test",
+    )
+    .unwrap();
+    let recipes = Recipes::parse(
+        &common::recipes_bytes(&[&steel_formula, &salt_formula, "records/unknown.dbr"]),
+        "test",
+    )
+    .unwrap();
+    let mut pool = Pool::build(
+        &data,
+        &[parse(&character("Hero"))],
+        &SharedStash::default(),
+        "Hero",
+    )
+    .unwrap();
+    pool.add_materials(&data, &materials).unwrap();
+    pool.add_recipes(&data, &recipes).unwrap();
+
+    let crafted: Vec<_> = pool
+        .components
+        .iter()
+        .filter(|c| matches!(c.location, Location::Craft { .. }))
+        .collect();
+    assert_eq!(crafted.len(), 1);
+    assert_eq!(
+        (crafted[0].component.name.as_str(), crafted[0].count),
+        ("Blessed Steel", 2)
+    );
+    assert_eq!(crafted[0].needs, vec![(scrap.clone(), 3), (silver.clone(), 3)]);
+    assert_eq!(
+        crafted[0].location.to_string(),
+        "craft from 3 Scrap, 3 Silver, 1500 iron"
+    );
 }

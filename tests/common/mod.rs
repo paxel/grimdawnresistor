@@ -557,6 +557,32 @@ pub fn materials_bytes(entries: &[(&str, u32)]) -> Vec<u8> {
     w.finish()
 }
 
+/// The bytes of a recipe file with the given learned blueprints.
+pub fn recipes_bytes(blueprints: &[&str]) -> Vec<u8> {
+    fn key(out: &mut Vec<u8>, name: &str) {
+        out.extend((name.len() as u32).to_le_bytes());
+        out.extend(name.as_bytes());
+    }
+    let mut out = Vec::new();
+    for (name, value) in [("begin_block", 0xb01d_face_u32), ("formulasVersion", 3)] {
+        key(&mut out, name);
+        out.extend(value.to_le_bytes());
+    }
+    key(&mut out, "numEntries");
+    out.extend((blueprints.len() as u32).to_le_bytes());
+    key(&mut out, "expansionStatus");
+    out.push(7);
+    for blueprint in blueprints {
+        key(&mut out, "itemName");
+        key(&mut out, blueprint);
+        key(&mut out, "formulaRead");
+        out.extend(1u32.to_le_bytes());
+    }
+    key(&mut out, "end_block");
+    out.extend(0xdead_c0de_u32.to_le_bytes());
+    out
+}
+
 /// A made-up installation: database, text archive and an empty save folder.
 pub struct TestGame {
     pub dir: PathBuf,

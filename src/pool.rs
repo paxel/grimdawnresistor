@@ -6,6 +6,7 @@ use std::fmt;
 use crate::character::{Character, PlacedItem};
 use crate::game::GameData;
 use crate::item::{Component, Item, Slot, Stats};
+use crate::recipes::{Ingredient, Recipes};
 use crate::stash::{Materials, SharedStash};
 use crate::{Error, Result};
 
@@ -34,6 +35,12 @@ pub enum Location {
     SharedStash { tab: usize, x: u32, y: u32 },
     /// In the shared material storage.
     Materials,
+    /// Not there yet: the smith makes it from a learned recipe.
+    Craft {
+        ingredients: Vec<Ingredient>,
+        /// The iron bits the smith takes.
+        cost: u32,
+    },
 }
 
 impl fmt::Display for Location {
@@ -56,6 +63,13 @@ impl fmt::Display for Location {
                 write!(f, "shared stash tab {tab}, column {} row {}", x + 1, y + 1)
             }
             Location::Materials => write!(f, "material storage"),
+            Location::Craft { ingredients, cost } => {
+                let parts: Vec<String> = ingredients
+                    .iter()
+                    .map(|i| format!("{} {}", i.count, i.name))
+                    .collect();
+                write!(f, "craft from {}, {cost} iron", parts.join(", "))
+            }
         }
     }
 }
@@ -75,8 +89,10 @@ pub struct Pool {
     pub unknown: usize,
     /// The item sets the items of the pool belong to, by set record.
     pub sets: BTreeMap<String, SetBonus>,
-    /// Complete components that lie around unattached.
+    /// Complete components that lie around unattached or can be crafted.
     pub components: Vec<LooseComponent>,
+    /// What the shared material storage holds, by normalized record.
+    pub stock: BTreeMap<String, u32>,
 }
 
 /// A stack of a complete, unattached component.
@@ -84,8 +100,10 @@ pub struct Pool {
 pub struct LooseComponent {
     pub component: Component,
     pub location: Location,
-    /// How many the stack holds.
+    /// How many the stack holds, or how many the materials are enough for.
     pub count: u32,
+    /// What one of them takes out of the material storage.
+    pub needs: Vec<(String, u32)>,
 }
 
 /// What an item set gives for the number of its pieces worn.
@@ -181,6 +199,8 @@ impl Pool {
             if *stored == 0 {
                 continue;
             }
+            let record = &crate::arz::normalize(record);
+            *self.stock.entry(record.clone()).or_default() += stored;
             let saved = crate::save::SavedItem {
                 base: record.clone(),
                 component_parts: u32::MAX,
@@ -192,6 +212,50 @@ impl Pool {
                     component,
                     location: Location::Materials,
                     count: *stored,
+                    needs: vec![(record.clone(), 1)],
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds what the smith can make from the learned recipes with the
+    /// materials of the storage; call after [`Self::add_materials`].
+    pub fn add_recipes(&mut self, data: &GameData, recipes: &Recipes) -> Result<()> {
+        for blueprint in &recipes.learned {
+            let Some(recipe) = data.recipe(blueprint)? else {
+                continue;
+            };
+            // How often the materials are enough for this recipe alone.
+            let times = recipe
+                .ingredients
+                .iter()
+                .map(|i| self.stock.get(&i.record).copied().unwrap_or(0) / i.count.max(1))
+                .min()
+                .unwrap_or(0);
+            if times == 0 {
+                continue;
+            }
+            let needs: Vec<(String, u32)> = recipe
+                .ingredients
+                .iter()
+                .map(|i| (i.record.clone(), i.count))
+                .collect();
+            let location = Location::Craft {
+                ingredients: recipe.ingredients,
+                cost: recipe.cost,
+            };
+            let saved = crate::save::SavedItem {
+                base: recipe.result,
+                component_parts: u32::MAX,
+                ..Default::default()
+            };
+            if let Some(component) = data.loose_component(&saved)? {
+                self.components.push(LooseComponent {
+                    component,
+                    location,
+                    count: times,
+                    needs,
                 });
             }
         }
@@ -219,6 +283,7 @@ impl Pool {
                         component,
                         location,
                         count: saved.stack.max(1),
+                        needs: Vec::new(),
                     });
                 }
             }

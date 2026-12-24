@@ -10,6 +10,7 @@ use crate::item::Slot;
 use crate::optimize::{Evaluation, Hands, Mode, Problem, Solution, WeaponSetup, Wearer};
 use crate::paths::GamePaths;
 use crate::pool::Pool;
+use crate::recipes::Recipes;
 use crate::resist::ResistGoal;
 use crate::stash::{Materials, SharedStash};
 use crate::{Error, Result};
@@ -74,6 +75,10 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     let materials_file = paths.save_dir.join(Materials::file_name(hero.hardcore));
     if materials_file.exists() {
         pool.add_materials(&data, &Materials::open(&materials_file)?)?;
+    }
+    let recipes_file = paths.save_dir.join(Recipes::file_name(hero.hardcore));
+    if recipes_file.exists() {
+        pool.add_recipes(&data, &Recipes::open(&recipes_file)?)?;
     }
 
     let problem = Problem {
