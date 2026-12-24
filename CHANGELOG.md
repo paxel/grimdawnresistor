@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Finds the game and the savegames on its own on Linux (Steam with Proton) and Windows (Steam, GOG); `--game-dir`, `--save-dir` or the configuration file override it ([gdr-1005](https://github.com/paxel/grimdawnresistor/issues/6)).
 - Chooses from everything the character wears, carries and stores, the shared stash, and the bags and personal stashes of the other characters; inserted components and augments count as part of the item ([gdr-1006](https://github.com/paxel/grimdawnresistor/issues/7)).
 - Rates how far a set is from capping the resistances: difficulty penalty by `--difficulty`, resistances from skills and devotions by `--base-resist`, counted overcap by `--overcap`, and a free choice of the resistances that count by `--resistances` ([gdr-1007](https://github.com/paxel/grimdawnresistor/issues/8)).
+- Rates damage as a weighted sum of the bonuses that fit the damage types named with `--damage`: % damage, flat damage, attack and cast speed, offensive ability; the weights live in an editable profile file given with `--profile` ([gdr-1008](https://github.com/paxel/grimdawnresistor/issues/9)).
 
 ---
 

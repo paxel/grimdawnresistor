@@ -1,0 +1,285 @@
+//! The damage goal: a weighted sum of the damage stats that fit a build.
+//!
+//! This is no simulation. The player names the damage types of the build;
+//! every matching bonus of the items is multiplied by a weight and added up.
+
+use std::fmt;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::item::Stats;
+use crate::{Error, Result};
+
+/// A damage type a build can be about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DamageType {
+    Physical,
+    Pierce,
+    Fire,
+    Cold,
+    Lightning,
+    Acid,
+    Vitality,
+    Aether,
+    Chaos,
+    InternalTrauma,
+    Bleeding,
+    Burn,
+    Frostburn,
+    Electrocute,
+    Poison,
+    VitalityDecay,
+}
+
+impl DamageType {
+    /// Every damage type the tool knows.
+    pub const ALL: [DamageType; 16] = [
+        Self::Physical,
+        Self::Pierce,
+        Self::Fire,
+        Self::Cold,
+        Self::Lightning,
+        Self::Acid,
+        Self::Vitality,
+        Self::Aether,
+        Self::Chaos,
+        Self::InternalTrauma,
+        Self::Bleeding,
+        Self::Burn,
+        Self::Frostburn,
+        Self::Electrocute,
+        Self::Poison,
+        Self::VitalityDecay,
+    ];
+
+    /// The name used in options, profiles and output.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Physical => "physical",
+            Self::Pierce => "pierce",
+            Self::Fire => "fire",
+            Self::Cold => "cold",
+            Self::Lightning => "lightning",
+            Self::Acid => "acid",
+            Self::Vitality => "vitality",
+            Self::Aether => "aether",
+            Self::Chaos => "chaos",
+            Self::InternalTrauma => "internal-trauma",
+            Self::Bleeding => "bleeding",
+            Self::Burn => "burn",
+            Self::Frostburn => "frostburn",
+            Self::Electrocute => "electrocute",
+            Self::Poison => "poison",
+            Self::VitalityDecay => "vitality-decay",
+        }
+    }
+
+    /// The damage types behind a name; "elemental" stands for fire, cold and lightning.
+    pub fn parse(name: &str) -> Result<Vec<Self>> {
+        let wanted = name.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+        let wanted = match wanted.as_str() {
+            "elemental" => return Ok(vec![Self::Fire, Self::Cold, Self::Lightning]),
+            "bleed" => "bleeding",
+            "trauma" | "internaltrauma" => "internal-trauma",
+            "decay" | "vitalitydecay" => "vitality-decay",
+            other => other,
+        };
+        Self::ALL
+            .into_iter()
+            .find(|t| t.name() == wanted)
+            .map(|t| vec![t])
+            .ok_or_else(|| {
+                let known: Vec<&str> = Self::ALL.iter().map(|t| t.name()).collect();
+                Error::Input(format!(
+                    "unknown damage type {name}; known: elemental, {}",
+                    known.join(", ")
+                ))
+            })
+    }
+
+    /// The name of the type inside database field names, and whether it is damage over time.
+    fn field_part(self) -> (&'static str, bool) {
+        match self {
+            Self::Physical => ("Physical", false),
+            Self::Pierce => ("Pierce", false),
+            Self::Fire => ("Fire", false),
+            Self::Cold => ("Cold", false),
+            Self::Lightning => ("Lightning", false),
+            Self::Acid => ("Poison", false),
+            Self::Vitality => ("Life", false),
+            Self::Aether => ("Aether", false),
+            Self::Chaos => ("Chaos", false),
+            Self::InternalTrauma => ("Physical", true),
+            Self::Bleeding => ("Bleeding", true),
+            Self::Burn => ("Fire", true),
+            Self::Frostburn => ("Cold", true),
+            Self::Electrocute => ("Lightning", true),
+            Self::Poison => ("Poison", true),
+            Self::VitalityDecay => ("Life", true),
+        }
+    }
+
+    fn is_elemental(self) -> bool {
+        matches!(self, Self::Fire | Self::Cold | Self::Lightning)
+    }
+
+    /// The bonus to this type in percent.
+    pub fn percent(self, stats: &Stats) -> f32 {
+        let (part, over_time) = self.field_part();
+        let own = if over_time {
+            stats.get(&format!("offensiveSlow{part}Modifier"))
+        } else {
+            stats.get(&format!("offensive{part}Modifier"))
+        };
+        let elemental = if self.is_elemental() {
+            stats.get("offensiveElementalModifier")
+        } else {
+            0.0
+        };
+        own + elemental + stats.get("offensiveTotalDamageModifier")
+    }
+
+    /// The flat damage of this type: the middle of each range, and for damage
+    /// over time the damage per second times its duration.
+    pub fn flat(self, stats: &Stats) -> f32 {
+        let (part, over_time) = self.field_part();
+        if over_time {
+            let per_second = middle(stats, &format!("offensiveSlow{part}"));
+            let duration = stats.get(&format!("offensiveSlow{part}DurationMin")).max(1.0);
+            return per_second * duration;
+        }
+        let mut flat =
+            middle(stats, &format!("offensive{part}")) + middle(stats, &format!("offensiveBase{part}"));
+        if self == Self::Physical {
+            flat += middle(stats, "offensiveBonusPhysical");
+        }
+        if self.is_elemental() {
+            flat += middle(stats, "offensiveElemental") / 3.0;
+        }
+        flat
+    }
+}
+
+/// The middle of the `…Min`/`…Max` range of a damage field.
+fn middle(stats: &Stats, field: &str) -> f32 {
+    let min = stats.get(&format!("{field}Min"));
+    let max = stats.get(&format!("{field}Max"));
+    if max > min { (min + max) / 2.0 } else { min }
+}
+
+impl fmt::Display for DamageType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// How much one point of each stat is worth in the damage sum.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Weights {
+    /// Per 1 % more damage of a chosen type.
+    pub percent_damage: f32,
+    /// Per point of flat damage of a chosen type.
+    pub flat_damage: f32,
+    /// Per 1 % attack speed.
+    pub attack_speed: f32,
+    /// Per 1 % casting speed.
+    pub cast_speed: f32,
+    /// Per point of offensive ability.
+    pub offensive_ability: f32,
+    /// Per 1 % offensive ability.
+    pub offensive_ability_percent: f32,
+}
+
+impl Default for Weights {
+    fn default() -> Self {
+        Self {
+            percent_damage: 1.0,
+            flat_damage: 1.0,
+            attack_speed: 3.0,
+            cast_speed: 3.0,
+            offensive_ability: 0.1,
+            offensive_ability_percent: 3.0,
+        }
+    }
+}
+
+/// A build profile: its damage types and weights. Kept as a TOML file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Profile {
+    /// Names of the damage types the build deals.
+    pub damage_types: Vec<String>,
+    pub weights: Weights,
+}
+
+impl Profile {
+    /// Reads a profile file.
+    pub fn load(path: &Path) -> Result<Self> {
+        let content = std::fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
+        toml::from_str(&content).map_err(|e| Error::format(path.display().to_string(), e.to_string()))
+    }
+
+    /// The profile as the text of a profile file.
+    pub fn to_toml(&self) -> Result<String> {
+        toml::to_string(self).map_err(|e| Error::Input(format!("cannot write the profile: {e}")))
+    }
+
+    /// The damage goal this profile describes.
+    pub fn goal(&self) -> Result<DamageGoal> {
+        let mut types = Vec::new();
+        for name in &self.damage_types {
+            for damage_type in DamageType::parse(name)? {
+                if !types.contains(&damage_type) {
+                    types.push(damage_type);
+                }
+            }
+        }
+        if types.is_empty() {
+            return Err(Error::Input(
+                "no damage type given; name the build's damage types with --damage or in the profile"
+                    .to_string(),
+            ));
+        }
+        Ok(DamageGoal {
+            types,
+            weights: self.weights,
+        })
+    }
+}
+
+/// What "DPS" means for one run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageGoal {
+    pub types: Vec<DamageType>,
+    pub weights: Weights,
+}
+
+impl DamageGoal {
+    /// The weighted sum for the given summed item values; higher is better.
+    pub fn score(&self, stats: &Stats) -> f32 {
+        let w = &self.weights;
+        let total_speed = stats.get("characterTotalSpeedModifier");
+        let types: f32 = self
+            .types
+            .iter()
+            .map(|t| w.percent_damage * t.percent(stats) + w.flat_damage * t.flat(stats))
+            .sum();
+        types
+            + w.attack_speed * (stats.get("characterAttackSpeedModifier") + total_speed)
+            + w.cast_speed * (stats.get("characterSpellCastSpeedModifier") + total_speed)
+            + w.offensive_ability * stats.get("characterOffensiveAbility")
+            + w.offensive_ability_percent * stats.get("characterOffensiveAbilityModifier")
+    }
+}
+
+/// Parses `fire,burn`: a list of damage type names, checked.
+pub fn parse_types(text: &str) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        DamageType::parse(part)?;
+        names.push(part.to_string());
+    }
+    Ok(names)
+}

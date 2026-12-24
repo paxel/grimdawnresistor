@@ -5,6 +5,7 @@ pub mod arc;
 pub mod arz;
 mod bytes;
 pub mod character;
+pub mod damage;
 pub mod error;
 pub mod game;
 pub mod item;
