@@ -6,7 +6,7 @@ use std::time::Duration;
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
 use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
 use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer, parse_slots};
-use grimdawnresistor::pool::{Location, Pool, PoolItem};
+use grimdawnresistor::pool::{Location, Pool, PoolItem, SetBonus};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
 
@@ -98,6 +98,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
             ),
         ],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
@@ -155,6 +156,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
             spare(make("Best Ring", ItemKind::Ring, &[("defensiveCold", 45.0)]), 0),
         ],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Cold]);
     let damage = fire_goal();
@@ -188,6 +190,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
             0,
         )],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
@@ -225,7 +228,11 @@ fn best_hands(
     setup: Option<WeaponSetup>,
 ) -> Vec<(Slot, String)> {
     items.extend(held);
-    let pool = Pool { items, unknown: 0 };
+    let pool = Pool {
+        items,
+        unknown: 0,
+        sets: Default::default(),
+    };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
     let solution = Problem {
@@ -344,6 +351,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
             ),
         ],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
@@ -444,6 +452,7 @@ fn the_search_finds_what_trying_everything_finds() {
                 ("offensiveFireModifier", next(60) as f32),
             ];
             let mut item = make(&format!("item {n}"), kind, &values);
+            item.saved.base = format!("base {n}");
             // Every other round, items ask for physique and some give it.
             if round % 2 == 1 {
                 item.requirements.attributes[0] = (next(6) * 20) as f32;
@@ -452,9 +461,38 @@ fn the_search_finds_what_trying_everything_finds() {
                 item.stats
                     .add("characterStrengthModifier", (next(5) / 4 * 10) as f32);
             }
+            // Every third round, some items are pieces of two sets; some pieces twice.
+            if round % 3 == 2 && next(2) == 0 {
+                let set = next(2);
+                item.set = Some(format!("set {set}"));
+                item.saved.base = format!("piece {set} {}", next(4));
+            }
             items.push(spare(item, n));
         }
-        let pool = Pool { items, unknown: 0 };
+        let mut pool = Pool {
+            items,
+            unknown: 0,
+            sets: Default::default(),
+        };
+        for set in 0..2 {
+            let tiers = (0..4)
+                .map(|pieces| {
+                    let mut stats = Stats::default();
+                    stats.add("defensiveFire", (pieces * next(12)) as f32);
+                    stats.add("defensiveColdMaxResist", (pieces / 2 * next(4)) as f32);
+                    stats.add("offensiveFireModifier", (pieces * next(40)) as f32);
+                    stats.add("characterStrength", (pieces / 3 * 40) as f32);
+                    stats
+                })
+                .collect();
+            pool.sets.insert(
+                format!("set {set}"),
+                SetBonus {
+                    name: format!("Set {set}"),
+                    tiers,
+                },
+            );
+        }
         let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
         resist.overcap = (round % 3) as f32 * 10.0;
         let wearer = Wearer {
@@ -525,7 +563,11 @@ fn a_search_that_runs_out_of_time_says_so() {
         ];
         items.push(spare(make(&format!("item {n}"), kind, &values), n));
     }
-    let pool = Pool { items, unknown: 0 };
+    let pool = Pool {
+        items,
+        unknown: 0,
+        sets: Default::default(),
+    };
     let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
     resist.overcap = 500.0;
     let damage = fire_goal();
@@ -556,6 +598,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
     let pool = Pool {
         items: vec![spare(too_high, 0), spare(too_heavy, 1), spare(fits, 2)],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
@@ -594,6 +637,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
     let pool = Pool {
         items: vec![spare(heavy, 0), spare(belt, 1), spare(ring, 2)],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
@@ -649,6 +693,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
             spare(make("Belt", ItemKind::Waist, &[("defensiveCold", 20.0)]), 3),
         ],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Cold]);
     let damage = fire_goal();
@@ -693,6 +738,7 @@ fn a_locked_hand_keeps_its_weapon() {
             spare(make("Good Axe", ItemKind::OneHand, &dmg(40.0)), 1),
         ],
         unknown: 0,
+        sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
@@ -714,4 +760,123 @@ fn a_locked_hand_keeps_its_weapon() {
             (Slot::OffHand, "Dagger".to_string())
         ]
     );
+}
+
+fn set_piece(name: &str, kind: ItemKind, base: &str, values: &[(&str, f32)]) -> Item {
+    let mut item = make(name, kind, values);
+    item.set = Some("records/sets/flame.dbr".to_string());
+    item.saved.base = base.to_string();
+    item
+}
+
+fn flame_set(tiers: &[&[(&str, f32)]]) -> BTreeMap<String, SetBonus> {
+    let tiers = tiers
+        .iter()
+        .map(|values| {
+            let mut stats = Stats::default();
+            for (field, amount) in *values {
+                stats.add(field, *amount);
+            }
+            stats
+        })
+        .collect();
+    BTreeMap::from([(
+        "records/sets/flame.dbr".to_string(),
+        SetBonus {
+            name: "Flame Set".to_string(),
+            tiers,
+        },
+    )])
+}
+
+#[test]
+fn a_set_bonus_can_beat_items_that_are_better_alone() {
+    let pool = Pool {
+        items: vec![
+            spare(
+                set_piece("Flame Helm", ItemKind::Head, "helm", &[("defensiveFire", 10.0)]),
+                0,
+            ),
+            spare(
+                set_piece("Flame Boots", ItemKind::Feet, "boots", &[("defensiveFire", 10.0)]),
+                1,
+            ),
+            spare(
+                set_piece("Flame Belt", ItemKind::Waist, "belt", &[("defensiveFire", 10.0)]),
+                2,
+            ),
+            spare(make("Good Helm", ItemKind::Head, &[("defensiveFire", 25.0)]), 3),
+            spare(make("Good Boots", ItemKind::Feet, &[("defensiveFire", 25.0)]), 4),
+            spare(make("Good Belt", ItemKind::Waist, &[("defensiveFire", 12.0)]), 5),
+        ],
+        unknown: 0,
+        // Nothing for one piece, 5 for two, 5 + 40 for three.
+        sets: flame_set(&[&[], &[("defensiveFire", 5.0)], &[("defensiveFire", 45.0)]]),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        mode: Mode::ResistFirst,
+        time_limit: Duration::from_secs(10),
+    };
+    // Alone the good items give 62; the three pieces give 30 + 45 = 75.
+    let solution = problem.solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Flame Helm".to_string()),
+            (Slot::Feet, "Flame Boots".to_string()),
+            (Slot::Waist, "Flame Belt".to_string()),
+        ]
+    );
+    assert_eq!(solution.evaluation.missing, 5.0);
+    assert!(solution.proven_optimal);
+}
+
+#[test]
+fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
+    let ring = |name: &str, base: &str| set_piece(name, ItemKind::Ring, base, &[("defensiveFire", 5.0)]);
+    let pool = Pool {
+        items: vec![
+            worn(
+                set_piece("Flame Helm", ItemKind::Head, "helm", &[("defensiveFire", 1.0)]),
+                Slot::Head,
+            ),
+            spare(make("Good Helm", ItemKind::Head, &[("defensiveFire", 30.0)]), 0),
+            spare(ring("Flame Ring", "ring"), 1),
+            spare(ring("Flame Ring", "ring"), 2),
+            spare(make("Plain Ring", ItemKind::Ring, &[("defensiveFire", 6.0)]), 3),
+        ],
+        unknown: 0,
+        sets: flame_set(&[&[], &[("defensiveFire", 20.0)], &[("defensiveFire", 60.0)]]),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: vec![Slot::Head],
+        mode: Mode::ResistFirst,
+        time_limit: Duration::from_secs(10),
+    };
+    // Locked helm 1 + ring 5 + set of two 20 + plain ring 6 = 32; a second
+    // copy of the ring would not make it a set of three.
+    let solution = problem.solve();
+    assert_eq!(solution.evaluation.resistances[0].value, 32.0);
+    let rings: Vec<String> = names(&pool, &solution.slots)
+        .into_iter()
+        .filter(|(slot, _)| matches!(slot, Slot::Ring1 | Slot::Ring2))
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(rings.len(), 2);
+    assert!(rings.contains(&"Plain Ring".to_string()) && rings.contains(&"Flame Ring".to_string()));
 }

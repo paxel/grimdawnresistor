@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::damage::DamageGoal;
-use crate::item::{AttributeBonus, Attributes, Item, ItemKind, Slot};
+use crate::item::{AttributeBonus, Attributes, Item, ItemKind, Slot, Stats};
 use crate::pool::{Location, Pool};
 use crate::resist::{ResistGoal, ResistValue};
 use crate::{Error, Result};
@@ -240,6 +240,19 @@ struct Candidate {
     needs: Attributes,
     /// The attributes the item gives.
     bonus: AttributeBonus,
+    /// Number of the item's set in the search and of its base item among the
+    /// pieces of that set.
+    piece: Option<(usize, usize)>,
+}
+
+/// The sets of the pool as the search sees them.
+#[derive(Default)]
+struct Sets<'a> {
+    names: Vec<&'a str>,
+    /// Per set, the bonus for 0, 1, 2, … different pieces.
+    tiers: Vec<Vec<Candidate>>,
+    /// Per set, the base items seen so far; the position is the piece number.
+    bases: Vec<Vec<&'a str>>,
 }
 
 /// Slots that take the same items, such as the two rings.
@@ -249,26 +262,60 @@ struct Group {
     candidates: Vec<Candidate>,
 }
 
-impl Problem<'_> {
-    fn candidate(&self, index: usize) -> Candidate {
+impl<'a> Problem<'a> {
+    fn candidate(&self, index: usize, sets: &mut Sets<'a>) -> Candidate {
         let item = &self.pool.items[index].item;
+        let mut candidate = self.values(&item.stats);
+        candidate.index = index;
+        candidate.needs = item.requirements.attributes;
+        if let Some(name) = &item.set
+            && let Some(bonus) = self.pool.sets.get(name)
+        {
+            let set = match sets.names.iter().position(|n| n == name) {
+                Some(set) => set,
+                None => {
+                    let mut tiers = vec![self.values(&Stats::default())];
+                    tiers.extend(bonus.tiers.iter().map(|stats| self.values(stats)));
+                    sets.names.push(name);
+                    sets.tiers.push(tiers);
+                    sets.bases.push(Vec::new());
+                    sets.names.len() - 1
+                }
+            };
+            let base = item.saved.base.as_str();
+            let bases = &mut sets.bases[set];
+            let piece = match bases.iter().position(|b| b.eq_ignore_ascii_case(base)) {
+                Some(piece) => piece,
+                None => {
+                    bases.push(base);
+                    bases.len() - 1
+                }
+            };
+            candidate.piece = Some((set, piece));
+        }
+        candidate
+    }
+
+    /// Summed item values in the dimensions of the search.
+    fn values(&self, stats: &Stats) -> Candidate {
         Candidate {
-            index,
+            index: usize::MAX,
             gain: self
                 .resist
                 .resistances
                 .iter()
-                .map(|r| self.resist.gain(*r, &item.stats))
+                .map(|r| self.resist.gain(*r, stats))
                 .collect(),
             cap_gain: self
                 .resist
                 .resistances
                 .iter()
-                .map(|r| self.resist.cap_gain(*r, &item.stats))
+                .map(|r| self.resist.cap_gain(*r, stats))
                 .collect(),
-            damage: self.damage.score(&item.stats),
-            needs: item.requirements.attributes,
-            bonus: AttributeBonus::of(&item.stats),
+            damage: self.damage.score(stats),
+            needs: [0.0; 3],
+            bonus: AttributeBonus::of(stats),
+            piece: None,
         }
     }
 
@@ -280,6 +327,7 @@ impl Problem<'_> {
         for item in &items {
             bonus.add(&AttributeBonus::of(&item.stats));
         }
+        bonus.add(&AttributeBonus::of(&self.pool.set_stats(chosen)));
         let total = bonus.total();
         items.iter().all(|item| {
             item.requirements.level <= self.wearer.level
@@ -288,7 +336,8 @@ impl Problem<'_> {
     }
 
     /// The slots the search decides, grouped, and the items that stay as they are.
-    fn plan(&self) -> (Vec<Group>, Vec<usize>) {
+    fn plan(&self) -> (Vec<Group>, Vec<Candidate>, Sets<'a>) {
+        let mut sets = Sets::default();
         let mut groups: Vec<Group> = Vec::new();
         for (index, entry) in self.pool.items.iter().enumerate() {
             let kind = entry.item.kind;
@@ -301,10 +350,10 @@ impl Problem<'_> {
                 continue;
             }
             match groups.iter_mut().find(|g| g.slots == slots) {
-                Some(group) => group.candidates.push(self.candidate(index)),
+                Some(group) => group.candidates.push(self.candidate(index, &mut sets)),
                 None => groups.push(Group {
                     slots,
-                    candidates: vec![self.candidate(index)],
+                    candidates: vec![self.candidate(index, &mut sets)],
                 }),
             }
         }
@@ -318,7 +367,7 @@ impl Problem<'_> {
                 .iter()
                 .position(|i| i.location == Location::Equipped(*slot))
             {
-                fixed.push(index);
+                fixed.push(self.candidate(index, &mut sets));
                 for group in &mut groups {
                     group.candidates.retain(|c| c.index != index);
                 }
@@ -328,12 +377,17 @@ impl Problem<'_> {
             }
         }
         groups.retain(|g| !g.slots.is_empty());
-        (groups, fixed)
+        (groups, fixed, sets)
     }
 
     /// Rates a set given as pool indices.
     pub fn evaluate(&self, chosen: &[usize]) -> Evaluation {
-        let items: Vec<&Item> = chosen.iter().map(|i| &self.pool.items[*i].item).collect();
+        let set_stats = self.pool.set_stats(chosen);
+        let items: Vec<&Stats> = chosen
+            .iter()
+            .map(|i| &self.pool.items[*i].item.stats)
+            .chain([&set_stats])
+            .collect();
         let resistances: Vec<ResistValue> = self
             .resist
             .resistances
@@ -343,12 +397,12 @@ impl Problem<'_> {
                 value: self.resist.start(*resistance)
                     + items
                         .iter()
-                        .map(|i| self.resist.gain(*resistance, &i.stats))
+                        .map(|i| self.resist.gain(*resistance, i))
                         .sum::<f32>(),
                 cap: crate::resist::BASE_CAP
                     + items
                         .iter()
-                        .map(|i| self.resist.cap_gain(*resistance, &i.stats))
+                        .map(|i| self.resist.cap_gain(*resistance, i))
                         .sum::<f32>(),
             })
             .collect();
@@ -356,7 +410,7 @@ impl Problem<'_> {
         Evaluation {
             missing: resistances.iter().map(|v| (limit(v) - v.value).max(0.0)).sum(),
             counted: resistances.iter().map(|v| v.value.min(limit(v))).sum(),
-            damage: items.iter().map(|i| self.damage.score(&i.stats)).sum(),
+            damage: items.iter().map(|i| self.damage.score(i)).sum(),
             resistances,
         }
     }
@@ -376,7 +430,7 @@ impl Problem<'_> {
 
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
-        let (mut groups, fixed) = self.plan();
+        let (mut groups, fixed, sets) = self.plan();
         for group in &mut groups {
             drop_dominated(group);
             // Promising items first: the earlier a good set is found, the more is cut.
@@ -389,17 +443,12 @@ impl Problem<'_> {
         // Small groups first keeps the tree narrow near the root.
         groups.sort_by_key(|g| g.candidates.len());
 
-        let mut search = Search::new(self, &groups, &fixed);
+        let mut search = Search::new(self, &groups, &fixed, sets.tiers);
         search.run();
         let mut slots = BTreeMap::new();
-        for slot in [Slot::MainHand, Slot::OffHand] {
-            if let Some(index) = self
-                .pool
-                .items
-                .iter()
-                .position(|i| i.location == Location::Equipped(slot))
-            {
-                slots.insert(slot, index);
+        for item in &fixed {
+            if let Location::Equipped(slot) = self.pool.items[item.index].location {
+                slots.insert(slot, item.index);
             }
         }
         for (slot, pick) in search.steps.iter().map(|s| s.slot).zip(&search.best_picks) {
@@ -417,9 +466,11 @@ impl Problem<'_> {
     }
 }
 
-/// True when `a` is at least as good as `b` in everything the search looks at.
+/// True when `a` is at least as good as `b` in everything the search looks
+/// at. A piece of a set is only matched by another copy of the same piece.
 fn at_least(a: &Candidate, b: &Candidate) -> bool {
-    a.damage >= b.damage
+    (b.piece.is_none() || a.piece == b.piece)
+        && a.damage >= b.damage
         && (0..3).all(|n| {
             a.needs[n] <= b.needs[n]
                 && a.bonus.flat[n] >= b.bonus.flat[n]
@@ -498,6 +549,12 @@ struct Search<'a> {
     bonus: AttributeBonus,
     /// The highest requirement among the picked items, per attribute.
     needs: Attributes,
+    /// Per set, the bonus for 0, 1, 2, … different pieces.
+    sets: Vec<Vec<Candidate>>,
+    /// Per set, the piece numbers of the picked items.
+    pieces: Vec<Vec<usize>>,
+    /// `set_rest[d][s]`: how many of the steps `d..` can add a piece of set `s`.
+    set_rest: Vec<Vec<usize>>,
     picks: Vec<Option<usize>>,
     /// Position of each pick in its candidate list, to keep a group's picks apart.
     positions: Vec<Option<usize>>,
@@ -509,7 +566,12 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn new(problem: &'a Problem<'a>, groups: &'a [Group], fixed: &[usize]) -> Self {
+    fn new(
+        problem: &'a Problem<'a>,
+        groups: &'a [Group],
+        fixed: &[Candidate],
+        sets: Vec<Vec<Candidate>>,
+    ) -> Self {
         let mut steps = Vec::new();
         for group in groups {
             for (n, slot) in group.slots.iter().enumerate() {
@@ -553,8 +615,21 @@ impl<'a> Search<'a> {
         let mut damage = 0.0;
         let mut bonus = problem.wearer.attributes;
         let mut needs: Attributes = [0.0; 3];
-        for index in fixed {
-            let fixed = problem.candidate(*index);
+        let mut pieces = vec![Vec::new(); sets.len()];
+        let mut set_rest = vec![vec![0usize; sets.len()]; steps.len() + 1];
+        for depth in (0..steps.len()).rev() {
+            for set in 0..sets.len() {
+                let adds = steps[depth]
+                    .candidates
+                    .iter()
+                    .any(|c| c.piece.is_some_and(|p| p.0 == set));
+                set_rest[depth][set] = set_rest[depth + 1][set] + usize::from(adds);
+            }
+        }
+        for fixed in fixed {
+            if let Some((set, piece)) = fixed.piece {
+                pieces[set].push(piece);
+            }
             for r in 0..dims {
                 value[r] += fixed.gain[r];
                 cap[r] += fixed.cap_gain[r];
@@ -573,6 +648,9 @@ impl<'a> Search<'a> {
             damage,
             bonus,
             needs,
+            sets,
+            pieces,
+            set_rest,
             picks: vec![None; count],
             positions: vec![None; count],
             best_picks: vec![None; count],
@@ -591,22 +669,59 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// The most the sets can give from `depth` on: per set and dimension the
+    /// best tier between the pieces picked and the pieces still reachable.
+    /// With nothing left to pick this is exactly the bonus of the picks.
+    fn set_extra(&self, depth: usize) -> Rest {
+        let dims = self.value.len();
+        let mut extra = Rest {
+            gain: vec![0.0; dims],
+            cap_gain: vec![0.0; dims],
+            damage: 0.0,
+            bonus: AttributeBonus::default(),
+        };
+        for (set, tiers) in self.sets.iter().enumerate() {
+            let picked = &self.pieces[set];
+            let count = picked
+                .iter()
+                .enumerate()
+                .filter(|(n, p)| !picked[..*n].contains(p))
+                .count();
+            let last = tiers.len() - 1;
+            let reachable = &tiers[count.min(last)..=(count + self.set_rest[depth][set]).min(last)];
+            let best = |f: &dyn Fn(&Candidate) -> f32| reachable.iter().map(f).fold(f32::MIN, f32::max);
+            for r in 0..dims {
+                extra.gain[r] += best(&|c| c.gain[r]);
+                extra.cap_gain[r] += best(&|c| c.cap_gain[r]);
+            }
+            extra.damage += best(&|c| c.damage);
+            for n in 0..3 {
+                extra.bonus.flat[n] += best(&|c| c.bonus.flat[n]);
+                extra.bonus.percent[n] += best(&|c| c.bonus.percent[n]);
+            }
+        }
+        extra
+    }
+
     /// The best scores still reachable from `depth` with the current picks.
-    fn bound(&self, depth: usize) -> (f32, f32) {
+    fn bound(&self, depth: usize, sets: &Rest) -> (f32, f32) {
         let rest = &self.rest[depth];
         let counted: f32 = (0..self.value.len())
-            .map(|r| (self.value[r] + rest.gain[r]).min(self.cap[r] + rest.cap_gain[r]))
+            .map(|r| {
+                (self.value[r] + rest.gain[r] + sets.gain[r])
+                    .min(self.cap[r] + rest.cap_gain[r] + sets.cap_gain[r])
+            })
             .sum();
-        self.ordered(counted, self.damage + rest.damage)
+        self.ordered(counted, self.damage + rest.damage + sets.damage)
     }
 
     /// False when the picked items ask for more of an attribute than the
     /// wearer can reach even with the best items still to come.
-    fn can_wear(&self, depth: usize) -> bool {
+    fn can_wear(&self, depth: usize, sets: &Rest) -> bool {
         let rest = &self.rest[depth].bonus;
         (0..3).all(|n| {
-            let reachable = (self.bonus.flat[n] + rest.flat[n])
-                * (1.0 + (self.bonus.percent[n] + rest.percent[n]) / 100.0);
+            let reachable = (self.bonus.flat[n] + rest.flat[n] + sets.bonus.flat[n])
+                * (1.0 + (self.bonus.percent[n] + rest.percent[n] + sets.bonus.percent[n]) / 100.0);
             self.needs[n] <= reachable + ATTRIBUTE_SLACK
         })
     }
@@ -624,10 +739,11 @@ impl<'a> Search<'a> {
             self.timed_out = true;
             return;
         }
-        if !self.can_wear(depth) {
+        let sets = self.set_extra(depth);
+        if !self.can_wear(depth, &sets) {
             return;
         }
-        let (first, second) = self.bound(depth);
+        let (first, second) = self.bound(depth, &sets);
         if let Some((best_first, best_second)) = self.best {
             let cannot_win = first < best_first - EPSILON
                 || (first <= best_first + EPSILON && second <= best_second + EPSILON);
@@ -676,6 +792,13 @@ impl<'a> Search<'a> {
         for n in 0..3 {
             self.bonus.flat[n] += sign * candidate.bonus.flat[n];
             self.bonus.percent[n] += sign * candidate.bonus.percent[n];
+        }
+        if let Some((set, piece)) = candidate.piece {
+            if sign > 0.0 {
+                self.pieces[set].push(piece);
+            } else {
+                self.pieces[set].pop();
+            }
         }
     }
 }

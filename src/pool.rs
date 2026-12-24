@@ -1,10 +1,11 @@
 //! Everything the optimizer may choose from, and where each item lies.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::character::{Character, PlacedItem};
 use crate::game::GameData;
-use crate::item::{Item, Slot};
+use crate::item::{Item, Slot, Stats};
 use crate::stash::SharedStash;
 use crate::{Error, Result};
 
@@ -69,6 +70,23 @@ pub struct Pool {
     pub items: Vec<PoolItem>,
     /// Stored items that are equipment by position but unknown to the database.
     pub unknown: usize,
+    /// The item sets the items of the pool belong to, by set record.
+    pub sets: BTreeMap<String, SetBonus>,
+}
+
+/// What an item set gives for the number of its pieces worn.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SetBonus {
+    pub name: String,
+    /// `tiers[n - 1]` is the whole bonus with `n` different pieces worn.
+    pub tiers: Vec<Stats>,
+}
+
+impl SetBonus {
+    /// The bonus with `pieces` different pieces worn.
+    pub fn at(&self, pieces: usize) -> Option<&Stats> {
+        self.tiers.get(pieces.min(self.tiers.len()).checked_sub(1)?)
+    }
 }
 
 impl Pool {
@@ -147,15 +165,72 @@ impl Pool {
             return Ok(());
         }
         match data.resolve(saved)? {
-            Some(item) => self.items.push(PoolItem { item, location }),
+            Some(item) => {
+                if let Some(set) = &item.set
+                    && !self.sets.contains_key(set)
+                    && let Some(bonus) = data.set_bonus(set)?
+                {
+                    self.sets.insert(set.clone(), bonus);
+                }
+                self.items.push(PoolItem { item, location });
+            }
             None if !data.db.contains(&saved.base) => self.unknown += 1,
             None => {}
         }
         Ok(())
     }
 
+    /// The sets with pieces among the items `chosen` (pool indices), each
+    /// with the number of different pieces. Two copies of a piece count once.
+    pub fn worn_sets(&self, chosen: &[usize]) -> Vec<(&SetBonus, usize)> {
+        let mut pieces: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for index in chosen {
+            let item = &self.items[*index].item;
+            if let Some(set) = &item.set {
+                let bases = pieces.entry(set).or_default();
+                if !bases.iter().any(|b| b.eq_ignore_ascii_case(&item.saved.base)) {
+                    bases.push(&item.saved.base);
+                }
+            }
+        }
+        pieces
+            .into_iter()
+            .filter_map(|(set, bases)| Some((self.sets.get(set)?, bases.len())))
+            .collect()
+    }
+
+    /// The summed set bonuses of the items `chosen`.
+    pub fn set_stats(&self, chosen: &[usize]) -> Stats {
+        let mut stats = Stats::default();
+        for (set, pieces) in self.worn_sets(chosen) {
+            if let Some(bonus) = set.at(pieces) {
+                stats.add_all(bonus);
+            }
+        }
+        stats
+    }
+
     /// What the chosen character wears in `slot`.
     pub fn equipped(&self, slot: Slot) -> Option<&PoolItem> {
         self.items.iter().find(|i| i.location == Location::Equipped(slot))
+    }
+}
+
+impl GameData {
+    /// The bonuses of the item set stored in `record`, per number of pieces.
+    pub fn set_bonus(&self, record: &str) -> Result<Option<SetBonus>> {
+        let Some(set) = self.db.record(record)? else {
+            return Ok(None);
+        };
+        let members = set.texts("setMembers").len();
+        let tiers = (0..members)
+            .map(|index| {
+                let mut stats = Stats::default();
+                stats.add_record(&set, index);
+                stats
+            })
+            .collect();
+        let name = set.text("setName").map(|tag| self.text(tag)).unwrap_or_default();
+        Ok(Some(SetBonus { name, tiers }))
     }
 }

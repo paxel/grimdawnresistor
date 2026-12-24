@@ -310,3 +310,61 @@ fn every_installed_character_can_wear_what_it_wears() {
         }
     }
 }
+
+#[test]
+fn set_bonuses_are_read_per_number_of_pieces() {
+    let mut g = game("pool-sets");
+    let set = "records/items/lootsets/flame.dbr";
+    let helm = g.gear(
+        "flamehelm",
+        "ArmorProtective_Head",
+        "Flame Helm",
+        &[("itemSetName", text(set))],
+    );
+    let boots = g.gear(
+        "flameboots",
+        "ArmorProtective_Feet",
+        "Flame Boots",
+        &[("itemSetName", text(set))],
+    );
+    let belt = g.gear(
+        "flamebelt",
+        "ArmorProtective_Waist",
+        "Flame Belt",
+        &[("itemSetName", text(set))],
+    );
+    g.arz.record(
+        set,
+        &[
+            ("setName", text("tagFlameSet")),
+            (
+                "setMembers",
+                common::Field::Text(vec![helm.clone(), boots.clone(), belt.clone()]),
+            ),
+            ("defensiveFire", common::Field::Float(vec![0.0, 10.0, 10.0])),
+            (
+                "offensiveFireModifier",
+                common::Field::Float(vec![0.0, 0.0, 50.0]),
+            ),
+        ],
+    );
+    g.texts.push_str("tagFlameSet=Flame Regalia\n");
+    let data = open(&g);
+
+    let mut c = character("Hero");
+    c.gear[0] = item(&helm);
+    c.gear[4] = item(&boots);
+    c.bags[0].push(item(&belt));
+    c.bags[0].push(item(&helm));
+    let pool = Pool::build(&data, &[parse(&c)], &SharedStash::default(), "Hero").unwrap();
+
+    let bonus = pool.sets.values().next().unwrap();
+    assert_eq!(bonus.name, "Flame Regalia");
+    assert_eq!(bonus.tiers.len(), 3);
+    assert_eq!(pool.set_stats(&[0]).get("defensiveFire"), 0.0);
+    assert_eq!(pool.set_stats(&[0, 1]).get("defensiveFire"), 10.0);
+    // The second helm adds no piece.
+    assert_eq!(pool.set_stats(&[0, 1, 3]).get("offensiveFireModifier"), 0.0);
+    assert_eq!(pool.set_stats(&[0, 1, 2]).get("offensiveFireModifier"), 50.0);
+    assert_eq!(pool.worn_sets(&[0, 1, 2])[0].1, 3);
+}
