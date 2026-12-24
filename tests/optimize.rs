@@ -1388,3 +1388,134 @@ fn a_craft_leaves_its_materials_out_of_the_sockets() {
     assert!(solution.components.is_empty());
     assert_eq!(solution.evaluation.resistances[0].value, 30.0);
 }
+
+/// The pool after the advice of `solution` was followed in the game.
+fn followed(pool: &Pool, solution: &grimdawnresistor::optimize::Solution) -> Pool {
+    let mut next = pool.clone();
+    for entry in &mut next.items {
+        if matches!(entry.location, Location::Equipped(_)) {
+            entry.location = Location::SharedStash { tab: 9, x: 0, y: 0 };
+        }
+    }
+    for (slot, index) in &solution.slots {
+        next.items[*index].location = Location::Equipped(*slot);
+    }
+    for (slot, number) in &solution.components {
+        let item = &mut next.items[solution.slots[slot]].item;
+        let old: Vec<(String, f32)> = item.inserted.iter().map(|(f, a)| (f.to_string(), a)).collect();
+        for (field, amount) in old {
+            item.stats.add(&field, -amount);
+        }
+        let component = &pool.components[*number].component;
+        item.stats.add_all(&component.stats);
+        item.inserted = component.stats.clone();
+        item.component = Some(component.name.clone());
+        item.saved.component = "records/inserted.dbr".to_string();
+        next.components[*number].count -= 1;
+    }
+    next
+}
+
+#[test]
+fn advice_that_was_followed_leads_to_no_new_advice() {
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % n
+    };
+    for round in 0..60 {
+        let kinds = [
+            (ItemKind::Head, Slot::Head),
+            (ItemKind::Feet, Slot::Feet),
+            (ItemKind::Waist, Slot::Waist),
+        ];
+        let mut items = Vec::new();
+        for n in 0..9 {
+            let (kind, slot) = kinds[(n % 3) as usize];
+            let mut item = make(
+                &format!("item {n}"),
+                kind,
+                &[
+                    ("defensiveFire", next(40) as f32),
+                    ("defensiveCold", next(40) as f32),
+                    ("offensiveFireMin", next(6) as f32),
+                    ("offensiveFireModifier", next(4) as f32 * 10.0),
+                ],
+            );
+            // Some items hold a component already, some with a damage range.
+            if next(2) == 0 {
+                let inserted = [
+                    ("defensiveFire", next(15) as f32),
+                    ("offensiveFireMin", next(5) as f32),
+                    ("offensiveFireMax", next(12) as f32),
+                ];
+                for (field, amount) in inserted {
+                    item.stats.add(field, amount);
+                    item.inserted.add(field, amount);
+                }
+                item.component = Some("Old".to_string());
+                item.saved.component = "records/old.dbr".to_string();
+            }
+            items.push(if n < 3 { worn(item, slot) } else { spare(item, n) });
+        }
+        let components = (0..4)
+            .map(|n| {
+                loose(
+                    &format!("component {n}"),
+                    &["head", "feet", "waist"],
+                    1 + next(2),
+                    &[
+                        ("defensiveFire", next(20) as f32),
+                        ("defensiveCold", next(20) as f32),
+                        ("offensiveFireMin", next(8) as f32),
+                        ("offensiveFireMax", next(16) as f32),
+                    ],
+                )
+            })
+            .collect();
+        let pool = Pool {
+            items,
+            unknown: 0,
+            stock: Default::default(),
+            sets: Default::default(),
+            components,
+        };
+        let resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+        let damage = fire_goal();
+        for mode in [Mode::ResistFirst, Mode::DamageFirst] {
+            let problem = |pool| Problem {
+                pool,
+                resist: &resist,
+                damage: &damage,
+                wearer: Wearer::unrestricted(),
+                hands: Hands::of(None, pool),
+                locked: Vec::new(),
+                mode,
+                replace_components: round % 2 == 0,
+                time_limit: Duration::from_secs(10),
+            };
+            let first = problem(&pool).solve();
+            let after = followed(&pool, &first);
+            let second = problem(&after).solve();
+            let worn_now = |pool: &Pool, slots: &BTreeMap<Slot, usize>| {
+                slots
+                    .iter()
+                    .all(|(slot, index)| pool.items[*index].location == Location::Equipped(*slot))
+            };
+            assert!(
+                worn_now(&after, &second.slots) && second.components.is_empty(),
+                "round {round} {mode:?}: {:?} {:?}",
+                names(&after, &second.slots),
+                second.components
+            );
+            assert_eq!(
+                first.evaluation.counted, second.evaluation.counted,
+                "round {round} {mode:?}"
+            );
+            assert!(
+                (first.evaluation.damage - second.evaluation.damage).abs() < 0.01,
+                "round {round} {mode:?}"
+            );
+        }
+    }
+}

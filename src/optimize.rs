@@ -232,6 +232,12 @@ pub struct Problem<'a> {
     pub time_limit: Duration,
 }
 
+/// How often the set is searched again with its components in place.
+const MAX_ROUNDS: usize = 8;
+
+/// Stands for the record of a component that the advice puts into an item.
+const INSERTED: &str = "inserted by advice";
+
 /// The result of a search.
 #[derive(Debug, Clone)]
 pub struct Solution {
@@ -407,28 +413,20 @@ impl<'a> Problem<'a> {
 
     /// Rates a set given as pool indices.
     pub fn evaluate(&self, chosen: &[usize]) -> Evaluation {
-        self.rate(chosen, &[], &[])
+        self.rate(chosen, &[])
     }
 
-    /// Rates a set with loose components (indices into the pool's) added
-    /// and the inserted components of the items `emptied` taken out.
-    fn rate(&self, chosen: &[usize], components: &[usize], emptied: &[usize]) -> Evaluation {
+    /// Rates a set; `socketed` gives the values of the items (pool indices)
+    /// that get a loose component, see [`Self::with_component`].
+    fn rate(&self, chosen: &[usize], socketed: &[(usize, Stats)]) -> Evaluation {
         let set_stats = self.pool.set_stats(chosen);
-        let mut taken_out = Stats::default();
-        for index in emptied {
-            for (field, amount) in self.pool.items[*index].item.inserted.iter() {
-                taken_out.add(field, -amount);
-            }
-        }
         let items: Vec<&Stats> = chosen
             .iter()
-            .map(|i| &self.pool.items[*i].item.stats)
-            .chain([&set_stats, &taken_out])
-            .chain(
-                components
-                    .iter()
-                    .map(|c| &self.pool.components[*c].component.stats),
-            )
+            .map(|i| match socketed.iter().find(|(item, _)| item == i) {
+                Some((_, stats)) => stats,
+                None => &self.pool.items[*i].item.stats,
+            })
+            .chain([&set_stats])
             .collect();
         let resistances: Vec<ResistValue> = self
             .resist
@@ -472,6 +470,43 @@ impl<'a> Problem<'a> {
 
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
+        // The search chooses the items, the components come after it. They
+        // can change which items are best, so the set is searched again with
+        // them in place until a round changes nothing: advice that was
+        // followed must not lead to new advice.
+        let mut solution = self.solve_round();
+        for _ in 0..MAX_ROUNDS {
+            // Always from the pool as it is: a component of an item that a
+            // later round takes off again is free for another socket.
+            let pool = applied(self.pool, &solution);
+            let next = Problem {
+                pool: &pool,
+                ..self.clone()
+            }
+            .solve_round();
+            let settled = next.components.is_empty()
+                && next
+                    .slots
+                    .iter()
+                    .all(|(slot, index)| pool.items[*index].location == Location::Equipped(*slot));
+            let mut components = solution.components;
+            components.retain(|slot, _| next.slots.get(slot) == solution.slots.get(slot));
+            components.extend(next.components.iter().map(|(slot, number)| (*slot, *number)));
+            solution = Solution {
+                components,
+                proven_optimal: solution.proven_optimal && next.proven_optimal,
+                materials_short: solution.materials_short || next.materials_short,
+                ..next
+            };
+            if settled {
+                break;
+            }
+        }
+        solution
+    }
+
+    /// One search with the components for its result.
+    fn solve_round(&self) -> Solution {
         // Every crafted item fits the material storage on its own; when the
         // chosen ones do not fit together, one is left out and the search
         // starts again.
@@ -556,9 +591,8 @@ impl<'a> Problem<'a> {
         self.prefer_owned(excluded, &mut slots);
         let chosen: Vec<usize> = slots.values().copied().collect();
         let components = self.fill_sockets(&slots);
-        let (added, emptied) = self.socket_changes(&slots, &components);
         Solution {
-            evaluation: self.rate(&chosen, &added, &emptied),
+            evaluation: self.rate(&chosen, &self.socketed(&slots, &components)),
             slots,
             components,
             proven_optimal: !search.timed_out,
@@ -599,8 +633,7 @@ impl Problem<'_> {
     /// when the character cannot wear the set.
     fn socketed_score(&self, slots: &BTreeMap<Slot, usize>) -> Option<Score> {
         let chosen: Vec<usize> = slots.values().copied().collect();
-        let (added, emptied) = self.socket_changes(slots, &self.fill_sockets(slots));
-        let e = self.rate(&chosen, &added, &emptied);
+        let e = self.rate(&chosen, &self.socketed(slots, &self.fill_sockets(slots)));
         self.wearable(&chosen).then_some((e.counted, e.damage))
     }
 
@@ -643,19 +676,29 @@ impl Problem<'_> {
         }
     }
 
-    /// The loose components that `filled` puts in, and the items that lose
-    /// their inserted component for it.
-    fn socket_changes(
-        &self,
-        slots: &BTreeMap<Slot, usize>,
-        filled: &BTreeMap<Slot, usize>,
-    ) -> (Vec<usize>, Vec<usize>) {
-        let emptied = filled
-            .keys()
-            .filter_map(|slot| slots.get(slot).copied())
-            .filter(|index| !self.pool.items[*index].item.saved.component.is_empty())
-            .collect();
-        (filled.values().copied().collect(), emptied)
+    /// The values of an item of the pool once the loose component `number`
+    /// sits in it, in place of what it holds now. Item and component are
+    /// rated as one, the way the next run sees them when the advice was
+    /// followed: ranges of flat damage do not add up piece by piece.
+    fn with_component(&self, item: usize, number: usize) -> Stats {
+        let item = &self.pool.items[item].item;
+        let mut stats = item.stats.clone();
+        for (field, amount) in item.inserted.iter() {
+            stats.add(field, -amount);
+        }
+        stats.add_all(&self.pool.components[number].component.stats);
+        stats
+    }
+
+    /// The items that `filled` puts a loose component into, with their new values.
+    fn socketed(&self, slots: &BTreeMap<Slot, usize>, filled: &BTreeMap<Slot, usize>) -> Vec<(usize, Stats)> {
+        filled
+            .iter()
+            .filter_map(|(slot, number)| {
+                let item = *slots.get(slot)?;
+                Some((item, self.with_component(item, *number)))
+            })
+            .collect()
     }
 
     /// Picks loose components for the sockets of a chosen set: again and
@@ -665,9 +708,8 @@ impl Problem<'_> {
     /// comes after the search and is not part of what the search proves.
     fn fill_sockets(&self, slots: &BTreeMap<Slot, usize>) -> BTreeMap<Slot, usize> {
         let chosen: Vec<usize> = slots.values().copied().collect();
-        let score = |filled: &BTreeMap<Slot, usize>| {
-            let (added, emptied) = self.socket_changes(slots, filled);
-            let e = self.rate(&chosen, &added, &emptied);
+        let score = |socketed: &[(usize, Stats)]| {
+            let e = self.rate(&chosen, socketed);
             match self.mode {
                 Mode::ResistFirst => (e.counted, e.damage),
                 Mode::DamageFirst => (e.damage, e.counted),
@@ -684,7 +726,8 @@ impl Problem<'_> {
             }
         }
         let mut filled: BTreeMap<Slot, usize> = BTreeMap::new();
-        let mut current = score(&filled);
+        let mut socketed: Vec<(usize, Stats)> = Vec::new();
+        let mut current = score(&socketed);
         loop {
             let mut best: Option<(Slot, usize, (f32, f32))> = None;
             for (slot, index) in slots {
@@ -704,9 +747,9 @@ impl Problem<'_> {
                     {
                         continue;
                     }
-                    filled.insert(*slot, number);
-                    let with = score(&filled);
-                    filled.remove(slot);
+                    socketed.push((*index, self.with_component(*index, number)));
+                    let with = score(&socketed);
+                    socketed.pop();
                     if better(with, best.map_or(current, |b| b.2)) {
                         best = Some((*slot, number, with));
                     }
@@ -716,6 +759,7 @@ impl Problem<'_> {
                 return filled;
             };
             filled.insert(slot, number);
+            socketed.push((slots[&slot], self.with_component(slots[&slot], number)));
             left[number] -= 1;
             for (record, count) in &self.pool.components[number].needs {
                 if let Some(stored) = stock.get_mut(record) {
@@ -725,6 +769,46 @@ impl Problem<'_> {
             current = with;
         }
     }
+}
+
+/// The pool as it is once the advice of `solution` was followed: the chosen
+/// items are worn, the components sit in them, the materials are spent.
+fn applied(pool: &Pool, solution: &Solution) -> Pool {
+    let mut next = pool.clone();
+    let spend = |stock: &mut BTreeMap<String, u32>, record: &str, count: u32| {
+        if let Some(stored) = stock.get_mut(record) {
+            *stored = stored.saturating_sub(count);
+        }
+    };
+    for entry in &mut next.items {
+        if matches!(entry.location, Location::Equipped(_)) {
+            entry.location = Location::WeaponSwap;
+        }
+    }
+    for (slot, index) in &solution.slots {
+        for (record, count) in pool.items[*index].location.needs() {
+            spend(&mut next.stock, record, count);
+        }
+        next.items[*index].location = Location::Equipped(*slot);
+    }
+    for (slot, number) in &solution.components {
+        let Some(index) = solution.slots.get(slot) else {
+            continue;
+        };
+        let loose = &pool.components[*number];
+        let item = &mut next.items[*index].item;
+        for (field, amount) in pool.items[*index].item.inserted.iter() {
+            item.stats.add(field, -amount);
+        }
+        item.stats.add_all(&loose.component.stats);
+        item.inserted = loose.component.stats.clone();
+        item.saved.component = INSERTED.to_string();
+        next.components[*number].count = next.components[*number].count.saturating_sub(1);
+        for (record, count) in &loose.needs {
+            spend(&mut next.stock, record, *count);
+        }
+    }
+    next
 }
 
 /// True when the material storage `stock` holds everything in `needs`.
