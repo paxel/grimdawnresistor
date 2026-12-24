@@ -1,0 +1,438 @@
+//! The search for the best set.
+//!
+//! Every slot gets one item of the pool or stays empty. Two goals are
+//! compared lexicographically; which one comes first is the mode. The search
+//! is a depth-first branch and bound: a branch is cut as soon as even the
+//! best items still to come cannot beat the best set found so far.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use crate::damage::DamageGoal;
+use crate::item::{Item, Slot};
+use crate::pool::{Location, Pool};
+use crate::resist::{ResistGoal, ResistValue};
+
+/// Which goal is optimised fully; the other one only breaks ties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Resistances first, damage second.
+    #[default]
+    ResistFirst,
+    /// Damage first, resistances second.
+    DamageFirst,
+}
+
+/// Two scores closer than this count as equal.
+const EPSILON: f32 = 1e-3;
+
+/// How good a set is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluation {
+    /// Every counted resistance with its value and cap.
+    pub resistances: Vec<ResistValue>,
+    /// Points missing up to cap plus overcap buffer, over all counted resistances.
+    pub missing: f32,
+    /// The resistance points that count: each value up to its cap plus buffer.
+    /// This is what the search maximises; with equal caps it is the same as
+    /// minimising `missing`, and a raised cap never makes a set look worse.
+    pub counted: f32,
+    /// The weighted damage sum.
+    pub damage: f32,
+}
+
+/// What to optimise.
+#[derive(Debug, Clone)]
+pub struct Problem<'a> {
+    pub pool: &'a Pool,
+    pub resist: &'a ResistGoal,
+    pub damage: &'a DamageGoal,
+    pub mode: Mode,
+    /// How long the search may run before it returns the best set so far.
+    pub time_limit: Duration,
+}
+
+/// The result of a search.
+#[derive(Debug, Clone)]
+pub struct Solution {
+    /// The chosen item per slot, as an index into the pool. A slot that is
+    /// missing stays empty.
+    pub slots: BTreeMap<Slot, usize>,
+    pub evaluation: Evaluation,
+    /// False when the time limit ended the search before the optimum was proven.
+    pub proven_optimal: bool,
+}
+
+/// The values of one item in the dimensions the search works with.
+#[derive(Debug, Clone)]
+struct Candidate {
+    /// Index into the pool.
+    index: usize,
+    gain: Vec<f32>,
+    cap_gain: Vec<f32>,
+    damage: f32,
+}
+
+/// Slots that take the same items, such as the two rings.
+#[derive(Debug, Clone)]
+struct Group {
+    slots: Vec<Slot>,
+    candidates: Vec<Candidate>,
+}
+
+impl Problem<'_> {
+    fn candidate(&self, index: usize) -> Candidate {
+        let item = &self.pool.items[index].item;
+        Candidate {
+            index,
+            gain: self
+                .resist
+                .resistances
+                .iter()
+                .map(|r| self.resist.gain(*r, &item.stats))
+                .collect(),
+            cap_gain: self
+                .resist
+                .resistances
+                .iter()
+                .map(|r| self.resist.cap_gain(*r, &item.stats))
+                .collect(),
+            damage: self.damage.score(&item.stats),
+        }
+    }
+
+    /// The slots the search decides, grouped, and the items that stay as they are.
+    fn plan(&self) -> (Vec<Group>, Vec<usize>) {
+        let mut groups: Vec<Group> = Vec::new();
+        for (index, entry) in self.pool.items.iter().enumerate() {
+            let slots = entry.item.kind.gear_slots();
+            if slots.is_empty() {
+                continue;
+            }
+            match groups.iter_mut().find(|g| g.slots == slots) {
+                Some(group) => group.candidates.push(self.candidate(index)),
+                None => groups.push(Group {
+                    slots: slots.to_vec(),
+                    candidates: vec![self.candidate(index)],
+                }),
+            }
+        }
+        // The hands keep what they hold.
+        let fixed = [Slot::MainHand, Slot::OffHand]
+            .into_iter()
+            .filter_map(|slot| {
+                self.pool
+                    .items
+                    .iter()
+                    .position(|i| i.location == Location::Equipped(slot))
+            })
+            .collect();
+        (groups, fixed)
+    }
+
+    /// Rates a set given as pool indices.
+    pub fn evaluate(&self, chosen: &[usize]) -> Evaluation {
+        let items: Vec<&Item> = chosen.iter().map(|i| &self.pool.items[*i].item).collect();
+        let resistances: Vec<ResistValue> = self
+            .resist
+            .resistances
+            .iter()
+            .map(|resistance| ResistValue {
+                resistance: *resistance,
+                value: self.resist.start(*resistance)
+                    + items
+                        .iter()
+                        .map(|i| self.resist.gain(*resistance, &i.stats))
+                        .sum::<f32>(),
+                cap: crate::resist::BASE_CAP
+                    + items
+                        .iter()
+                        .map(|i| self.resist.cap_gain(*resistance, &i.stats))
+                        .sum::<f32>(),
+            })
+            .collect();
+        let limit = |v: &ResistValue| v.cap + self.resist.overcap;
+        Evaluation {
+            missing: resistances.iter().map(|v| (limit(v) - v.value).max(0.0)).sum(),
+            counted: resistances.iter().map(|v| v.value.min(limit(v))).sum(),
+            damage: items.iter().map(|i| self.damage.score(&i.stats)).sum(),
+            resistances,
+        }
+    }
+
+    /// Rates what the character wears now.
+    pub fn evaluate_current(&self) -> Evaluation {
+        let worn: Vec<usize> = self
+            .pool
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| matches!(i.location, Location::Equipped(_)))
+            .map(|(index, _)| index)
+            .collect();
+        self.evaluate(&worn)
+    }
+
+    /// Searches the best set.
+    pub fn solve(&self) -> Solution {
+        let (mut groups, fixed) = self.plan();
+        for group in &mut groups {
+            drop_dominated(group);
+            // Promising items first: the earlier a good set is found, the more is cut.
+            let key = |c: &Candidate| match self.mode {
+                Mode::ResistFirst => c.gain.iter().sum::<f32>(),
+                Mode::DamageFirst => c.damage,
+            };
+            group.candidates.sort_by(|a, b| key(b).total_cmp(&key(a)));
+        }
+        // Small groups first keeps the tree narrow near the root.
+        groups.sort_by_key(|g| g.candidates.len());
+
+        let mut search = Search::new(self, &groups, &fixed);
+        search.run();
+        let mut slots = BTreeMap::new();
+        for slot in [Slot::MainHand, Slot::OffHand] {
+            if let Some(index) = self
+                .pool
+                .items
+                .iter()
+                .position(|i| i.location == Location::Equipped(slot))
+            {
+                slots.insert(slot, index);
+            }
+        }
+        for (slot, pick) in search.steps.iter().map(|s| s.slot).zip(&search.best_picks) {
+            if let Some(index) = pick {
+                slots.insert(slot, *index);
+            }
+        }
+        keep_worn_in_place(self.pool, &groups, &mut slots);
+        let chosen: Vec<usize> = slots.values().copied().collect();
+        Solution {
+            evaluation: self.evaluate(&chosen),
+            slots,
+            proven_optimal: !search.timed_out,
+        }
+    }
+}
+
+/// True when `a` is at least as good as `b` in everything the search looks at.
+fn at_least(a: &Candidate, b: &Candidate) -> bool {
+    a.damage >= b.damage
+        && a.gain.iter().zip(&b.gain).all(|(x, y)| x >= y)
+        && a.cap_gain.iter().zip(&b.cap_gain).all(|(x, y)| x >= y)
+}
+
+/// Removes items that as many others beat or equal as the group has slots:
+/// such an item can always be swapped for one of them without loss.
+fn drop_dominated(group: &mut Group) {
+    let slots = group.slots.len();
+    let candidates = &group.candidates;
+    let keep: Vec<bool> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let better = candidates
+                .iter()
+                .enumerate()
+                .filter(|(j, d)| *j != i && at_least(d, c) && (!at_least(c, d) || *j < i))
+                .count();
+            better < slots
+        })
+        .collect();
+    let mut keep = keep.into_iter();
+    group.candidates.retain(|_| keep.next().unwrap_or(true));
+}
+
+/// An item that is already worn in one slot of its group stays in that slot.
+fn keep_worn_in_place(pool: &Pool, groups: &[Group], slots: &mut BTreeMap<Slot, usize>) {
+    for group in groups.iter().filter(|g| g.slots.len() == 2) {
+        let (first, second) = (group.slots[0], group.slots[1]);
+        let worn = |slot: Slot, index: Option<&usize>| {
+            index.is_some_and(|i| pool.items[*i].location == Location::Equipped(slot))
+        };
+        if worn(second, slots.get(&first)) || worn(first, slots.get(&second)) {
+            let (a, b) = (slots.remove(&first), slots.remove(&second));
+            if let Some(index) = a {
+                slots.insert(second, index);
+            }
+            if let Some(index) = b {
+                slots.insert(first, index);
+            }
+        }
+    }
+}
+
+/// One decision of the search: a slot and the items it may take.
+struct Step<'a> {
+    slot: Slot,
+    candidates: &'a [Candidate],
+    /// True when the previous step fills a slot of the same group.
+    follows_same_group: bool,
+}
+
+/// The best the steps from a given depth on can still add, per dimension.
+#[derive(Clone)]
+struct Rest {
+    gain: Vec<f32>,
+    cap_gain: Vec<f32>,
+    damage: f32,
+}
+
+struct Search<'a> {
+    problem: &'a Problem<'a>,
+    steps: Vec<Step<'a>>,
+    /// `rest[d]` covers the steps `d..`.
+    rest: Vec<Rest>,
+    value: Vec<f32>,
+    cap: Vec<f32>,
+    damage: f32,
+    picks: Vec<Option<usize>>,
+    /// Position of each pick in its candidate list, to keep a group's picks apart.
+    positions: Vec<Option<usize>>,
+    best_picks: Vec<Option<usize>>,
+    best: Option<(f32, f32)>,
+    started: Instant,
+    nodes: u64,
+    timed_out: bool,
+}
+
+impl<'a> Search<'a> {
+    fn new(problem: &'a Problem<'a>, groups: &'a [Group], fixed: &[usize]) -> Self {
+        let mut steps = Vec::new();
+        for group in groups {
+            for (n, slot) in group.slots.iter().enumerate() {
+                steps.push(Step {
+                    slot: *slot,
+                    candidates: &group.candidates,
+                    follows_same_group: n > 0,
+                });
+            }
+        }
+        let dims = problem.resist.resistances.len();
+        let mut rest = vec![
+            Rest {
+                gain: vec![0.0; dims],
+                cap_gain: vec![0.0; dims],
+                damage: 0.0,
+            };
+            steps.len() + 1
+        ];
+        for depth in (0..steps.len()).rev() {
+            let mut here = rest[depth + 1].clone();
+            // A slot may stay empty, so no dimension can lose from a step.
+            let best =
+                |f: &dyn Fn(&Candidate) -> f32| steps[depth].candidates.iter().map(f).fold(0.0f32, f32::max);
+            for r in 0..dims {
+                here.gain[r] += best(&|c| c.gain[r]);
+                here.cap_gain[r] += best(&|c| c.cap_gain[r]);
+            }
+            here.damage += best(&|c| c.damage);
+            rest[depth] = here;
+        }
+
+        let resist = problem.resist;
+        let mut value: Vec<f32> = resist.resistances.iter().map(|r| resist.start(*r)).collect();
+        let mut cap = vec![crate::resist::BASE_CAP + resist.overcap; dims];
+        let mut damage = 0.0;
+        for index in fixed {
+            let fixed = problem.candidate(*index);
+            for r in 0..dims {
+                value[r] += fixed.gain[r];
+                cap[r] += fixed.cap_gain[r];
+            }
+            damage += fixed.damage;
+        }
+        let count = steps.len();
+        Self {
+            problem,
+            steps,
+            rest,
+            value,
+            cap,
+            damage,
+            picks: vec![None; count],
+            positions: vec![None; count],
+            best_picks: vec![None; count],
+            best: None,
+            started: Instant::now(),
+            nodes: 0,
+            timed_out: false,
+        }
+    }
+
+    /// The scores as (first goal, second goal), both to be maximised.
+    fn ordered(&self, counted: f32, damage: f32) -> (f32, f32) {
+        match self.problem.mode {
+            Mode::ResistFirst => (counted, damage),
+            Mode::DamageFirst => (damage, counted),
+        }
+    }
+
+    /// The best scores still reachable from `depth` with the current picks.
+    fn bound(&self, depth: usize) -> (f32, f32) {
+        let rest = &self.rest[depth];
+        let counted: f32 = (0..self.value.len())
+            .map(|r| (self.value[r] + rest.gain[r]).min(self.cap[r] + rest.cap_gain[r]))
+            .sum();
+        self.ordered(counted, self.damage + rest.damage)
+    }
+
+    fn run(&mut self) {
+        self.descend(0);
+    }
+
+    fn descend(&mut self, depth: usize) {
+        if self.timed_out {
+            return;
+        }
+        self.nodes += 1;
+        if self.nodes.is_multiple_of(4096) && self.started.elapsed() >= self.problem.time_limit {
+            self.timed_out = true;
+            return;
+        }
+        let (first, second) = self.bound(depth);
+        if let Some((best_first, best_second)) = self.best {
+            let cannot_win = first < best_first - EPSILON
+                || (first <= best_first + EPSILON && second <= best_second + EPSILON);
+            if cannot_win {
+                return;
+            }
+        }
+        if depth == self.steps.len() {
+            // Nothing is left to add, so the bound is the score of this set.
+            self.best = Some((first, second));
+            self.best_picks.clone_from(&self.picks);
+            return;
+        }
+
+        let candidates = self.steps[depth].candidates;
+        // Slots of one group take their items in list order, so the same pair
+        // is not tried twice and no item is used twice.
+        let from = match (self.steps[depth].follows_same_group, depth.checked_sub(1)) {
+            (true, Some(previous)) => match self.positions[previous] {
+                Some(position) => position + 1,
+                None => candidates.len(),
+            },
+            _ => 0,
+        };
+        for (position, candidate) in candidates.iter().enumerate().skip(from) {
+            self.apply(candidate, 1.0);
+            self.picks[depth] = Some(candidate.index);
+            self.positions[depth] = Some(position);
+            self.descend(depth + 1);
+            self.apply(candidate, -1.0);
+        }
+        self.picks[depth] = None;
+        self.positions[depth] = None;
+        self.descend(depth + 1);
+    }
+
+    fn apply(&mut self, candidate: &Candidate, sign: f32) {
+        for r in 0..self.value.len() {
+            self.value[r] += sign * candidate.gain[r];
+            self.cap[r] += sign * candidate.cap_gain[r];
+        }
+        self.damage += sign * candidate.damage;
+    }
+}

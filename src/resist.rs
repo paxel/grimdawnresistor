@@ -273,6 +273,27 @@ impl ResistGoal {
             .collect()
     }
 
+    /// What the items with the given values add to one resistance.
+    pub fn gain(&self, resistance: Resistance, stats: &Stats) -> f32 {
+        resistance.fields().iter().map(|f| stats.get(f)).sum()
+    }
+
+    /// What the items with the given values add to the cap of one resistance.
+    pub fn cap_gain(&self, resistance: Resistance, stats: &Stats) -> f32 {
+        resistance.cap_fields().iter().map(|f| stats.get(f)).sum()
+    }
+
+    /// The value of a resistance before any item: the base value given by
+    /// hand minus the penalty of the difficulty.
+    pub fn start(&self, resistance: Resistance) -> f32 {
+        let penalty = if resistance.is_damage() {
+            self.difficulty.penalty()
+        } else {
+            0.0
+        };
+        self.base.get(&resistance).copied().unwrap_or(0.0) - penalty
+    }
+
     /// The points missing up to cap plus overcap buffer, over all counted
     /// resistances. 0 is a perfect set; lower is better.
     pub fn missing(&self, stats: &Stats) -> f32 {

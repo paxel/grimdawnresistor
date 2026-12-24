@@ -9,6 +9,7 @@ pub mod damage;
 pub mod error;
 pub mod game;
 pub mod item;
+pub mod optimize;
 pub mod paths;
 pub mod pool;
 pub mod resist;
