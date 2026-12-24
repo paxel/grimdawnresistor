@@ -182,6 +182,7 @@ fn render(
         "Where".to_string(),
     ]];
     let mut swaps = 0;
+    let mut crafts = 0;
     for slot in Slot::ALL {
         let locked = if options.locked.contains(&slot) {
             " (locked)"
@@ -197,10 +198,17 @@ fn render(
                     Some(old) => format!("{} (instead of {})", name(new), name(old)),
                     None => name(new),
                 };
-                ("swap".to_string(), instead, pool.items[*new].location.to_string())
+                let place = &pool.items[*new].location;
+                let action = if matches!(place, crate::pool::Location::Craft { .. }) {
+                    crafts += 1;
+                    "craft"
+                } else {
+                    "swap"
+                };
+                (action.to_string(), instead, place.to_string())
             }
         };
-        if action == "swap" || action == "take off" {
+        if action == "swap" || action == "craft" || action == "take off" {
             swaps += 1;
         }
         rows.push(vec![slot.to_string(), action, item, place]);
@@ -268,7 +276,16 @@ fn render(
     if swaps == 0 && solution.components.is_empty() {
         out.push_str("Nothing to change: the character already wears the best set.\n");
     }
-    if solution.proven_optimal {
+    if crafts > 0 {
+        out.push_str(
+            "Crafted items count with the values of their base item; the affixes the smith adds are random.\n",
+        );
+    }
+    if solution.materials_short {
+        out.push_str(
+            "Not proven optimal: the materials do not cover every craft of the best set; this is the best set found without one of them.\n",
+        );
+    } else if solution.proven_optimal {
         out.push_str("No better set exists among these items.\n");
     } else {
         out.push_str(&format!(

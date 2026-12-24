@@ -8,6 +8,7 @@ use grimdawnresistor::item::Component;
 use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
 use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer, parse_slots};
 use grimdawnresistor::pool::{Location, LooseComponent, Pool, PoolItem, SetBonus};
+use grimdawnresistor::recipes::Ingredient;
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
 
@@ -1260,4 +1261,130 @@ fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
     // The greedy pick takes the flame first; no ember is left for the other socket.
     assert_eq!(solution.components.len(), 1);
     assert_eq!(solution.evaluation.resistances[0].value, 17.0);
+}
+
+fn crafted(item: Item, needs: &[(&str, u32)]) -> PoolItem {
+    PoolItem {
+        item,
+        location: Location::Craft {
+            ingredients: needs
+                .iter()
+                .map(|(record, count)| Ingredient {
+                    record: record.to_string(),
+                    name: record.to_string(),
+                    count: *count,
+                })
+                .collect(),
+            cost: 100,
+        },
+    }
+}
+
+fn craft_problem<'a>(pool: &'a Pool, resist: &'a ResistGoal, damage: &'a DamageGoal) -> Problem<'a> {
+    Problem {
+        pool,
+        resist,
+        damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, pool),
+        locked: Vec::new(),
+        mode: Mode::ResistFirst,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    }
+}
+
+#[test]
+fn crafts_that_fit_alone_but_not_together_are_not_both_chosen() {
+    let pool = Pool {
+        items: vec![
+            spare(make("Old Helm", ItemKind::Head, &[("defensiveFire", 5.0)]), 0),
+            crafted(
+                make("Made Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+                &[("scrap", 3)],
+            ),
+            crafted(
+                make("Made Boots", ItemKind::Feet, &[("defensiveFire", 20.0)]),
+                &[("scrap", 2)],
+            ),
+        ],
+        unknown: 0,
+        stock: [("scrap".to_string(), 4)].into_iter().collect(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = craft_problem(&pool, &resist, &damage).solve();
+    assert!(solution.materials_short);
+    assert!(!solution.proven_optimal);
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Made Helm".to_string())]
+    );
+    assert_eq!(solution.evaluation.resistances[0].value, 30.0);
+
+    // With enough scrap both are made and the result is proven.
+    let rich = Pool {
+        stock: [("scrap".to_string(), 5)].into_iter().collect(),
+        ..pool.clone()
+    };
+    let solution = craft_problem(&rich, &resist, &damage).solve();
+    assert!(solution.proven_optimal && !solution.materials_short);
+    assert_eq!(solution.evaluation.resistances[0].value, 50.0);
+}
+
+#[test]
+fn a_crafted_item_that_is_no_better_than_an_owned_one_is_not_made() {
+    let pool = Pool {
+        items: vec![
+            crafted(
+                make("Made Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+                &[("scrap", 1)],
+            ),
+            spare(make("Stash Helm", ItemKind::Head, &[("defensiveFire", 30.0)]), 0),
+            crafted(
+                make("Made Boots", ItemKind::Feet, &[("defensiveFire", 20.0)]),
+                &[("scrap", 1)],
+            ),
+            spare(make("Weak Boots", ItemKind::Feet, &[("defensiveFire", 19.0)]), 1),
+        ],
+        unknown: 0,
+        stock: [("scrap".to_string(), 9)].into_iter().collect(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = craft_problem(&pool, &resist, &damage).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Stash Helm".to_string()),
+            (Slot::Feet, "Made Boots".to_string())
+        ]
+    );
+    assert!(solution.proven_optimal);
+}
+
+#[test]
+fn a_craft_leaves_its_materials_out_of_the_sockets() {
+    let mut ember = loose("Ember", &["head"], 1, &[("defensiveFire", 10.0)]);
+    ember.location = Location::Materials;
+    ember.needs = vec![("ember".to_string(), 1)];
+    let pool = Pool {
+        items: vec![crafted(
+            make("Made Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+            &[("ember", 1)],
+        )],
+        unknown: 0,
+        stock: [("ember".to_string(), 1)].into_iter().collect(),
+        sets: Default::default(),
+        components: vec![ember],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = craft_problem(&pool, &resist, &damage).solve();
+    assert!(solution.components.is_empty());
+    assert_eq!(solution.evaluation.resistances[0].value, 30.0);
 }

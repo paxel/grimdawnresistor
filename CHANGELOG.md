@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Set bonuses count, at the tier the number of worn pieces reaches ([gdr-1013](https://github.com/paxel/grimdawnresistor/issues/14)).
 - Suggests loose complete components from bags, stashes and the shared material storage for empty sockets of the chosen items ([gdr-1014](https://github.com/paxel/grimdawnresistor/issues/15), [gdr-1017](https://github.com/paxel/grimdawnresistor/issues/18)).
 - Components the smith can make from a learned recipe with the materials in the shared material storage are suggested too, with their ingredients ([gdr-1019](https://github.com/paxel/grimdawnresistor/issues/20)).
+- Gear the smith can make from a learned recipe takes part with the values of its base item; the report says what to craft from which materials ([gdr-1020](https://github.com/paxel/grimdawnresistor/issues/21)).
 - With `-R` / `--replace-components` a better loose component may replace an inserted one ([gdr-1018](https://github.com/paxel/grimdawnresistor/issues/19)).
 - `gdr <character>` prints the best set: per slot keep or swap, where the new item lies, the components to insert, and resistances and damage before and after ([gdr-1015](https://github.com/paxel/grimdawnresistor/issues/16)).
 - Linux binary as a tar.gz in the GitHub release of each version ([gdr-1016](https://github.com/paxel/grimdawnresistor/issues/17)).

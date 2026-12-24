@@ -242,8 +242,12 @@ pub struct Solution {
     /// indices into the components of the pool. Counted in the evaluation.
     pub components: BTreeMap<Slot, usize>,
     pub evaluation: Evaluation,
-    /// False when the time limit ended the search before the optimum was proven.
+    /// False when the time limit ended the search before the optimum was
+    /// proven, or when a craft had to be left out, see `materials_short`.
     pub proven_optimal: bool,
+    /// True when the best set asked for more materials than the storage
+    /// holds for all its crafts together, and was searched again without one.
+    pub materials_short: bool,
 }
 
 /// The values of one item in the dimensions the search works with.
@@ -354,10 +358,13 @@ impl<'a> Problem<'a> {
     }
 
     /// The slots the search decides, grouped, and the items that stay as they are.
-    fn plan(&self) -> (Vec<Group>, Vec<Candidate>, Sets<'a>) {
+    fn plan(&self, excluded: &[usize]) -> (Vec<Group>, Vec<Candidate>, Sets<'a>) {
         let mut sets = Sets::default();
         let mut groups: Vec<Group> = Vec::new();
         for (index, entry) in self.pool.items.iter().enumerate() {
+            if excluded.contains(&index) {
+                continue;
+            }
             let kind = entry.item.kind;
             let slots = if kind.is_hand() {
                 self.hands.slots(kind)
@@ -465,7 +472,42 @@ impl<'a> Problem<'a> {
 
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
-        let (mut groups, fixed, sets) = self.plan();
+        // Every crafted item fits the material storage on its own; when the
+        // chosen ones do not fit together, one is left out and the search
+        // starts again.
+        let mut excluded = Vec::new();
+        loop {
+            let mut solution = self.solve_without(&excluded);
+            match self.unaffordable(&solution.slots) {
+                Some(index) => excluded.push(index),
+                None => {
+                    if !excluded.is_empty() {
+                        solution.proven_optimal = false;
+                        solution.materials_short = true;
+                    }
+                    return solution;
+                }
+            }
+        }
+    }
+
+    /// The first chosen crafted item that the material storage no longer
+    /// covers after the crafts before it.
+    fn unaffordable(&self, slots: &BTreeMap<Slot, usize>) -> Option<usize> {
+        let mut stock = self.pool.stock.clone();
+        for index in slots.values() {
+            for (record, count) in self.pool.items[*index].location.needs() {
+                match stock.get_mut(record) {
+                    Some(stored) if *stored >= count => *stored -= count,
+                    _ => return Some(*index),
+                }
+            }
+        }
+        None
+    }
+
+    fn solve_without(&self, excluded: &[usize]) -> Solution {
+        let (mut groups, fixed, sets) = self.plan(excluded);
         let key = |c: &Candidate| match self.mode {
             Mode::ResistFirst => c.gain.iter().sum::<f32>(),
             Mode::DamageFirst => c.damage,
@@ -511,6 +553,7 @@ impl<'a> Problem<'a> {
         }
         keep_worn_in_place(self.pool, &groups, &mut slots);
         self.keep_equal_worn(&worn, &mut slots);
+        self.prefer_owned(excluded, &mut slots);
         let chosen: Vec<usize> = slots.values().copied().collect();
         let components = self.fill_sockets(&slots);
         let (added, emptied) = self.socket_changes(&slots, &components);
@@ -519,6 +562,7 @@ impl<'a> Problem<'a> {
             slots,
             components,
             proven_optimal: !search.timed_out,
+            materials_short: false,
         }
     }
 }
@@ -527,14 +571,7 @@ impl Problem<'_> {
     /// Puts a worn item back wherever that costs nothing: a swap or an empty
     /// slot that brings neither goal forward is no advice worth following.
     fn keep_equal_worn(&self, worn: &[(Slot, usize)], slots: &mut BTreeMap<Slot, usize>) {
-        let score = |slots: &BTreeMap<Slot, usize>| {
-            let chosen: Vec<usize> = slots.values().copied().collect();
-            // With the components its empty sockets can take: a new item
-            // with a free socket may be the better one for that alone.
-            let (added, emptied) = self.socket_changes(slots, &self.fill_sockets(slots));
-            let e = self.rate(&chosen, &added, &emptied);
-            self.wearable(&chosen).then_some((e.counted, e.damage))
-        };
+        let score = |slots: &BTreeMap<Slot, usize>| self.socketed_score(slots);
         loop {
             let mut changed = false;
             for (slot, index) in worn {
@@ -553,6 +590,55 @@ impl Problem<'_> {
             }
             if !changed {
                 return;
+            }
+        }
+    }
+
+    /// Both goals of a set with the components its sockets can take: a new
+    /// item with a free socket may be the better one for that alone. `None`
+    /// when the character cannot wear the set.
+    fn socketed_score(&self, slots: &BTreeMap<Slot, usize>) -> Option<Score> {
+        let chosen: Vec<usize> = slots.values().copied().collect();
+        let (added, emptied) = self.socket_changes(slots, &self.fill_sockets(slots));
+        let e = self.rate(&chosen, &added, &emptied);
+        self.wearable(&chosen).then_some((e.counted, e.damage))
+    }
+
+    /// Replaces a crafted item by one that is there already wherever that
+    /// costs nothing: crafting takes materials and iron.
+    fn prefer_owned(&self, excluded: &[usize], slots: &mut BTreeMap<Slot, usize>) {
+        let crafted = |index: usize| matches!(self.pool.items[index].location, Location::Craft { .. });
+        let places: Vec<(Slot, usize)> = slots
+            .iter()
+            .map(|(slot, index)| (*slot, *index))
+            .filter(|(_, index)| crafted(*index))
+            .collect();
+        for (slot, index) in places {
+            let Some(now) = self.socketed_score(slots) else {
+                return;
+            };
+            let kind = self.pool.items[index].item.kind;
+            for (other, entry) in self.pool.items.iter().enumerate() {
+                if entry.item.kind != kind
+                    || crafted(other)
+                    || excluded.contains(&other)
+                    || slots.values().any(|i| *i == other)
+                    || self
+                        .locked
+                        .iter()
+                        .any(|s| entry.location == Location::Equipped(*s))
+                {
+                    continue;
+                }
+                let mut with = slots.clone();
+                with.insert(slot, other);
+                if self
+                    .socketed_score(&with)
+                    .is_some_and(|s| s.0 >= now.0 - EPSILON && s.1 >= now.1 - EPSILON)
+                {
+                    *slots = with;
+                    break;
+                }
             }
         }
     }
@@ -590,6 +676,13 @@ impl Problem<'_> {
         let mut left: Vec<u32> = self.pool.components.iter().map(|c| c.count).collect();
         // The material storage is one budget for all that is taken or crafted.
         let mut stock = self.pool.stock.clone();
+        for index in &chosen {
+            for (record, count) in self.pool.items[*index].location.needs() {
+                if let Some(stored) = stock.get_mut(record) {
+                    *stored = stored.saturating_sub(count);
+                }
+            }
+        }
         let mut filled: BTreeMap<Slot, usize> = BTreeMap::new();
         let mut current = score(&filled);
         loop {

@@ -529,3 +529,49 @@ fn a_component_of_a_learned_recipe_is_offered_as_often_as_the_materials_allow() 
         "craft from 3 Scrap, 3 Silver, 1500 iron"
     );
 }
+
+#[test]
+fn gear_of_a_learned_recipe_joins_the_pool_with_its_base_values() {
+    let mut g = game("gearrecipes");
+    let scrap = g.attachment("scrap", "QuestItem", "Scrap", &[]);
+    let boots = g.gear(
+        "madeboots",
+        "ArmorProtective_Feet",
+        "Made Boots",
+        &[("defensiveCold", num(18.0))],
+    );
+    let formula = g.attachment(
+        "bootsformula",
+        "ItemArtifactFormula",
+        "Boots Formula",
+        &[
+            ("artifactName", common::text("records/items/loottables/boots.dbr")),
+            ("forcedRandomArtifactName", common::text(&boots)),
+            ("artifactCreationCost", common::text("3000")),
+            ("reagentBaseBaseName", common::text(&scrap)),
+            ("reagentBaseQuantity", common::int(2)),
+        ],
+    );
+    let data = open(&g);
+    let recipes = Recipes::parse(&common::recipes_bytes(&[&formula]), "test").unwrap();
+    for (stored, copies) in [(1, 0), (3, 1), (9, 2)] {
+        let materials =
+            Materials::parse(&common::materials_bytes(&[(scrap.as_str(), stored)]), "test").unwrap();
+        let mut pool = Pool::build(
+            &data,
+            &[parse(&character("Hero"))],
+            &SharedStash::default(),
+            "Hero",
+        )
+        .unwrap();
+        pool.add_materials(&data, &materials).unwrap();
+        pool.add_recipes(&data, &recipes).unwrap();
+        assert_eq!(pool.items.len(), copies, "{stored} scrap");
+        if let Some(made) = pool.items.first() {
+            assert_eq!(made.item.name, "Made Boots");
+            assert_eq!(made.item.stats.get("defensiveCold"), 18.0);
+            assert_eq!(made.location.to_string(), "craft from 2 Scrap, 3000 iron");
+            assert_eq!(made.location.needs(), vec![(scrap.as_str(), 2)]);
+        }
+    }
+}

@@ -43,6 +43,18 @@ pub enum Location {
     },
 }
 
+impl Location {
+    /// What taking the thing from here uses up of the material storage.
+    pub fn needs(&self) -> Vec<(&str, u32)> {
+        match self {
+            Location::Craft { ingredients, .. } => {
+                ingredients.iter().map(|i| (i.record.as_str(), i.count)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -257,8 +269,24 @@ impl Pool {
                     count: times,
                     needs,
                 });
+            } else if let Some(item) = data.resolve(&saved)? {
+                // Twice when the materials allow it: two rings, two weapons.
+                for _ in 0..times.min(2) {
+                    self.add_item(data, item.clone(), location.clone())?;
+                }
             }
         }
+        Ok(())
+    }
+
+    fn add_item(&mut self, data: &GameData, item: Item, location: Location) -> Result<()> {
+        if let Some(set) = &item.set
+            && !self.sets.contains_key(set)
+            && let Some(bonus) = data.set_bonus(set)?
+        {
+            self.sets.insert(set.clone(), bonus);
+        }
+        self.items.push(PoolItem { item, location });
         Ok(())
     }
 
@@ -267,15 +295,7 @@ impl Pool {
             return Ok(());
         }
         match data.resolve(saved)? {
-            Some(item) => {
-                if let Some(set) = &item.set
-                    && !self.sets.contains_key(set)
-                    && let Some(bonus) = data.set_bonus(set)?
-                {
-                    self.sets.insert(set.clone(), bonus);
-                }
-                self.items.push(PoolItem { item, location });
-            }
+            Some(item) => self.add_item(data, item, location)?,
             None if !data.db.contains(&saved.base) => self.unknown += 1,
             None => {
                 if let Some(component) = data.loose_component(saved)? {
