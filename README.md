@@ -86,7 +86,7 @@ as part of it.
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
-`vitality-decay`.
+`vitality-decay`. `pets` stands for the damage of the pets, see below.
 
 Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
 `chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,
@@ -103,6 +103,16 @@ damage, attack and cast speed, offensive ability. The weights live in a profile 
 ```sh
 gdr --print-profile > fire.toml   # then edit damage_types and the weights
 gdr Hero --profile fire.toml
+```
+
+### Pets
+
+For a character that fights with pets, `--damage pets` rates what the items give to the pets
+instead of what they give to the character: % to all damage, attack and total speed, offensive
+ability, with the same weights. `pets` stands alone; it cannot be combined with a damage type.
+
+```sh
+gdr Hero --damage pets --mode skills
 ```
 
 ### The skills mode

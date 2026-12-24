@@ -3,7 +3,7 @@
 //! Items raise skills in three ways: one skill, all skills of a mastery, or
 //! all skills. These bonuses are kept among the summed item values under
 //! names of their own, so that affixes, components and set bonuses carry
-//! them like any other value.
+//! them like any other value. The bonuses to pets are kept the same way.
 
 use std::collections::BTreeMap;
 
@@ -105,8 +105,8 @@ impl SkillGoal {
 }
 
 impl GameData {
-    /// Adds what a record gives to summed item values: its own values and
-    /// its bonus levels to skills. `index` is the number
+    /// Adds what a record gives to summed item values: its own values, its
+    /// bonus levels to skills and its bonuses to pets. `index` is the number
     /// of the value to take where a field has several.
     pub fn add_stats(&self, stats: &mut Stats, record: &Record, index: usize) -> Result<()> {
         stats.add_record(record, index);
@@ -125,6 +125,15 @@ impl GameData {
             }
         }
         stats.add(ALL_SKILLS, level("augmentAllLevel".to_string()));
+        if let Some(name) = record.text("petBonusName")
+            && let Some(pets) = self.db.record(name)?
+        {
+            let mut bonus = Stats::default();
+            bonus.add_record(&pets, index);
+            for (field, amount) in bonus.iter() {
+                stats.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);
+            }
+        }
         Ok(())
     }
 

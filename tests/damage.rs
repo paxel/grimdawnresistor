@@ -120,3 +120,28 @@ fn a_profile_file_round_trips_and_missing_weights_keep_their_default() {
     assert!(Profile::load(&path).is_err());
     assert!(Profile::load(&dir.join("missing.toml")).is_err());
 }
+
+#[test]
+fn pets_rate_the_bonuses_to_pets_and_nothing_of_the_character() {
+    let set = stats(&[
+        ("offensiveTotalDamageModifier", 99.0),
+        ("characterAttackSpeedModifier", 99.0),
+        ("pet:offensiveTotalDamageModifier", 60.0),
+        ("pet:offensiveFireModifier", 80.0),
+        ("pet:characterAttackSpeedModifier", 10.0),
+        ("pet:characterTotalSpeedModifier", 5.0),
+        ("pet:characterOffensiveAbilityModifier", 4.0),
+    ]);
+    let mut pets = profile(&["pets"]);
+    pets.weights.attack_speed = 3.0;
+    pets.weights.offensive_ability_percent = 2.0;
+    // All damage 60, speed (10 + 5) times 3, offensive ability 4 times 2.
+    assert_eq!(pets.goal().unwrap().score(&set), 113.0);
+    assert_eq!(parse_types("pet").unwrap(), vec!["pet".to_string()]);
+}
+
+#[test]
+fn pets_cannot_be_mixed_with_a_damage_type() {
+    let error = profile(&["pets", "fire"]).goal().unwrap_err().to_string();
+    assert!(error.contains("pets cannot be combined"), "{error}");
+}

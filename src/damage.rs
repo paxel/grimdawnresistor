@@ -30,11 +30,16 @@ pub enum DamageType {
     Electrocute,
     Poison,
     VitalityDecay,
+    /// Not a type of its own: the damage the pets deal, whatever its type.
+    Pets,
 }
+
+/// Summed item values keep the bonuses to pets under their field names with this in front.
+pub const PET_PREFIX: &str = "pet:";
 
 impl DamageType {
     /// Every damage type the tool knows.
-    pub const ALL: [DamageType; 16] = [
+    pub const ALL: [DamageType; 17] = [
         Self::Physical,
         Self::Pierce,
         Self::Fire,
@@ -51,6 +56,7 @@ impl DamageType {
         Self::Electrocute,
         Self::Poison,
         Self::VitalityDecay,
+        Self::Pets,
     ];
 
     /// The name used in options, profiles and output.
@@ -72,6 +78,7 @@ impl DamageType {
             Self::Electrocute => "electrocute",
             Self::Poison => "poison",
             Self::VitalityDecay => "vitality-decay",
+            Self::Pets => "pets",
         }
     }
 
@@ -83,6 +90,7 @@ impl DamageType {
             "bleed" => "bleeding",
             "trauma" | "internaltrauma" => "internal-trauma",
             "decay" | "vitalitydecay" => "vitality-decay",
+            "pet" => "pets",
             other => other,
         };
         Self::ALL
@@ -117,6 +125,7 @@ impl DamageType {
             Self::Electrocute => ("Lightning", true),
             Self::Poison => ("Poison", true),
             Self::VitalityDecay => ("Life", true),
+            Self::Pets => ("", false),
         }
     }
 
@@ -126,6 +135,9 @@ impl DamageType {
 
     /// The bonus to this type in percent.
     pub fn percent(self, stats: &Stats) -> f32 {
+        if self == Self::Pets {
+            return stats.get(&format!("{PET_PREFIX}offensiveTotalDamageModifier"));
+        }
         let (part, over_time) = self.field_part();
         let own = if over_time {
             stats.get(&format!("offensiveSlow{part}Modifier"))
@@ -143,6 +155,9 @@ impl DamageType {
     /// The flat damage of this type: the middle of each range, and for damage
     /// over time the damage per second times its duration.
     pub fn flat(self, stats: &Stats) -> f32 {
+        if self == Self::Pets {
+            return 0.0;
+        }
         let (part, over_time) = self.field_part();
         if over_time {
             let per_second = middle(stats, &format!("offensiveSlow{part}"));
@@ -242,6 +257,12 @@ impl Profile {
                     .to_string(),
             ));
         }
+        if types.contains(&DamageType::Pets) && types.len() > 1 {
+            return Err(Error::Input(
+                "pets cannot be combined with other damage types: the damage score rates either the character or the pets"
+                    .to_string(),
+            ));
+        }
         Ok(DamageGoal {
             types,
             weights: self.weights,
@@ -258,19 +279,27 @@ pub struct DamageGoal {
 
 impl DamageGoal {
     /// The weighted sum for the given summed item values; higher is better.
+    /// For pets, speed and offensive ability are those the items give to
+    /// the pets, not to the character.
     pub fn score(&self, stats: &Stats) -> f32 {
         let w = &self.weights;
-        let total_speed = stats.get("characterTotalSpeedModifier");
+        let prefix = if self.types.contains(&DamageType::Pets) {
+            PET_PREFIX
+        } else {
+            ""
+        };
+        let get = |field: &str| stats.get(&format!("{prefix}{field}"));
+        let total_speed = get("characterTotalSpeedModifier");
         let types: f32 = self
             .types
             .iter()
             .map(|t| w.percent_damage * t.percent(stats) + w.flat_damage * t.flat(stats))
             .sum();
         types
-            + w.attack_speed * (stats.get("characterAttackSpeedModifier") + total_speed)
-            + w.cast_speed * (stats.get("characterSpellCastSpeedModifier") + total_speed)
-            + w.offensive_ability * stats.get("characterOffensiveAbility")
-            + w.offensive_ability_percent * stats.get("characterOffensiveAbilityModifier")
+            + w.attack_speed * (get("characterAttackSpeedModifier") + total_speed)
+            + w.cast_speed * (get("characterSpellCastSpeedModifier") + total_speed)
+            + w.offensive_ability * get("characterOffensiveAbility")
+            + w.offensive_ability_percent * get("characterOffensiveAbilityModifier")
     }
 }
 

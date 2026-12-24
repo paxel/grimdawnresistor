@@ -25,7 +25,7 @@ struct Cli {
     #[arg(long, default_value = "resist")]
     mode: String,
 
-    /// The damage types of the build, e.g. fire,burn or elemental; overrides the profile
+    /// The damage types of the build, e.g. fire,burn or elemental, or pets for a pet build; overrides the profile
     #[arg(long)]
     damage: Option<String>,
 

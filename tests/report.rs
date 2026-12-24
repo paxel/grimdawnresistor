@@ -339,3 +339,41 @@ fn the_other_modes_do_not_look_at_skills() {
     assert!(text.contains("head       keep  Plain Helm"), "{text}");
     assert!(!text.contains("Skill score"));
 }
+
+#[test]
+fn bonuses_to_pets_count_as_damage_when_asked_for() {
+    let mut g = game("report-pets");
+    g.arz.record(
+        "records/items/petbonus.dbr",
+        &[("offensiveTotalDamageModifier", num(40.0))],
+    );
+    let own = g.gear(
+        "own",
+        "ArmorProtective_Head",
+        "Fire Helm",
+        &[("offensiveFireModifier", num(90.0))],
+    );
+    let pack = g.gear(
+        "pack",
+        "ArmorProtective_Head",
+        "Pack Helm",
+        &[("petBonusName", text("records/items/petbonus.dbr"))],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.gear[0] = item(&own);
+    hero.write(&g.save_dir());
+    common::write_shared_stash(&g.save_dir(), &[vec![item(&pack)]]);
+    let paths = GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    };
+    let mut options = options("Hero");
+    options.mode = Mode::DamageFirst;
+    let text = report::run(&paths, &options).unwrap();
+    assert!(text.contains("keep  Fire Helm"), "{text}");
+    options.damage.types = vec![DamageType::Pets];
+    let text = report::run(&paths, &options).unwrap();
+    assert!(text.contains("swap  Pack Helm (instead of Fire Helm)"), "{text}");
+    assert!(text.contains("Damage score: 0 before, 40 after"), "{text}");
+}
