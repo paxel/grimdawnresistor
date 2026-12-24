@@ -3,7 +3,7 @@ mod common;
 use common::{character, game, item, num, text};
 use grimdawnresistor::character::Character;
 use grimdawnresistor::game::GameData;
-use grimdawnresistor::item::{ItemKind, Slot};
+use grimdawnresistor::item::{ItemKind, Slot, Stats};
 use grimdawnresistor::paths::GamePaths;
 use grimdawnresistor::pool::{Location, Pool};
 use grimdawnresistor::recipes::Recipes;
@@ -574,4 +574,76 @@ fn gear_of_a_learned_recipe_joins_the_pool_with_its_base_values() {
             assert_eq!(made.location.needs(), vec![(scrap.as_str(), 2)]);
         }
     }
+}
+
+/// A set of two pieces whose record carries `fields`; returns the bonus per number of pieces.
+fn set_tiers(
+    name: &str,
+    fields: &[(&str, common::Field)],
+    more: &[(&str, &[(&str, common::Field)])],
+) -> Vec<Stats> {
+    let mut g = game(name);
+    let set = "records/items/lootsets/pack.dbr";
+    let helm = g.gear(
+        "packhelm",
+        "ArmorProtective_Head",
+        "Pack Helm",
+        &[("itemSetName", text(set))],
+    );
+    let boots = g.gear(
+        "packboots",
+        "ArmorProtective_Feet",
+        "Pack Boots",
+        &[("itemSetName", text(set))],
+    );
+    let mut all = vec![("setMembers", common::Field::Text(vec![helm.clone(), boots]))];
+    all.extend(fields.iter().cloned());
+    g.arz.record(set, &all);
+    for (record, fields) in more {
+        g.arz.record(record, fields);
+    }
+    let data = open(&g);
+    let mut c = character("Hero");
+    c.gear[0] = item(&helm);
+    let pool = Pool::build(&data, &[parse(&c)], &SharedStash::default(), "Hero").unwrap();
+    pool.sets.values().next().unwrap().tiers.clone()
+}
+
+#[test]
+fn a_set_gives_its_skill_levels_from_the_number_of_pieces_its_record_names() {
+    let tiers = set_tiers(
+        "pool-set-skills",
+        &[
+            (
+                "augmentSkillName1",
+                text("Records/Skills/PlayerClass01/Cadence1.dbr"),
+            ),
+            ("augmentSkillLevel1", common::Field::Int(vec![0, 3])),
+            (
+                "augmentMasteryName1",
+                text("records/skills/playerclass03/_classtraining_class03.dbr"),
+            ),
+            ("augmentMasteryLevel1", common::Field::Int(vec![1, 1])),
+            ("augmentAllLevel", common::Field::Int(vec![0, 1])),
+        ],
+        &[],
+    );
+    let skill = "skill:records/skills/playerclass01/cadence1.dbr";
+    let mastery = "mastery:records/skills/playerclass03";
+    assert_eq!(
+        [
+            tiers[0].get(skill),
+            tiers[0].get(mastery),
+            tiers[0].get("skill:*")
+        ],
+        [0.0, 1.0, 0.0]
+    );
+    assert_eq!(
+        [
+            tiers[1].get(skill),
+            tiers[1].get(mastery),
+            tiers[1].get("skill:*")
+        ],
+        [3.0, 1.0, 1.0]
+    );
 }
