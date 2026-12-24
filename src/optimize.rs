@@ -520,7 +520,10 @@ impl Problem<'_> {
     fn keep_equal_worn(&self, worn: &[(Slot, usize)], slots: &mut BTreeMap<Slot, usize>) {
         let score = |slots: &BTreeMap<Slot, usize>| {
             let chosen: Vec<usize> = slots.values().copied().collect();
-            let e = self.evaluate(&chosen);
+            // With the components its empty sockets can take: a new item
+            // with a free socket may be the better one for that alone.
+            let added: Vec<usize> = self.fill_sockets(slots).values().copied().collect();
+            let e = self.rate(&chosen, &added);
             self.wearable(&chosen).then_some((e.counted, e.damage))
         };
         loop {
