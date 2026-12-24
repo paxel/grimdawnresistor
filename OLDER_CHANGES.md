@@ -2,6 +2,11 @@
 
 Sections of earlier versions, newest first.
 
+## [0.1.1]
+
+### Fixed
+- A set that was put on as advised no longer leads to further swaps in the next run, and `-R` no longer suggests replacing the same component again and again ([gdr-1021](https://github.com/paxel/grimdawnresistor/issues/22)).
+
 ## [0.1.0] - 2026-12-24
 
 ### Added
