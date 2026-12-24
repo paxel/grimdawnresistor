@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Finds the best set in two modes, `--mode resist` (resistances first, damage second) and `--mode damage` (the other way round), with an exact search limited by `--time-limit`; a result found when the limit ran out is marked as not proven optimal ([gdr-1009](https://github.com/paxel/grimdawnresistor/issues/10)).
 - Suggests only items the character can wear with its level and attributes; attribute bonuses of the chosen items count ([gdr-1010](https://github.com/paxel/grimdawnresistor/issues/11)).
 - Keeps the weapon setup: the one held now, or the one given with `--weapons` (shield, offhand, two-hand, dual) ([gdr-1011](https://github.com/paxel/grimdawnresistor/issues/12)).
+- Slots named with `--lock` keep their item; it still counts for resistances, damage and set bonuses ([gdr-1012](https://github.com/paxel/grimdawnresistor/issues/13)).
 
 ---
 

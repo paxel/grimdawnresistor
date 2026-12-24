@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
 use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
-use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer};
+use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer, parse_slots};
 use grimdawnresistor::pool::{Location, Pool, PoolItem};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
@@ -107,6 +107,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
         damage: &damage,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -163,6 +164,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         damage: &damage,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -195,6 +197,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         damage: &damage,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -231,6 +234,7 @@ fn best_hands(
         damage: &damage,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(setup, &pool),
+        locked: Vec::new(),
         mode: Mode::DamageFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -349,6 +353,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         damage: &damage,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -471,6 +476,7 @@ fn the_search_finds_what_trying_everything_finds() {
                     Wearer::unrestricted()
                 },
                 hands: Hands::of(None, &pool),
+                locked: Vec::new(),
                 mode,
                 time_limit: Duration::from_secs(30),
             };
@@ -529,6 +535,7 @@ fn a_search_that_runs_out_of_time_says_so() {
         damage: &damage,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::ZERO,
     }
@@ -564,6 +571,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
             },
         },
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -602,6 +610,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         damage: &damage,
         wearer: wearer(310.0),
         hands: Hands::of(None, &pool),
+        locked: Vec::new(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -616,4 +625,93 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         ..problem.clone()
     };
     assert!(!weaker.solve().slots.contains_key(&Slot::Head));
+}
+
+#[test]
+fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
+    let pool = Pool {
+        items: vec![
+            worn(
+                make("Build Ring", ItemKind::Ring, &[("defensiveCold", 10.0)]),
+                Slot::Ring1,
+            ),
+            worn(
+                make("Plain Ring", ItemKind::Ring, &[("defensiveCold", 5.0)]),
+                Slot::Ring2,
+            ),
+            worn(
+                make("Old Helm", ItemKind::Head, &[("defensiveCold", 5.0)]),
+                Slot::Head,
+            ),
+            spare(make("Great Ring", ItemKind::Ring, &[("defensiveCold", 40.0)]), 0),
+            spare(make("Fine Ring", ItemKind::Ring, &[("defensiveCold", 30.0)]), 1),
+            spare(make("Great Helm", ItemKind::Head, &[("defensiveCold", 60.0)]), 2),
+            spare(make("Belt", ItemKind::Waist, &[("defensiveCold", 20.0)]), 3),
+        ],
+        unknown: 0,
+    };
+    let resist = resist_goal(&[Resistance::Cold]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: parse_slots("ring1, Head, legs").unwrap(),
+        mode: Mode::ResistFirst,
+        time_limit: Duration::from_secs(10),
+    };
+    let solution = problem.solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Old Helm".to_string()),
+            (Slot::Ring1, "Build Ring".to_string()),
+            (Slot::Ring2, "Great Ring".to_string()),
+            (Slot::Waist, "Belt".to_string()),
+        ]
+    );
+    // 10 + 5 from the locked items, 40 + 20 from the chosen ones.
+    assert_eq!(solution.evaluation.missing, 5.0);
+    assert!(solution.proven_optimal);
+    assert!(parse_slots("ring3").unwrap_err().to_string().contains("known:"));
+    assert_eq!(
+        parse_slots("main-hand,Off_Hand").unwrap(),
+        vec![Slot::MainHand, Slot::OffHand]
+    );
+}
+
+#[test]
+fn a_locked_hand_keeps_its_weapon() {
+    let dmg = |n: f32| [("offensiveFireModifier", n)];
+    let pool = Pool {
+        items: vec![
+            worn(make("Sword", ItemKind::OneHand, &dmg(10.0)), Slot::MainHand),
+            worn(make("Dagger", ItemKind::OneHand, &dmg(5.0)), Slot::OffHand),
+            spare(make("Better Sword", ItemKind::OneHand, &dmg(50.0)), 0),
+            spare(make("Good Axe", ItemKind::OneHand, &dmg(40.0)), 1),
+        ],
+        unknown: 0,
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: vec![Slot::OffHand],
+        mode: Mode::DamageFirst,
+        time_limit: Duration::from_secs(10),
+    }
+    .solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::MainHand, "Better Sword".to_string()),
+            (Slot::OffHand, "Dagger".to_string())
+        ]
+    );
 }

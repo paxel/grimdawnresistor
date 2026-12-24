@@ -143,6 +143,21 @@ impl Hands {
     }
 }
 
+/// Parses `ring1,relic`: a list of slots.
+pub fn parse_slots(text: &str) -> Result<Vec<Slot>> {
+    let mut slots = Vec::new();
+    for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let slot = Slot::parse(part).ok_or_else(|| {
+            let known: Vec<&str> = Slot::ALL.iter().map(|s| s.name()).collect();
+            Error::Input(format!("unknown slot {part}; known: {}", known.join(", ")))
+        })?;
+        if !slots.contains(&slot) {
+            slots.push(slot);
+        }
+    }
+    Ok(slots)
+}
+
 /// Two scores closer than this count as equal.
 const EPSILON: f32 = 1e-3;
 
@@ -195,6 +210,8 @@ pub struct Problem<'a> {
     pub wearer: Wearer,
     /// What each hand may hold.
     pub hands: Hands,
+    /// Slots the search must leave as they are.
+    pub locked: Vec<Slot>,
     pub mode: Mode,
     /// How long the search may run before it returns the best set so far.
     pub time_limit: Duration,
@@ -291,7 +308,27 @@ impl Problem<'_> {
                 }),
             }
         }
-        (groups, Vec::new())
+        // A locked slot keeps what is worn there, or stays empty. Its item
+        // still counts, but is no candidate for any other slot.
+        let mut fixed = Vec::new();
+        for slot in &self.locked {
+            if let Some(index) = self
+                .pool
+                .items
+                .iter()
+                .position(|i| i.location == Location::Equipped(*slot))
+            {
+                fixed.push(index);
+                for group in &mut groups {
+                    group.candidates.retain(|c| c.index != index);
+                }
+            }
+            for group in &mut groups {
+                group.slots.retain(|s| s != slot);
+            }
+        }
+        groups.retain(|g| !g.slots.is_empty());
+        (groups, fixed)
     }
 
     /// Rates a set given as pool indices.
