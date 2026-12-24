@@ -457,19 +457,26 @@ impl<'a> Problem<'a> {
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
         let (mut groups, fixed, sets) = self.plan();
+        let key = |c: &Candidate| match self.mode {
+            Mode::ResistFirst => c.gain.iter().sum::<f32>(),
+            Mode::DamageFirst => c.damage,
+        };
         for group in &mut groups {
             drop_dominated(group);
             // Promising items first: the earlier a good set is found, the more is cut.
-            let key = |c: &Candidate| match self.mode {
-                Mode::ResistFirst => c.gain.iter().sum::<f32>(),
-                Mode::DamageFirst => c.damage,
-            };
             group.candidates.sort_by(|a, b| key(b).total_cmp(&key(a)));
         }
-        // Small groups first keeps the tree narrow near the root.
-        groups.sort_by_key(|g| g.candidates.len());
+        // The slots where most is at stake come first: their items decide
+        // early what the rest can still reach and what the character can wear.
+        let stake = |g: &Group| g.candidates.first().map_or(0.0, key);
+        groups.sort_by(|a, b| stake(b).total_cmp(&stake(a)));
 
-        let mut search = Search::new(self, &groups, &fixed, sets.tiers);
+        // With damage first, a set can only tie the best damage with the items
+        // of each group that deal the most; the bound on the resistances of
+        // such a set looks at those alone.
+        let tight: Option<Vec<Group>> =
+            (self.mode == Mode::DamageFirst).then(|| groups.iter().map(top_damage).collect());
+        let mut search = Search::new(self, &groups, tight.as_deref(), &fixed, sets.tiers);
         search.run();
         let mut slots = BTreeMap::new();
         for item in &fixed {
@@ -548,6 +555,23 @@ impl Problem<'_> {
     }
 }
 
+/// The group with only the items that a set with the most damage can hold.
+fn top_damage(group: &Group) -> Group {
+    let floor = ranked(group.candidates.iter().map(|c| c.damage), group.slots.len() - 1) - 3.0 * EPSILON;
+    Group {
+        slots: group.slots.clone(),
+        candidates: group
+            .candidates
+            .iter()
+            .filter(|c| c.damage >= floor)
+            .cloned()
+            .collect(),
+    }
+}
+
+/// The scores of a set as (first goal, second goal), both to be maximised.
+type Score = (f32, f32);
+
 /// True when the scores `a` are better than `b`: first goal first.
 fn better(a: (f32, f32), b: (f32, f32)) -> bool {
     a.0 > b.0 + EPSILON || (a.0 >= b.0 - EPSILON && a.1 > b.1 + EPSILON)
@@ -613,6 +637,19 @@ struct Step<'a> {
     candidates: &'a [Candidate],
     /// True when the previous step fills a slot of the same group.
     follows_same_group: bool,
+    /// How many later steps fill slots of the same group. The steps of a
+    /// group take different items, so together they add at most the best
+    /// few: the last step is granted the best item, the one before it the
+    /// second best, and so on.
+    later: usize,
+}
+
+/// The value at place `rank` (0 is the highest) among `values`, at least 0:
+/// a slot may stay empty.
+fn ranked(values: impl Iterator<Item = f32>, rank: usize) -> f32 {
+    let mut values: Vec<f32> = values.collect();
+    values.sort_by(|a, b| b.total_cmp(a));
+    values.get(rank).copied().unwrap_or(0.0).max(0.0)
 }
 
 /// The best the steps from a given depth on can still add, per dimension.
@@ -641,7 +678,7 @@ impl Weighting {
     fn new(weights: Vec<f32>, steps: &[Step]) -> Self {
         let mut rest = vec![0.0; steps.len() + 1];
         for depth in (0..steps.len()).rev() {
-            rest[depth] = rest[depth + 1] + Self::best(&weights, steps[depth].candidates).1;
+            rest[depth] = rest[depth + 1] + Self::best(&weights, &steps[depth]).1;
         }
         Self { weights, rest }
     }
@@ -650,17 +687,20 @@ impl Weighting {
         weights.iter().zip(&candidate.gain).map(|(w, g)| w * g).sum()
     }
 
-    /// The candidate with the most weighted points and those points; an
-    /// empty slot gives 0.
-    fn best(weights: &[f32], candidates: &[Candidate]) -> (Option<usize>, f32) {
-        let mut best = (None, 0.0);
-        for (position, candidate) in candidates.iter().enumerate() {
-            let points = Self::points(weights, candidate);
-            if points > best.1 {
-                best = (Some(position), points);
-            }
+    /// The candidate a step is granted (see [`Step::later`]) and its
+    /// weighted points; an empty slot gives 0.
+    fn best(weights: &[f32], step: &Step) -> (Option<usize>, f32) {
+        let mut order: Vec<(usize, f32)> = step
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(position, candidate)| (position, Self::points(weights, candidate)))
+            .collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        match order.get(step.later) {
+            Some((position, points)) if *points > 0.0 => (Some(*position), *points),
+            _ => (None, 0.0),
         }
-        best
     }
 
     /// Weightings that bound the whole problem well, found by descending
@@ -675,7 +715,7 @@ impl Weighting {
             let mut value = start.to_vec();
             let mut bound = 0.0;
             for step in steps {
-                let (position, points) = Self::best(&weights, step.candidates);
+                let (position, points) = Self::best(&weights, step);
                 bound += points;
                 if let Some(position) = position {
                     for r in 0..dims {
@@ -703,12 +743,67 @@ impl Weighting {
     }
 }
 
+/// The steps with only the items that can tie the best first goal, and
+/// what they can still add.
+struct Tight<'a> {
+    steps: Vec<Step<'a>>,
+    rest: Vec<Rest>,
+    weightings: Vec<Weighting>,
+}
+
+fn steps_of(groups: &[Group]) -> Vec<Step<'_>> {
+    let mut steps = Vec::new();
+    for group in groups {
+        for (n, slot) in group.slots.iter().enumerate() {
+            steps.push(Step {
+                slot: *slot,
+                candidates: &group.candidates,
+                follows_same_group: n > 0,
+                later: group.slots.len() - 1 - n,
+            });
+        }
+    }
+    steps
+}
+
+/// `rest[d]`: the most the steps `d..` can add, per dimension.
+fn rest_of(steps: &[Step], dims: usize) -> Vec<Rest> {
+    let mut rest = vec![
+        Rest {
+            total: 0.0,
+            gain: vec![0.0; dims],
+            cap_gain: vec![0.0; dims],
+            damage: 0.0,
+            bonus: AttributeBonus::default(),
+        };
+        steps.len() + 1
+    ];
+    for depth in (0..steps.len()).rev() {
+        let mut here = rest[depth + 1].clone();
+        let best =
+            |f: &dyn Fn(&Candidate) -> f32| ranked(steps[depth].candidates.iter().map(f), steps[depth].later);
+        for r in 0..dims {
+            here.gain[r] += best(&|c| c.gain[r]);
+            here.cap_gain[r] += best(&|c| c.cap_gain[r]);
+        }
+        here.damage += best(&|c| c.damage);
+        here.total += best(&|c| c.gain.iter().sum());
+        for n in 0..3 {
+            here.bonus.flat[n] += best(&|c| c.bonus.flat[n]);
+            here.bonus.percent[n] += best(&|c| c.bonus.percent[n]);
+        }
+        rest[depth] = here;
+    }
+    rest
+}
+
 struct Search<'a> {
     problem: &'a Problem<'a>,
     steps: Vec<Step<'a>>,
     /// `rest[d]` covers the steps `d..`.
     rest: Vec<Rest>,
     weightings: Vec<Weighting>,
+    tight: Option<Tight<'a>>,
     value: Vec<f32>,
     cap: Vec<f32>,
     damage: f32,
@@ -736,47 +831,13 @@ impl<'a> Search<'a> {
     fn new(
         problem: &'a Problem<'a>,
         groups: &'a [Group],
+        tight: Option<&'a [Group]>,
         fixed: &[Candidate],
         sets: Vec<Vec<Candidate>>,
     ) -> Self {
-        let mut steps = Vec::new();
-        for group in groups {
-            for (n, slot) in group.slots.iter().enumerate() {
-                steps.push(Step {
-                    slot: *slot,
-                    candidates: &group.candidates,
-                    follows_same_group: n > 0,
-                });
-            }
-        }
+        let steps = steps_of(groups);
         let dims = problem.resist.resistances.len();
-        let mut rest = vec![
-            Rest {
-                total: 0.0,
-                gain: vec![0.0; dims],
-                cap_gain: vec![0.0; dims],
-                damage: 0.0,
-                bonus: AttributeBonus::default(),
-            };
-            steps.len() + 1
-        ];
-        for depth in (0..steps.len()).rev() {
-            let mut here = rest[depth + 1].clone();
-            // A slot may stay empty, so no dimension can lose from a step.
-            let best =
-                |f: &dyn Fn(&Candidate) -> f32| steps[depth].candidates.iter().map(f).fold(0.0f32, f32::max);
-            for r in 0..dims {
-                here.gain[r] += best(&|c| c.gain[r]);
-                here.cap_gain[r] += best(&|c| c.cap_gain[r]);
-            }
-            here.damage += best(&|c| c.damage);
-            here.total += best(&|c| c.gain.iter().sum());
-            for n in 0..3 {
-                here.bonus.flat[n] += best(&|c| c.bonus.flat[n]);
-                here.bonus.percent[n] += best(&|c| c.bonus.percent[n]);
-            }
-            rest[depth] = here;
-        }
+        let rest = rest_of(&steps, dims);
 
         let resist = problem.resist;
         let mut value: Vec<f32> = resist.resistances.iter().map(|r| resist.start(*r)).collect();
@@ -810,11 +871,20 @@ impl<'a> Search<'a> {
         let count = steps.len();
         let cap_upper: Vec<f32> = (0..dims).map(|r| cap[r] + rest[0].cap_gain[r]).collect();
         let weightings = Weighting::fitted(&steps, &value, &cap_upper);
+        let tight = tight.map(|groups| {
+            let steps = steps_of(groups);
+            Tight {
+                rest: rest_of(&steps, dims),
+                weightings: Weighting::fitted(&steps, &value, &cap_upper),
+                steps,
+            }
+        });
         let mut search = Self {
             problem,
             steps,
             rest,
             weightings,
+            tight,
             value,
             cap,
             damage,
@@ -838,22 +908,20 @@ impl<'a> Search<'a> {
     /// Starts the search with good sets already known: for each weighting
     /// the set that takes the best items by weighted points.
     fn seed(&mut self, fixed: &[Candidate]) {
-        for number in 0..self.weightings.len() {
-            let weights = &self.weightings[number].weights;
-            let mut picks: Vec<Option<usize>> = vec![None; self.steps.len()];
+        let (steps, weightings) = match &self.tight {
+            Some(tight) => (&tight.steps, &tight.weightings),
+            None => (&self.steps, &self.weightings),
+        };
+        let mut found: Option<(Score, Vec<Option<usize>>)> = None;
+        for weighting in weightings {
+            let weights = &weighting.weights;
+            let mut picks: Vec<Option<usize>> = vec![None; steps.len()];
             let mut depth = 0;
-            while depth < self.steps.len() {
-                let candidates = self.steps[depth].candidates;
-                let mut slots = 1;
-                while self
-                    .steps
-                    .get(depth + slots)
-                    .is_some_and(|s| s.follows_same_group)
-                {
-                    slots += 1;
-                }
+            while depth < steps.len() {
+                let candidates = steps[depth].candidates;
+                let slots = steps[depth].later + 1;
                 let mut order: Vec<usize> = (0..candidates.len())
-                    .filter(|p| Weighting::points(weights, &candidates[*p]) > 0.0)
+                    .filter(|p| Weighting::points(weights, &candidates[*p]) > 0.0 || self.tight.is_some())
                     .collect();
                 order.sort_by(|a, b| {
                     Weighting::points(weights, &candidates[*b])
@@ -877,10 +945,13 @@ impl<'a> Search<'a> {
             }
             let evaluation = self.problem.evaluate(&chosen);
             let score = self.ordered(evaluation.counted, evaluation.damage);
-            if self.best.is_none_or(|best| better(score, best)) {
-                self.best = Some(score);
-                self.best_picks = picks;
+            if found.as_ref().is_none_or(|(best, _)| better(score, *best)) {
+                found = Some((score, picks));
             }
+        }
+        if let Some((score, picks)) = found {
+            self.best = Some(score);
+            self.best_picks = picks;
         }
     }
 
@@ -930,7 +1001,15 @@ impl<'a> Search<'a> {
 
     /// The best scores still reachable from `depth` with the current picks.
     fn bound(&self, depth: usize, sets: &Rest) -> (f32, f32) {
-        let rest = &self.rest[depth];
+        let damage = self.damage + self.rest[depth].damage + sets.damage;
+        // A set that can at most tie the best damage found has to take the
+        // items with the most damage from here on.
+        let (rest, weightings) = match (&self.tight, self.best) {
+            (Some(tight), Some((best, _))) if damage <= best + EPSILON => {
+                (&tight.rest[depth], &tight.weightings)
+            }
+            _ => (&self.rest[depth], &self.weightings),
+        };
         let counted: f32 = (0..self.value.len())
             .map(|r| {
                 (self.value[r] + rest.gain[r] + sets.gain[r])
@@ -940,7 +1019,7 @@ impl<'a> Search<'a> {
         // Capping only takes away, so the plain sum of all points is a bound too.
         let uncapped = self.value.iter().sum::<f32>() + rest.total + sets.total;
         let mut counted = counted.min(uncapped);
-        for weighting in &self.weightings {
+        for weighting in weightings {
             let weighted: f32 = (0..self.value.len())
                 .map(|r| {
                     let weight = weighting.weights[r];
@@ -950,7 +1029,7 @@ impl<'a> Search<'a> {
                 .sum();
             counted = counted.min(weighted + weighting.rest[depth]);
         }
-        self.ordered(counted, self.damage + rest.damage + sets.damage)
+        self.ordered(counted, damage)
     }
 
     /// False when the picked items ask for more of an attribute than the
