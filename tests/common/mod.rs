@@ -523,3 +523,75 @@ pub fn write_shared_stash(save_dir: &Path, tabs: &[Vec<TestItem>]) -> PathBuf {
     std::fs::write(&path, shared_stash_bytes(tabs, 11)).expect("write stash");
     path
 }
+
+/// A made-up installation: database, text archive and an empty save folder.
+pub struct TestGame {
+    pub dir: PathBuf,
+    pub arz: ArzBuilder,
+    pub texts: String,
+}
+
+pub fn game(name: &str) -> TestGame {
+    TestGame {
+        dir: temp_dir(name),
+        arz: ArzBuilder::new(),
+        texts: String::new(),
+    }
+}
+
+impl TestGame {
+    pub fn game_dir(&self) -> PathBuf {
+        self.dir.join("game")
+    }
+
+    pub fn save_dir(&self) -> PathBuf {
+        self.dir.join("save")
+    }
+
+    /// Adds a wearable item: record `records/items/<id>.dbr`, named `name`.
+    pub fn gear(&mut self, id: &str, class: &str, name: &str, fields: &[(&str, Field)]) -> String {
+        let record = format!("records/items/{id}.dbr");
+        let tag = format!("tag_{id}");
+        let mut all: Vec<(&str, Field)> = vec![("Class", text(class)), ("itemNameTag", text(&tag))];
+        all.extend(fields.iter().cloned());
+        self.arz.record(&record, &all);
+        self.texts.push_str(&format!("{tag}={name}\n"));
+        record
+    }
+
+    /// Adds a prefix or suffix.
+    pub fn affix(&mut self, id: &str, name: &str, fields: &[(&str, Field)]) -> String {
+        let record = format!("records/items/lootaffixes/{id}.dbr");
+        let tag = format!("tag_{id}");
+        let mut all: Vec<(&str, Field)> = vec![
+            ("Class", text("LootRandomizer")),
+            ("lootRandomizerName", text(&tag)),
+        ];
+        all.extend(fields.iter().cloned());
+        self.arz.record(&record, &all);
+        self.texts.push_str(&format!("{tag}={name}\n"));
+        record
+    }
+
+    /// Adds a component (`ItemRelic`) or augment (`ItemEnchantment`).
+    pub fn attachment(&mut self, id: &str, class: &str, name: &str, fields: &[(&str, Field)]) -> String {
+        let record = format!("records/items/attach/{id}.dbr");
+        let tag = format!("tag_{id}");
+        let mut all: Vec<(&str, Field)> = vec![("Class", text(class)), ("description", text(&tag))];
+        all.extend(fields.iter().cloned());
+        self.arz.record(&record, &all);
+        self.texts.push_str(&format!("{tag}={name}\n"));
+        record
+    }
+
+    /// Writes database and text archive; call after the last record was added.
+    pub fn write(&self) {
+        self.arz.write(&self.game_dir().join("database/database.arz"));
+        write_arc(
+            &self.game_dir().join("resources/Text_EN.arc"),
+            &[("tags_items.txt", &self.texts)],
+            true,
+        );
+        std::fs::create_dir_all(self.save_dir().join("main")).expect("create save dir");
+    }
+}

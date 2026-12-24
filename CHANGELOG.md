@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reads characters from their savegames: equipped items, inventory bags, personal stash, level and attributes ([gdr-1003](https://github.com/paxel/grimdawnresistor/issues/4)).
 - Reads the shared stash with all its tabs ([gdr-1004](https://github.com/paxel/grimdawnresistor/issues/5)).
 - Finds the game and the savegames on its own on Linux (Steam with Proton) and Windows (Steam, GOG); `--game-dir`, `--save-dir` or the configuration file override it ([gdr-1005](https://github.com/paxel/grimdawnresistor/issues/6)).
+- Chooses from everything the character wears, carries and stores, the shared stash, and the bags and personal stashes of the other characters; inserted components and augments count as part of the item ([gdr-1006](https://github.com/paxel/grimdawnresistor/issues/7)).
 
 ---
 

@@ -6,7 +6,10 @@ pub mod arz;
 mod bytes;
 pub mod character;
 pub mod error;
+pub mod game;
+pub mod item;
 pub mod paths;
+pub mod pool;
 pub mod save;
 pub mod stash;
 
