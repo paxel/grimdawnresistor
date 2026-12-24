@@ -1,0 +1,166 @@
+//! Text archives (`.arc`): the display names behind the `tag…` keys of the database.
+//!
+//! An archive holds files cut into LZ4 parts. The text archives contain
+//! plain text files with one `tag=Text` line per name.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::bytes::Cursor;
+use crate::{Error, Result};
+
+const MAGIC: u32 = 0x0043_5241;
+const PART_SIZE: usize = 12;
+
+/// Display texts by tag, from the base game and its expansions.
+#[derive(Debug, Default, Clone)]
+pub struct Texts {
+    texts: HashMap<String, String>,
+}
+
+impl Texts {
+    /// Reads the given text archives. A tag in a later archive replaces the
+    /// same tag of an earlier one.
+    pub fn open<P: AsRef<Path>>(paths: &[P]) -> Result<Self> {
+        let mut texts = Self::default();
+        for path in paths {
+            let path = path.as_ref();
+            let data = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+            for (_, content) in read_archive(&data, &path.display().to_string())? {
+                texts.add_file(&content);
+            }
+        }
+        Ok(texts)
+    }
+
+    /// Texts given directly, for callers that have no archive.
+    pub fn from_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self {
+            texts: pairs
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    fn add_file(&mut self, content: &[u8]) {
+        let content = String::from_utf8_lossy(content);
+        for line in content.lines() {
+            let line = line.trim_start_matches('\u{feff}');
+            if let Some((tag, text)) = line.split_once('=') {
+                let tag = tag.trim();
+                if !tag.is_empty() {
+                    self.texts.insert(tag.to_string(), clean(text));
+                }
+            }
+        }
+    }
+
+    /// The text of a tag.
+    pub fn get(&self, tag: &str) -> Option<&str> {
+        self.texts.get(tag).map(String::as_str)
+    }
+
+    /// Number of known tags.
+    pub fn len(&self) -> usize {
+        self.texts.len()
+    }
+
+    /// True when no tag is known.
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty()
+    }
+}
+
+/// Removes the game's markup: colour codes (`^k`, `{^E}`) and gender markers (`[ms]`).
+fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '^' => {
+                chars.next();
+            }
+            '{' | '}' => {}
+            '[' => {
+                let mut marker = String::new();
+                let mut closed = false;
+                for m in chars.by_ref() {
+                    if m == ']' {
+                        closed = true;
+                        break;
+                    }
+                    marker.push(m);
+                }
+                let is_gender = closed && marker.len() <= 2 && marker.chars().all(|m| m.is_ascii_lowercase());
+                if !is_gender {
+                    out.push('[');
+                    out.push_str(&marker);
+                    if closed {
+                        out.push(']');
+                    }
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out.trim().to_string()
+}
+
+/// All files of an archive as (name, content).
+pub fn read_archive(data: &[u8], label: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut cursor = Cursor::new(data, label);
+    let magic = cursor.u32()?;
+    let version = cursor.u32()?;
+    if magic != MAGIC || version != 3 {
+        return Err(Error::format(label, "not a version 3 archive"));
+    }
+    let file_count = cursor.usize()?;
+    let _part_count = cursor.usize()?;
+    let part_table_size = cursor.usize()?;
+    let string_table_size = cursor.usize()?;
+    let part_table = cursor.usize()?;
+    let string_table = part_table + part_table_size;
+
+    cursor.seek(string_table + string_table_size)?;
+    let mut files = Vec::with_capacity(file_count.min(data.len() / 44));
+    for _ in 0..file_count {
+        let kind = cursor.u32()?;
+        let _offset = cursor.u32()?;
+        let _compressed = cursor.u32()?;
+        let decompressed = cursor.usize()?;
+        cursor.bytes(12)?;
+        let parts = cursor.usize()?;
+        let first_part = cursor.usize()?;
+        let name_len = cursor.usize()?;
+        let name_offset = cursor.usize()?;
+        if kind == 0 || parts == 0 {
+            continue;
+        }
+
+        let mut name = Cursor::new(data, label);
+        name.seek(string_table + name_offset)?;
+        let name = String::from_utf8_lossy(name.bytes(name_len)?).into_owned();
+
+        let mut content = Vec::with_capacity(decompressed.min(data.len() * 16));
+        for part in first_part..first_part + parts {
+            let mut header = Cursor::new(data, label);
+            header.seek(part_table + part * PART_SIZE)?;
+            let offset = header.usize()?;
+            let compressed = header.usize()?;
+            let size = header.usize()?;
+            let mut body = Cursor::new(data, label);
+            body.seek(offset)?;
+            let bytes = body.bytes(compressed)?;
+            if compressed == size {
+                content.extend_from_slice(bytes);
+            } else {
+                let plain = lz4_flex::block::decompress(bytes, size)
+                    .map_err(|e| Error::format(label, format!("cannot decompress {name}: {e}")))?;
+                content.extend(plain);
+            }
+        }
+        files.push((name, content));
+    }
+    Ok(files)
+}

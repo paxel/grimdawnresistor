@@ -1,6 +1,7 @@
 //! Reads Grim Dawn savegames and game data and picks the best equipment
 //! for a character from everything the player owns.
 
+pub mod arc;
 pub mod arz;
 mod bytes;
 pub mod error;

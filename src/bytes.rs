@@ -18,6 +18,17 @@ impl<'a> Cursor<'a> {
         self.data.len() - self.pos
     }
 
+    pub(crate) fn seek(&mut self, pos: usize) -> Result<()> {
+        if pos > self.data.len() {
+            return Err(Error::format(
+                self.file,
+                format!("offset {pos} is outside the file"),
+            ));
+        }
+        self.pos = pos;
+        Ok(())
+    }
+
     pub(crate) fn bytes(&mut self, len: usize) -> Result<&'a [u8]> {
         let end = self
             .pos

@@ -130,3 +130,56 @@ impl ArzBuilder {
         std::fs::write(path, out).expect("write arz");
     }
 }
+
+/// Writes an archive with the given files; `compress` stores them as LZ4 parts.
+pub fn write_arc(path: &Path, files: &[(&str, &str)], compress: bool) {
+    let mut body = Vec::new();
+    let mut parts = Vec::new();
+    let mut names = Vec::new();
+    let mut entries = Vec::new();
+    for (index, (name, content)) in files.iter().enumerate() {
+        let stored = if compress {
+            lz4_flex::block::compress(content.as_bytes())
+        } else {
+            content.as_bytes().to_vec()
+        };
+        // A file that does not shrink would be mistaken for a stored one.
+        let stored = if stored.len() == content.len() {
+            content.as_bytes().to_vec()
+        } else {
+            stored
+        };
+        let offset = 28 + body.len() as u32;
+        parts.extend(offset.to_le_bytes());
+        parts.extend((stored.len() as u32).to_le_bytes());
+        parts.extend((content.len() as u32).to_le_bytes());
+        entries.extend(3u32.to_le_bytes());
+        entries.extend(offset.to_le_bytes());
+        entries.extend((stored.len() as u32).to_le_bytes());
+        entries.extend((content.len() as u32).to_le_bytes());
+        entries.extend([0u8; 12]);
+        entries.extend(1u32.to_le_bytes());
+        entries.extend((index as u32).to_le_bytes());
+        entries.extend((name.len() as u32).to_le_bytes());
+        entries.extend((names.len() as u32).to_le_bytes());
+        names.extend(name.as_bytes());
+        names.push(0);
+        body.extend(stored);
+    }
+    let mut out = Vec::new();
+    out.extend(0x0043_5241u32.to_le_bytes());
+    out.extend(3u32.to_le_bytes());
+    out.extend((files.len() as u32).to_le_bytes());
+    out.extend((files.len() as u32).to_le_bytes());
+    out.extend((parts.len() as u32).to_le_bytes());
+    out.extend((names.len() as u32).to_le_bytes());
+    out.extend((28 + body.len() as u32).to_le_bytes());
+    out.extend(body);
+    out.extend(parts);
+    out.extend(names);
+    out.extend(entries);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create parent");
+    }
+    std::fs::write(path, out).expect("write arc");
+}
