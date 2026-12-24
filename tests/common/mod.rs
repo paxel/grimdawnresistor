@@ -183,3 +183,284 @@ pub fn write_arc(path: &Path, files: &[(&str, &str)], compress: bool) {
     }
     std::fs::write(path, out).expect("write arc");
 }
+
+/// Writes savegame files with the game's stream cipher.
+pub struct SaveWriter {
+    out: Vec<u8>,
+    state: u32,
+    table: [u32; 256],
+    blocks: Vec<(usize, u32)>,
+}
+
+impl SaveWriter {
+    pub fn new(key: u32) -> Self {
+        let mut table = [0u32; 256];
+        let mut value = key;
+        for slot in table.iter_mut() {
+            value = value.rotate_right(1).wrapping_mul(39_916_801);
+            *slot = value;
+        }
+        Self {
+            out: (key ^ 0x5555_5555).to_le_bytes().to_vec(),
+            state: key,
+            table,
+            blocks: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, encrypted: &[u8]) {
+        for byte in encrypted {
+            self.state ^= self.table[*byte as usize];
+        }
+        self.out.extend(encrypted);
+    }
+
+    pub fn u32(&mut self, value: u32) -> &mut Self {
+        self.push(&(value ^ self.state).to_le_bytes());
+        self
+    }
+
+    pub fn f32(&mut self, value: f32) -> &mut Self {
+        self.u32(value.to_bits())
+    }
+
+    pub fn u8(&mut self, value: u8) -> &mut Self {
+        self.push(&[value ^ self.state as u8]);
+        self
+    }
+
+    pub fn string(&mut self, value: &str) -> &mut Self {
+        self.u32(value.len() as u32);
+        for byte in value.bytes() {
+            self.u8(byte);
+        }
+        self
+    }
+
+    pub fn wide_string(&mut self, value: &str) -> &mut Self {
+        let units: Vec<u16> = value.encode_utf16().collect();
+        self.u32(units.len() as u32);
+        for unit in units {
+            for byte in unit.to_le_bytes() {
+                self.u8(byte);
+            }
+        }
+        self
+    }
+
+    pub fn checksum(&mut self) -> &mut Self {
+        self.out.extend(self.state.to_le_bytes());
+        self
+    }
+
+    pub fn block_start(&mut self, id: u32) -> &mut Self {
+        self.u32(id);
+        self.blocks.push((self.out.len(), self.state));
+        self.out.extend([0u8; 4]);
+        self
+    }
+
+    pub fn block_end(&mut self) -> &mut Self {
+        let (at, state) = self.blocks.pop().expect("open block");
+        let len = (self.out.len() - at - 4) as u32;
+        self.out[at..at + 4].copy_from_slice(&(len ^ state).to_le_bytes());
+        self.checksum()
+    }
+
+    pub fn item(&mut self, item: &TestItem) -> &mut Self {
+        self.string(&item.base)
+            .string(&item.prefix)
+            .string(&item.suffix)
+            .string("")
+            .string("")
+            .u32(77)
+            .string(&item.component)
+            .string("")
+            .u32(0)
+            .string(&item.augment)
+            .u32(0)
+            .u32(0)
+            .string("")
+            .string("")
+            .u32(if item.component.is_empty() {
+                0
+            } else {
+                item.component_parts
+            })
+            .u32(item.stack)
+            .u32(0)
+            .u32(0)
+    }
+
+    pub fn finish(&self) -> Vec<u8> {
+        self.out.clone()
+    }
+}
+
+/// An item to put into a test savegame.
+#[derive(Clone)]
+pub struct TestItem {
+    pub base: String,
+    pub prefix: String,
+    pub suffix: String,
+    pub component: String,
+    pub component_parts: u32,
+    pub augment: String,
+    pub stack: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
+pub fn item(base: &str) -> TestItem {
+    TestItem {
+        base: base.to_string(),
+        prefix: String::new(),
+        suffix: String::new(),
+        component: String::new(),
+        component_parts: 1,
+        augment: String::new(),
+        stack: 1,
+        x: 0,
+        y: 0,
+    }
+}
+
+impl TestItem {
+    pub fn prefix(mut self, record: &str) -> Self {
+        self.prefix = record.to_string();
+        self
+    }
+    pub fn suffix(mut self, record: &str) -> Self {
+        self.suffix = record.to_string();
+        self
+    }
+    pub fn component(mut self, record: &str) -> Self {
+        self.component = record.to_string();
+        self
+    }
+    pub fn augment(mut self, record: &str) -> Self {
+        self.augment = record.to_string();
+        self
+    }
+    pub fn stack(mut self, count: u32) -> Self {
+        self.stack = count;
+        self
+    }
+    pub fn at(mut self, x: u32, y: u32) -> Self {
+        self.x = x;
+        self.y = y;
+        self
+    }
+}
+
+/// A character to write as `player.gdc`.
+pub struct TestCharacter {
+    pub name: String,
+    pub level: u32,
+    pub hardcore: bool,
+    pub physique: f32,
+    pub cunning: f32,
+    pub spirit: f32,
+    /// Twelve entries; an empty base is an empty slot.
+    pub gear: Vec<TestItem>,
+    /// Main hand and off hand of both weapon sets.
+    pub weapons: [[TestItem; 2]; 2],
+    pub alternate_active: bool,
+    pub bags: Vec<Vec<TestItem>>,
+    pub stash: Vec<Vec<TestItem>>,
+}
+
+pub fn character(name: &str) -> TestCharacter {
+    TestCharacter {
+        name: name.to_string(),
+        level: 50,
+        hardcore: false,
+        physique: 300.0,
+        cunning: 200.0,
+        spirit: 100.0,
+        gear: vec![item(""); 12],
+        weapons: [[item(""), item("")], [item(""), item("")]],
+        alternate_active: false,
+        bags: vec![Vec::new()],
+        stash: vec![Vec::new()],
+    }
+}
+
+impl TestCharacter {
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut w = SaveWriter::new(0x1234_5678);
+        w.u32(0x5843_4447).u32(2);
+        w.wide_string(&self.name)
+            .u8(1)
+            .string("tagSkillClassName01")
+            .u32(self.level);
+        w.u8(u8::from(self.hardcore)).u8(7).checksum();
+        w.u32(8);
+        for _ in 0..16 {
+            w.u8(0);
+        }
+        w.block_start(1).u32(5).u8(1).u8(1).string("texture").block_end();
+        w.block_start(2)
+            .u32(8)
+            .u32(self.level)
+            .u32(1000)
+            .u32(0)
+            .u32(0)
+            .u32(0)
+            .u32(10);
+        w.f32(self.physique)
+            .f32(self.cunning)
+            .f32(self.spirit)
+            .f32(900.0)
+            .f32(300.0)
+            .block_end();
+        w.block_start(3)
+            .u32(11)
+            .u8(1)
+            .u32(self.bags.len() as u32)
+            .u32(0)
+            .u32(0);
+        for bag in &self.bags {
+            w.block_start(0).u8(0).u32(bag.len() as u32);
+            for item in bag {
+                w.item(item).u32(item.x).u32(item.y);
+            }
+            w.block_end();
+        }
+        w.u8(u8::from(self.alternate_active));
+        for item in &self.gear {
+            w.item(item).u8(u8::from(!item.base.is_empty()));
+        }
+        for set in &self.weapons {
+            w.u8(0);
+            for item in set {
+                w.item(item).u8(u8::from(!item.base.is_empty()));
+            }
+        }
+        w.block_end();
+        w.block_start(4).u32(11).u32(self.stash.len() as u32);
+        for tab in &self.stash {
+            w.block_start(0).u32(10).u32(19).u32(tab.len() as u32);
+            for item in tab {
+                w.item(item).f32(item.x as f32).f32(item.y as f32);
+            }
+            for _ in 0..5 {
+                w.u32(0);
+            }
+            w.block_end();
+        }
+        w.block_end();
+        // A later block the reader has no use for.
+        w.block_start(5).u32(1).u32(0).block_end();
+        w.finish()
+    }
+
+    /// Writes `<save>/main/_<name>/player.gdc`.
+    pub fn write(&self, save_dir: &Path) -> PathBuf {
+        let dir = save_dir.join("main").join(format!("_{}", self.name));
+        std::fs::create_dir_all(&dir).expect("create character dir");
+        let path = dir.join("player.gdc");
+        std::fs::write(&path, self.bytes()).expect("write character");
+        path
+    }
+}
