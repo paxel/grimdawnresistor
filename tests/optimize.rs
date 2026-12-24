@@ -66,6 +66,7 @@ pub fn resist_goal(list: &[Resistance]) -> ResistGoal {
         resistances: list.to_vec(),
         difficulty: Difficulty::Normal,
         overcap: 0.0,
+        target: None,
         base: BTreeMap::new(),
     }
 }
@@ -613,6 +614,10 @@ fn the_search_finds_what_trying_everything_finds() {
             &[Resistance::Fire, Resistance::Cold]
         });
         resist.overcap = (round % 3) as f32 * 10.0;
+        // Every fourth round, less than the cap is enough.
+        if round % 4 == 3 {
+            resist.target = Some(55.0);
+        }
         let wearer = Wearer {
             level: 10,
             attributes: AttributeBonus {
@@ -1632,4 +1637,49 @@ fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
     // Strike: 2 + 2 = 4, of which 3 count, times 12. Guard: 2 times 1.
     assert_eq!(solution.evaluation.skills, 38.0);
     assert_eq!(solution.evaluation.skill_levels, vec![4.0, 2.0, 0.0]);
+}
+
+#[test]
+fn a_target_below_the_cap_leaves_slots_to_the_second_goal() {
+    let pool = Pool {
+        items: vec![
+            spare(make("Fire Helm", ItemKind::Head, &[("defensiveFire", 60.0)]), 0),
+            spare(make("Fire Boots", ItemKind::Feet, &[("defensiveFire", 20.0)]), 1),
+            spare(
+                make("Hot Boots", ItemKind::Feet, &[("offensiveFireModifier", 50.0)]),
+                2,
+            ),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let mut resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let feet = |resist: &ResistGoal| {
+        let solution = Problem {
+            pool: &pool,
+            resist,
+            damage: &damage,
+            skills: &NO_SKILLS,
+            wearer: Wearer::unrestricted(),
+            hands: Hands::of(None, &pool),
+            locked: Vec::new(),
+            mode: Mode::Damage,
+            replace_components: false,
+            time_limit: Duration::from_secs(10),
+        }
+        .solve();
+        assert!(solution.proven_optimal);
+        (
+            pool.items[solution.slots[&Slot::Feet]].item.name.clone(),
+            solution.evaluation.missing,
+        )
+    };
+    // Up to the cap of 80 the boots with resistance are needed.
+    assert_eq!(feet(&resist), ("Fire Boots".to_string(), 0.0));
+    // 60 is enough: the helm reaches it alone, and the boots may deal damage.
+    resist.target = Some(60.0);
+    assert_eq!(feet(&resist), ("Hot Boots".to_string(), 0.0));
 }

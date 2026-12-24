@@ -236,6 +236,9 @@ pub struct ResistGoal {
     pub difficulty: Difficulty,
     /// Points above the cap that still count, against resistance reduction.
     pub overcap: f32,
+    /// The value that is enough for every counted resistance, when less
+    /// than the cap will do; points above it count nothing.
+    pub target: Option<f32>,
     /// Resistance from skills and devotions, given by hand.
     pub base: BTreeMap<Resistance, f32>,
 }
@@ -246,12 +249,20 @@ impl Default for ResistGoal {
             resistances: Resistance::DEFAULT.to_vec(),
             difficulty: Difficulty::default(),
             overcap: 0.0,
+            target: None,
             base: BTreeMap::new(),
         }
     }
 }
 
 impl ResistGoal {
+    /// Up to where a resistance with the given cap counts: the cap plus
+    /// the overcap buffer, or the target when that is lower.
+    pub fn limit(&self, cap: f32) -> f32 {
+        let limit = cap + self.overcap;
+        self.target.map_or(limit, |target| limit.min(target))
+    }
+
     /// The counted resistances of a set with the given summed item values.
     pub fn values(&self, stats: &Stats) -> Vec<ResistValue> {
         self.resistances
@@ -294,12 +305,12 @@ impl ResistGoal {
         self.base.get(&resistance).copied().unwrap_or(0.0) - penalty
     }
 
-    /// The points missing up to cap plus overcap buffer, over all counted
-    /// resistances. 0 is a perfect set; lower is better.
+    /// The points missing up to the limit, over all counted resistances.
+    /// 0 is a perfect set; lower is better.
     pub fn missing(&self, stats: &Stats) -> f32 {
         self.values(stats)
             .iter()
-            .map(|v| (v.cap + self.overcap - v.value).max(0.0))
+            .map(|v| (self.limit(v.cap) - v.value).max(0.0))
             .sum()
     }
 }

@@ -185,9 +185,9 @@ const EPSILON: f32 = 1e-3;
 pub struct Evaluation {
     /// Every counted resistance with its value and cap.
     pub resistances: Vec<ResistValue>,
-    /// Points missing up to cap plus overcap buffer, over all counted resistances.
+    /// Points missing up to the limit of the resistance goal, over all counted resistances.
     pub missing: f32,
-    /// The resistance points that count: each value up to its cap plus buffer.
+    /// The resistance points that count: each value up to its limit.
     /// This is what the search maximises; with equal caps it is the same as
     /// minimising `missing`, and a raised cap never makes a set look worse.
     pub counted: f32,
@@ -461,7 +461,7 @@ impl<'a> Problem<'a> {
                         .sum::<f32>(),
             })
             .collect();
-        let limit = |v: &ResistValue| v.cap + self.resist.overcap;
+        let limit = |v: &ResistValue| self.resist.limit(v.cap);
         let mut skill_levels = vec![0.0; self.skills.skills.len()];
         for item in &items {
             for (sum, level) in skill_levels.iter_mut().zip(self.skills.levels(item)) {
@@ -1152,7 +1152,10 @@ impl<'a> Search<'a> {
             needs = [0, 1, 2].map(|n| needs[n].max(fixed.needs[n]));
         }
         let count = steps.len();
-        let cap_upper: Vec<f32> = (0..dims).map(|r| cap[r] + rest[0].cap_gain[r]).collect();
+        let target = resist.target.unwrap_or(f32::INFINITY);
+        let cap_upper: Vec<f32> = (0..dims)
+            .map(|r| (cap[r] + rest[0].cap_gain[r]).min(target))
+            .collect();
         let weightings = Weighting::fitted(&steps, &value, &cap_upper);
         let mut search = Self {
             problem,
@@ -1271,10 +1274,13 @@ impl<'a> Search<'a> {
     fn bound(&self, depth: usize, sets: &Rest) -> Score {
         let damage = self.damage + self.rest[depth].damage + sets.damage;
         let (rest, weightings) = (&self.rest[depth], &self.weightings);
+        // A resistance counts up to its cap, or to a lower target.
+        let target = self.problem.resist.target.unwrap_or(f32::INFINITY);
         let counted: f32 = (0..self.value.len())
             .map(|r| {
                 (self.value[r] + rest.gain[r] + sets.gain[r])
                     .min(self.cap[r] + rest.cap_gain[r] + sets.cap_gain[r])
+                    .min(target)
             })
             .sum();
         // Capping only takes away, so the plain sum of all points is a bound too.
@@ -1285,7 +1291,7 @@ impl<'a> Search<'a> {
                 .map(|r| {
                     let weight = weighting.weights[r];
                     weight * (self.value[r] + sets.gain[r])
-                        + (1.0 - weight) * (self.cap[r] + rest.cap_gain[r] + sets.cap_gain[r])
+                        + (1.0 - weight) * (self.cap[r] + rest.cap_gain[r] + sets.cap_gain[r]).min(target)
                 })
                 .sum();
             counted = counted.min(weighted + weighting.rest[depth]);

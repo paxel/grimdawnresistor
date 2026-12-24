@@ -19,6 +19,7 @@ fn options(character: &str) -> Options {
             resistances: vec![Resistance::Fire, Resistance::Cold],
             difficulty: Difficulty::Normal,
             overcap: 0.0,
+            target: None,
             base: BTreeMap::new(),
         },
         damage: DamageGoal {

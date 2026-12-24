@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.3.0]
 
+### Added
+- `--target N` says which value is enough for every counted resistance when less than the cap will do, so that more slots go to damage or skills ([gdr-1025](https://github.com/paxel/grimdawnresistor/issues/26)).
+
 ### Changed
 - Resistances come first in every mode: `--mode damage` (the default) rates damage second and skills third, `--mode skills` skills second and damage third; `--mode resist` and the orders with damage or skills before resistances are gone ([gdr-1024](https://github.com/paxel/grimdawnresistor/issues/25)).
 

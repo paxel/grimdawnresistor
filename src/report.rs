@@ -271,7 +271,9 @@ fn render(
         ]);
     }
     out.push_str(&table(&rows));
-    let target = if options.resist.overcap > 0.0 {
+    let target = if let Some(target) = options.resist.target {
+        format!("the target of {}", number(target))
+    } else if options.resist.overcap > 0.0 {
         format!("cap plus {}", number(options.resist.overcap))
     } else {
         "cap".to_string()

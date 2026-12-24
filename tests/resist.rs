@@ -90,6 +90,18 @@ fn overcap_counts_up_to_the_buffer() {
 }
 
 #[test]
+fn a_target_below_the_cap_is_enough() {
+    let mut goal = goal(&[Resistance::Fire], Difficulty::Normal);
+    goal.target = Some(60.0);
+    assert_eq!(goal.missing(&stats(&[("defensiveFire", 45.0)])), 15.0);
+    assert_eq!(goal.missing(&stats(&[("defensiveFire", 60.0)])), 0.0);
+    // A target above cap plus buffer changes nothing.
+    goal.target = Some(120.0);
+    goal.overcap = 10.0;
+    assert_eq!(goal.missing(&stats(&[("defensiveFire", 80.0)])), 10.0);
+}
+
+#[test]
 fn base_values_from_skills_and_devotions_are_added() {
     let mut goal = goal(&[Resistance::Fire, Resistance::Aether], Difficulty::Ultimate);
     goal.base = parse_base("fire=40, aether = 15.5").unwrap();

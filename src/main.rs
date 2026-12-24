@@ -49,6 +49,10 @@ struct Cli {
     #[arg(long, default_value_t = 0.0)]
     overcap: f32,
 
+    /// The value that is enough for every counted resistance, e.g. 70; default: the cap
+    #[arg(long)]
+    target: Option<f32>,
+
     /// The resistances that count, e.g. fire,cold,stun; default: the nine damage resistances
     #[arg(long)]
     resistances: Option<String>,
@@ -110,6 +114,7 @@ fn run(cli: &Cli) -> Result<String> {
     let mut resist = ResistGoal {
         difficulty: Difficulty::parse(&cli.difficulty)?,
         overcap: cli.overcap,
+        target: cli.target,
         ..ResistGoal::default()
     };
     if cli.overcap < 0.0 {
