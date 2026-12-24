@@ -168,6 +168,43 @@ impl ItemKind {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stats(BTreeMap<String, f32>);
 
+/// A complete component that is not attached to an item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Component {
+    pub name: String,
+    pub stats: Stats,
+    pub level_requirement: u32,
+    /// The item types it can be attached to, see [`Item::component_slot`].
+    pub fits: Vec<String>,
+}
+
+/// The item types a component record can name as its targets.
+const COMPONENT_SLOTS: [&str; 23] = [
+    "head",
+    "chest",
+    "legs",
+    "feet",
+    "hands",
+    "shoulders",
+    "waist",
+    "amulet",
+    "ring",
+    "medal",
+    "sword",
+    "axe",
+    "mace",
+    "dagger",
+    "scepter",
+    "sword2h",
+    "axe2h",
+    "mace2h",
+    "spear2h",
+    "ranged1h",
+    "ranged2h",
+    "shield",
+    "offhand",
+];
+
 /// The record with the requirement equations of items that name no other.
 const DEFAULT_FORMULAS: &str = "records/game/itemcostformulas.dbr";
 
@@ -317,6 +354,8 @@ pub struct Item {
     pub component: Option<String>,
     /// Name of the applied augment.
     pub augment: Option<String>,
+    /// The item type as components name it: `head`, `ring`, `sword`, `shield`, …
+    pub component_slot: String,
     /// The item as the savegame stores it.
     pub saved: SavedItem,
 }
@@ -385,7 +424,43 @@ impl GameData {
             set: base.text("itemSetName").map(crate::arz::normalize),
             component: component.as_ref().and_then(|r| tag(r, "description")),
             augment: augment.as_ref().and_then(|r| tag(r, "description")),
+            component_slot: base
+                .text("Class")
+                .and_then(|class| class.rsplit('_').next())
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
             saved: saved.clone(),
+        }))
+    }
+
+    /// A stored item as a component that can go into a socket. `None` when
+    /// it is no component or lacks parts.
+    pub fn loose_component(&self, saved: &SavedItem) -> Result<Option<Component>> {
+        let Some(record) = self.optional(&saved.base)? else {
+            return Ok(None);
+        };
+        if record.text("Class") != Some("ItemRelic") {
+            return Ok(None);
+        }
+        let parts_needed = record.number("completedRelicLevel") as u32;
+        if parts_needed > 1 && saved.component_parts < parts_needed {
+            return Ok(None);
+        }
+        let mut stats = Stats::default();
+        stats.add_record(&record, 0);
+        let name = record
+            .text("description")
+            .map(|tag| self.text(tag))
+            .unwrap_or_default();
+        Ok(Some(Component {
+            name: if name.is_empty() { saved.base.clone() } else { name },
+            stats,
+            level_requirement: record.number("levelRequirement") as u32,
+            fits: COMPONENT_SLOTS
+                .iter()
+                .filter(|slot| record.number(slot) >= 1.0)
+                .map(|slot| slot.to_string())
+                .collect(),
         }))
     }
 

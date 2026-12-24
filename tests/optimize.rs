@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
+use grimdawnresistor::item::Component;
 use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
 use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer, parse_slots};
-use grimdawnresistor::pool::{Location, Pool, PoolItem, SetBonus};
+use grimdawnresistor::pool::{Location, LooseComponent, Pool, PoolItem, SetBonus};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
 
@@ -23,6 +24,7 @@ pub fn make(name: &str, kind: ItemKind, values: &[(&str, f32)]) -> Item {
         set: None,
         component: None,
         augment: None,
+        component_slot: format!("{kind:?}").to_ascii_lowercase(),
         saved: SavedItem::default(),
     }
 }
@@ -98,6 +100,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
             ),
         ],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -156,6 +159,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
             spare(make("Best Ring", ItemKind::Ring, &[("defensiveCold", 45.0)]), 0),
         ],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Cold]);
@@ -190,6 +194,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
             0,
         )],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -231,6 +236,7 @@ fn best_hands(
     let pool = Pool {
         items,
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -351,6 +357,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
             ),
         ],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -472,6 +479,7 @@ fn the_search_finds_what_trying_everything_finds() {
         let mut pool = Pool {
             items,
             unknown: 0,
+            components: Vec::new(),
             sets: Default::default(),
         };
         for set in 0..2 {
@@ -566,6 +574,7 @@ fn a_search_that_runs_out_of_time_says_so() {
     let pool = Pool {
         items,
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
@@ -598,6 +607,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
     let pool = Pool {
         items: vec![spare(too_high, 0), spare(too_heavy, 1), spare(fits, 2)],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -637,6 +647,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
     let pool = Pool {
         items: vec![spare(heavy, 0), spare(belt, 1), spare(ring, 2)],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -693,6 +704,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
             spare(make("Belt", ItemKind::Waist, &[("defensiveCold", 20.0)]), 3),
         ],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Cold]);
@@ -738,6 +750,7 @@ fn a_locked_hand_keeps_its_weapon() {
             spare(make("Good Axe", ItemKind::OneHand, &dmg(40.0)), 1),
         ],
         unknown: 0,
+        components: Vec::new(),
         sets: Default::default(),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -810,6 +823,7 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
             spare(make("Good Belt", ItemKind::Waist, &[("defensiveFire", 12.0)]), 5),
         ],
         unknown: 0,
+        components: Vec::new(),
         // Nothing for one piece, 5 for two, 5 + 40 for three.
         sets: flame_set(&[&[], &[("defensiveFire", 5.0)], &[("defensiveFire", 45.0)]]),
     };
@@ -854,6 +868,7 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
             spare(make("Plain Ring", ItemKind::Ring, &[("defensiveFire", 6.0)]), 3),
         ],
         unknown: 0,
+        components: Vec::new(),
         sets: flame_set(&[&[], &[("defensiveFire", 20.0)], &[("defensiveFire", 60.0)]]),
     };
     let resist = resist_goal(&[Resistance::Fire]);
@@ -879,4 +894,115 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
         .collect();
     assert_eq!(rings.len(), 2);
     assert!(rings.contains(&"Plain Ring".to_string()) && rings.contains(&"Flame Ring".to_string()));
+}
+
+fn loose(name: &str, fits: &[&str], count: u32, values: &[(&str, f32)]) -> LooseComponent {
+    let mut stats = Stats::default();
+    for (field, amount) in values {
+        stats.add(field, *amount);
+    }
+    LooseComponent {
+        component: Component {
+            name: name.to_string(),
+            stats,
+            level_requirement: 1,
+            fits: fits.iter().map(|f| f.to_string()).collect(),
+        },
+        location: Location::SharedStash { tab: 2, x: 0, y: 0 },
+        count,
+    }
+}
+
+#[test]
+fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
+    let mut socketed = make("Socketed Boots", ItemKind::Feet, &[("defensiveFire", 10.0)]);
+    socketed.saved.component = "records/items/materia/old.dbr".to_string();
+    let mut high = loose(
+        "Level 90 Stone",
+        &["head", "feet", "waist"],
+        5,
+        &[("defensiveFire", 70.0)],
+    );
+    high.component.level_requirement = 90;
+    let pool = Pool {
+        items: vec![
+            spare(make("Helm", ItemKind::Head, &[("defensiveFire", 10.0)]), 0),
+            spare(socketed, 1),
+            spare(make("Belt", ItemKind::Waist, &[("defensiveFire", 10.0)]), 2),
+            worn(
+                make("Locked Gloves", ItemKind::Hands, &[("defensiveFire", 10.0)]),
+                Slot::Hands,
+            ),
+        ],
+        unknown: 0,
+        sets: Default::default(),
+        components: vec![
+            loose("Ember", &["head", "feet", "hands"], 1, &[("defensiveFire", 20.0)]),
+            loose("Spark", &["head", "waist", "hands"], 2, &[("defensiveFire", 8.0)]),
+            loose("Frost", &["head", "waist"], 3, &[("defensiveCold", 30.0)]),
+            high,
+        ],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer {
+            level: 50,
+            ..Wearer::unrestricted()
+        },
+        hands: Hands::of(None, &pool),
+        locked: vec![Slot::Hands],
+        mode: Mode::ResistFirst,
+        time_limit: Duration::from_secs(10),
+    };
+    let solution = problem.solve();
+    // The one Ember goes to the helm, a Spark to the belt; the boots have a
+    // component, the gloves are locked, Frost helps nothing that is asked for.
+    let filled: Vec<(Slot, &str)> = solution
+        .components
+        .iter()
+        .map(|(slot, c)| (*slot, pool.components[*c].component.name.as_str()))
+        .collect();
+    assert_eq!(filled, vec![(Slot::Head, "Ember"), (Slot::Waist, "Spark")]);
+    assert_eq!(solution.evaluation.resistances[0].value, 68.0);
+    // Without components the same set gives 40.
+    let chosen: Vec<usize> = solution.slots.values().copied().collect();
+    assert_eq!(problem.evaluate(&chosen).resistances[0].value, 40.0);
+}
+
+#[test]
+fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
+    let pool = Pool {
+        items: vec![
+            spare(make("Helm", ItemKind::Head, &[]), 0),
+            spare(make("Belt", ItemKind::Waist, &[]), 1),
+            spare(make("Boots", ItemKind::Feet, &[]), 2),
+        ],
+        unknown: 0,
+        sets: Default::default(),
+        components: vec![loose(
+            "Ember",
+            &["head", "feet", "waist"],
+            2,
+            &[("offensiveFireModifier", 20.0)],
+        )],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        mode: Mode::DamageFirst,
+        time_limit: Duration::from_secs(10),
+    }
+    .solve();
+    assert_eq!(solution.components.len(), 2);
+    assert_eq!(solution.evaluation.damage, 40.0);
 }

@@ -223,6 +223,9 @@ pub struct Solution {
     /// The chosen item per slot, as an index into the pool. A slot that is
     /// missing stays empty.
     pub slots: BTreeMap<Slot, usize>,
+    /// Loose components to put into empty sockets of the chosen items, as
+    /// indices into the components of the pool. Counted in the evaluation.
+    pub components: BTreeMap<Slot, usize>,
     pub evaluation: Evaluation,
     /// False when the time limit ended the search before the optimum was proven.
     pub proven_optimal: bool,
@@ -382,11 +385,21 @@ impl<'a> Problem<'a> {
 
     /// Rates a set given as pool indices.
     pub fn evaluate(&self, chosen: &[usize]) -> Evaluation {
+        self.rate(chosen, &[])
+    }
+
+    /// Rates a set with loose components (indices into the pool's) added.
+    fn rate(&self, chosen: &[usize], components: &[usize]) -> Evaluation {
         let set_stats = self.pool.set_stats(chosen);
         let items: Vec<&Stats> = chosen
             .iter()
             .map(|i| &self.pool.items[*i].item.stats)
             .chain([&set_stats])
+            .chain(
+                components
+                    .iter()
+                    .map(|c| &self.pool.components[*c].component.stats),
+            )
             .collect();
         let resistances: Vec<ResistValue> = self
             .resist
@@ -458,12 +471,73 @@ impl<'a> Problem<'a> {
         }
         keep_worn_in_place(self.pool, &groups, &mut slots);
         let chosen: Vec<usize> = slots.values().copied().collect();
+        let components = self.fill_sockets(&slots);
+        let added: Vec<usize> = components.values().copied().collect();
         Solution {
-            evaluation: self.evaluate(&chosen),
+            evaluation: self.rate(&chosen, &added),
             slots,
+            components,
             proven_optimal: !search.timed_out,
         }
     }
+}
+
+impl Problem<'_> {
+    /// Picks loose components for the empty sockets of a chosen set: again
+    /// and again the one that improves the set most, until none does. Each
+    /// component is used at most as often as the pool holds it. This comes
+    /// after the search and is not part of what the search proves.
+    fn fill_sockets(&self, slots: &BTreeMap<Slot, usize>) -> BTreeMap<Slot, usize> {
+        let chosen: Vec<usize> = slots.values().copied().collect();
+        let score = |added: &[usize]| {
+            let e = self.rate(&chosen, added);
+            match self.mode {
+                Mode::ResistFirst => (e.counted, e.damage),
+                Mode::DamageFirst => (e.damage, e.counted),
+            }
+        };
+        let mut left: Vec<u32> = self.pool.components.iter().map(|c| c.count).collect();
+        let mut filled: BTreeMap<Slot, usize> = BTreeMap::new();
+        let mut added: Vec<usize> = Vec::new();
+        let mut current = score(&added);
+        loop {
+            let mut best: Option<(Slot, usize, (f32, f32))> = None;
+            for (slot, index) in slots {
+                let item = &self.pool.items[*index].item;
+                if !item.saved.component.is_empty() || filled.contains_key(slot) || self.locked.contains(slot)
+                {
+                    continue;
+                }
+                for (number, loose) in self.pool.components.iter().enumerate() {
+                    let component = &loose.component;
+                    if left[number] == 0
+                        || component.level_requirement > self.wearer.level
+                        || !component.fits.contains(&item.component_slot)
+                    {
+                        continue;
+                    }
+                    added.push(number);
+                    let with = score(&added);
+                    added.pop();
+                    if better(with, best.map_or(current, |b| b.2)) {
+                        best = Some((*slot, number, with));
+                    }
+                }
+            }
+            let Some((slot, number, with)) = best else {
+                return filled;
+            };
+            filled.insert(slot, number);
+            added.push(number);
+            left[number] -= 1;
+            current = with;
+        }
+    }
+}
+
+/// True when the scores `a` are better than `b`: first goal first.
+fn better(a: (f32, f32), b: (f32, f32)) -> bool {
+    a.0 > b.0 + EPSILON || (a.0 >= b.0 - EPSILON && a.1 > b.1 + EPSILON)
 }
 
 /// True when `a` is at least as good as `b` in everything the search looks

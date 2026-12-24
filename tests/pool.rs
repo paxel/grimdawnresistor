@@ -368,3 +368,55 @@ fn set_bonuses_are_read_per_number_of_pieces() {
     assert_eq!(pool.set_stats(&[0, 1, 2]).get("offensiveFireModifier"), 50.0);
     assert_eq!(pool.worn_sets(&[0, 1, 2])[0].1, 3);
 }
+
+#[test]
+fn complete_loose_components_are_collected_with_their_targets() {
+    let mut g = game("pool-components");
+    let ember = g.attachment(
+        "ember",
+        "ItemRelic",
+        "Ember",
+        &[
+            ("completedRelicLevel", common::int(1)),
+            ("levelRequirement", common::int(15)),
+            ("head", common::int(1)),
+            ("ring", common::int(1)),
+            ("chest", common::int(0)),
+            ("defensiveFire", num(12.0)),
+        ],
+    );
+    let shard = g.attachment(
+        "shard",
+        "ItemRelic",
+        "Shard",
+        &[("completedRelicLevel", common::int(3))],
+    );
+    let augment = g.attachment("powder", "ItemEnchantment", "Powder", &[("head", common::int(1))]);
+    let helm = g.gear("plainhelm", "ArmorProtective_Head", "Helm", &[]);
+    let sword = g.gear("plainsword", "WeaponMelee_Sword", "Sword", &[]);
+    let data = open(&g);
+
+    let mut c = character("Hero");
+    let mut stack = item(&ember);
+    stack.stack = 4;
+    c.bags[0].push(stack);
+    c.bags[0].push(item(&shard));
+    c.bags[0].push(item(&augment));
+    c.gear[0] = item(&helm);
+    c.weapons[0][0] = item(&sword);
+    let pool = Pool::build(&data, &[parse(&c)], &SharedStash::default(), "Hero").unwrap();
+
+    assert_eq!(pool.components.len(), 1);
+    let loose = &pool.components[0];
+    assert_eq!(loose.component.name, "Ember");
+    assert_eq!(loose.count, 4);
+    assert_eq!(loose.component.level_requirement, 15);
+    assert_eq!(loose.component.fits, vec!["head", "ring"]);
+    assert_eq!(loose.component.stats.get("defensiveFire"), 12.0);
+    assert!(matches!(loose.location, Location::Bag { .. }));
+    assert_eq!(pool.equipped(Slot::Head).unwrap().item.component_slot, "head");
+    assert_eq!(
+        pool.equipped(Slot::MainHand).unwrap().item.component_slot,
+        "sword"
+    );
+}

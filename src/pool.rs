@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::character::{Character, PlacedItem};
 use crate::game::GameData;
-use crate::item::{Item, Slot, Stats};
+use crate::item::{Component, Item, Slot, Stats};
 use crate::stash::SharedStash;
 use crate::{Error, Result};
 
@@ -72,6 +72,17 @@ pub struct Pool {
     pub unknown: usize,
     /// The item sets the items of the pool belong to, by set record.
     pub sets: BTreeMap<String, SetBonus>,
+    /// Complete components that lie around unattached.
+    pub components: Vec<LooseComponent>,
+}
+
+/// A stack of a complete, unattached component.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LooseComponent {
+    pub component: Component,
+    pub location: Location,
+    /// How many the stack holds.
+    pub count: u32,
 }
 
 /// What an item set gives for the number of its pieces worn.
@@ -175,7 +186,15 @@ impl Pool {
                 self.items.push(PoolItem { item, location });
             }
             None if !data.db.contains(&saved.base) => self.unknown += 1,
-            None => {}
+            None => {
+                if let Some(component) = data.loose_component(saved)? {
+                    self.components.push(LooseComponent {
+                        component,
+                        location,
+                        count: saved.stack.max(1),
+                    });
+                }
+            }
         }
         Ok(())
     }
