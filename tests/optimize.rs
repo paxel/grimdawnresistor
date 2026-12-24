@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
-use grimdawnresistor::item::{Item, ItemKind, Slot, Stats};
-use grimdawnresistor::optimize::{Mode, Problem};
+use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
+use grimdawnresistor::optimize::{Mode, Problem, Wearer};
 use grimdawnresistor::pool::{Location, Pool, PoolItem};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
@@ -19,7 +19,7 @@ pub fn make(name: &str, kind: ItemKind, values: &[(&str, f32)]) -> Item {
         name: name.to_string(),
         kind,
         stats,
-        level_requirement: 1,
+        requirements: Requirements::default(),
         set: None,
         component: None,
         augment: None,
@@ -105,6 +105,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        wearer: Wearer::unrestricted(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -159,6 +160,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        wearer: Wearer::unrestricted(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -189,6 +191,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        wearer: Wearer::unrestricted(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -222,6 +225,7 @@ fn hands_keep_what_they_hold_and_count() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        wearer: Wearer::unrestricted(),
         mode: Mode::DamageFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -258,6 +262,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        wearer: Wearer::unrestricted(),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -347,22 +352,48 @@ fn the_search_finds_what_trying_everything_finds() {
                 ("defensiveColdMaxResist", (next(8) / 6) as f32 * 3.0),
                 ("offensiveFireModifier", next(60) as f32),
             ];
-            items.push(spare(make(&format!("item {n}"), kind, &values), n));
+            let mut item = make(&format!("item {n}"), kind, &values);
+            // Every other round, items ask for physique and some give it.
+            if round % 2 == 1 {
+                item.requirements.attributes[0] = (next(6) * 20) as f32;
+                item.requirements.level = 1 + next(12);
+                item.stats.add("characterStrength", (next(4) / 3 * 25) as f32);
+                item.stats
+                    .add("characterStrengthModifier", (next(5) / 4 * 10) as f32);
+            }
+            items.push(spare(item, n));
         }
         let pool = Pool { items, unknown: 0 };
         let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
         resist.overcap = (round % 3) as f32 * 10.0;
+        let wearer = Wearer {
+            level: 10,
+            attributes: AttributeBonus {
+                flat: [50.0, 0.0, 0.0],
+                percent: [0.0; 3],
+            },
+        };
         let damage = fire_goal();
         for mode in [Mode::ResistFirst, Mode::DamageFirst] {
             let problem = Problem {
                 pool: &pool,
                 resist: &resist,
                 damage: &damage,
+                wearer: if round % 2 == 1 {
+                    wearer
+                } else {
+                    Wearer::unrestricted()
+                },
                 mode,
                 time_limit: Duration::from_secs(30),
             };
             let solution = problem.solve();
             assert!(solution.proven_optimal);
+            let chosen: Vec<usize> = solution.slots.values().copied().collect();
+            assert!(
+                problem.wearable(&chosen),
+                "round {round} {mode:?}: the set cannot be worn"
+            );
             let found = match mode {
                 Mode::ResistFirst => (solution.evaluation.counted, solution.evaluation.damage),
                 Mode::DamageFirst => (solution.evaluation.damage, solution.evaluation.counted),
@@ -409,10 +440,90 @@ fn a_search_that_runs_out_of_time_says_so() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        wearer: Wearer::unrestricted(),
         mode: Mode::ResistFirst,
         time_limit: Duration::ZERO,
     }
     .solve();
     assert!(!solution.proven_optimal);
     assert!(!solution.slots.is_empty());
+}
+
+#[test]
+fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
+    let mut too_high = make("Level 60 Helm", ItemKind::Head, &[("defensiveFire", 80.0)]);
+    too_high.requirements.level = 60;
+    let mut too_heavy = make("Heavy Helm", ItemKind::Head, &[("defensiveFire", 70.0)]);
+    too_heavy.requirements.attributes = [400.0, 0.0, 0.0];
+    let mut fits = make("Light Helm", ItemKind::Head, &[("defensiveFire", 30.0)]);
+    fits.requirements.attributes = [300.0, 0.0, 0.0];
+    fits.requirements.level = 50;
+    let pool = Pool {
+        items: vec![spare(too_high, 0), spare(too_heavy, 1), spare(fits, 2)],
+        unknown: 0,
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: Wearer {
+            level: 50,
+            attributes: AttributeBonus {
+                flat: [300.0, 100.0, 100.0],
+                percent: [0.0; 3],
+            },
+        },
+        mode: Mode::ResistFirst,
+        time_limit: Duration::from_secs(10),
+    };
+    assert_eq!(
+        names(&pool, &problem.solve().slots),
+        vec![(Slot::Head, "Light Helm".to_string())]
+    );
+}
+
+#[test]
+fn attribute_bonuses_of_chosen_items_count_for_the_others() {
+    let mut heavy = make("Heavy Helm", ItemKind::Head, &[("defensiveFire", 70.0)]);
+    heavy.requirements.attributes = [400.0, 0.0, 0.0];
+    let belt = make("Belt of Might", ItemKind::Waist, &[("characterStrength", 60.0)]);
+    let ring = make(
+        "Ring of the Ox",
+        ItemKind::Ring,
+        &[("characterStrengthModifier", 10.0)],
+    );
+    let pool = Pool {
+        items: vec![spare(heavy, 0), spare(belt, 1), spare(ring, 2)],
+        unknown: 0,
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let wearer = |physique: f32| Wearer {
+        level: 50,
+        attributes: AttributeBonus {
+            flat: [physique, 0.0, 0.0],
+            percent: [0.0; 3],
+        },
+    };
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        wearer: wearer(310.0),
+        mode: Mode::ResistFirst,
+        time_limit: Duration::from_secs(10),
+    };
+    // (310 + 60) * 1.10 = 407: helm, belt and ring only work together.
+    let solution = problem.solve();
+    assert_eq!(solution.slots.len(), 3);
+    assert_eq!(solution.evaluation.missing, 10.0);
+
+    // (290 + 60) * 1.10 = 385: the helm stays off.
+    let weaker = Problem {
+        wearer: wearer(290.0),
+        ..problem.clone()
+    };
+    assert!(!weaker.solve().slots.contains_key(&Slot::Head));
 }

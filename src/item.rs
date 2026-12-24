@@ -1,6 +1,6 @@
 //! Items as the optimizer sees them: a name, a kind, and summed values.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use crate::Result;
@@ -168,6 +168,38 @@ impl ItemKind {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stats(BTreeMap<String, f32>);
 
+/// The record with the requirement equations of items that name no other.
+const DEFAULT_FORMULAS: &str = "records/game/itemcostformulas.dbr";
+
+/// The item type as the requirement equations name it.
+fn equation_type(class: &str) -> Option<&'static str> {
+    Some(match class {
+        "ArmorProtective_Head" => "head",
+        "ArmorProtective_Chest" => "chest",
+        "ArmorProtective_Legs" => "legs",
+        "ArmorProtective_Feet" => "feet",
+        "ArmorProtective_Hands" => "hands",
+        "ArmorProtective_Shoulders" => "shoulders",
+        "ArmorProtective_Waist" => "waist",
+        "ArmorJewelry_Amulet" => "amulet",
+        "ArmorJewelry_Ring" => "ring",
+        "ArmorJewelry_Medal" => "medal",
+        "WeaponMelee_Sword" => "sword",
+        "WeaponMelee_Axe" => "axe",
+        "WeaponMelee_Mace" => "mace",
+        "WeaponMelee_Dagger" => "dagger",
+        "WeaponMelee_Scepter" => "scepter",
+        "WeaponMelee_Sword2h" | "WeaponMelee_Axe2h" | "WeaponMelee_Mace2h" | "WeaponMelee_Spear2h" => {
+            "melee2h"
+        }
+        "WeaponHunting_Ranged1h" => "ranged1h",
+        "WeaponHunting_Ranged2h" => "ranged2h",
+        "WeaponArmor_Shield" => "shield",
+        "WeaponArmor_Offhand" => "offhand",
+        _ => return None,
+    })
+}
+
 /// The fields that describe what an item gives.
 const STAT_PREFIXES: [&str; 4] = ["defensive", "offensive", "character", "retaliation"];
 
@@ -220,6 +252,55 @@ impl Stats {
     }
 }
 
+/// Physique, cunning and spirit, in that order.
+pub type Attributes = [f32; 3];
+
+/// The database field parts of the three attributes.
+const ATTRIBUTE_FIELDS: [&str; 3] = ["Strength", "Dexterity", "Intelligence"];
+
+/// The names of the three attributes.
+pub const ATTRIBUTE_NAMES: [&str; 3] = ["physique", "cunning", "spirit"];
+
+/// What a character must have to wear an item.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Requirements {
+    /// The highest level requirement of base item and affixes.
+    pub level: u32,
+    pub attributes: Attributes,
+}
+
+/// What something adds to the attributes: points, and percent on top.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AttributeBonus {
+    pub flat: Attributes,
+    pub percent: Attributes,
+}
+
+impl AttributeBonus {
+    /// The attribute bonuses among summed item values.
+    pub fn of(stats: &Stats) -> Self {
+        let mut bonus = Self::default();
+        for (n, part) in ATTRIBUTE_FIELDS.iter().enumerate() {
+            bonus.flat[n] = stats.get(&format!("character{part}"));
+            bonus.percent[n] = stats.get(&format!("character{part}Modifier"));
+        }
+        bonus
+    }
+
+    /// Adds another bonus.
+    pub fn add(&mut self, other: &Self) {
+        for n in 0..3 {
+            self.flat[n] += other.flat[n];
+            self.percent[n] += other.percent[n];
+        }
+    }
+
+    /// The attributes these bonuses give in total.
+    pub fn total(&self) -> Attributes {
+        [0, 1, 2].map(|n| self.flat[n] * (1.0 + self.percent[n] / 100.0))
+    }
+}
+
 /// A wearable item with everything attached to it counted in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -228,8 +309,8 @@ pub struct Item {
     pub kind: ItemKind,
     /// Base item, affixes, inserted component and augment, summed.
     pub stats: Stats,
-    /// The highest level requirement of base item and affixes.
-    pub level_requirement: u32,
+    /// What it takes to wear the item.
+    pub requirements: Requirements,
     /// Record of the item set this item belongs to.
     pub set: Option<String>,
     /// Name of the inserted component.
@@ -292,16 +373,72 @@ impl GameData {
             .join(" ");
         let name = if name.is_empty() { saved.base.clone() } else { name };
 
+        let requirements = Requirements {
+            level: level_requirement,
+            attributes: self.attribute_requirements(&base)?,
+        };
         Ok(Some(Item {
             name,
             kind,
             stats,
-            level_requirement,
+            requirements,
             set: base.text("itemSetName").map(crate::arz::normalize),
             component: component.as_ref().and_then(|r| tag(r, "description")),
             augment: augment.as_ref().and_then(|r| tag(r, "description")),
             saved: saved.clone(),
         }))
+    }
+
+    /// The physique, cunning and spirit a base item asks for. The game does
+    /// not store them; it computes them from equations per item type.
+    fn attribute_requirements(&self, base: &Record) -> Result<Attributes> {
+        let mut required = [0.0; 3];
+        let Some(type_name) = base.text("Class").and_then(equation_type) else {
+            return Ok(required);
+        };
+        let formulas = match base.text("itemCostName") {
+            Some(name) => self.db.record(name)?,
+            None => None,
+        };
+        let formulas = match formulas {
+            Some(record) => record,
+            None => match self.db.record(DEFAULT_FORMULAS)? {
+                Some(record) => record,
+                None => return Ok(required),
+            },
+        };
+        let level = base.number("levelRequirement").max(1.0) as f64;
+        let variables = HashMap::from([
+            ("itemLevel", base.number("itemLevel") as f64),
+            ("totalAttCount", level - 1.0),
+        ]);
+        for (n, part) in ATTRIBUTE_FIELDS.iter().enumerate() {
+            if let Some(equation) = formulas.text(&format!("{type_name}{part}Equation")) {
+                required[n] = crate::expr::evaluate(equation, &variables)?.round().max(0.0) as f32;
+            }
+        }
+        Ok(required)
+    }
+
+    /// What masteries, passive skills and devotion stars add to the
+    /// attributes the savegame stores. Items are not counted.
+    pub fn attribute_base(&self, character: &crate::character::Character) -> Result<AttributeBonus> {
+        let mut bonus = AttributeBonus {
+            flat: [character.physique, character.cunning, character.spirit],
+            percent: [0.0; 3],
+        };
+        for skill in character.skills.iter().flatten() {
+            let Some(record) = self.db.record(&skill.record)? else {
+                continue;
+            };
+            if !matches!(record.text("Class"), Some("Skill_Mastery" | "Skill_Passive")) {
+                continue;
+            }
+            let mut stats = Stats::default();
+            stats.add_record(&record, skill.level.saturating_sub(1) as usize);
+            bonus.add(&AttributeBonus::of(&stats));
+        }
+        Ok(bonus)
     }
 
     fn optional(&self, record: &str) -> Result<Option<Record>> {

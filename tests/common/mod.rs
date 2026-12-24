@@ -390,6 +390,8 @@ pub struct TestCharacter {
     pub alternate_active: bool,
     pub bags: Vec<Vec<TestItem>>,
     pub stash: Vec<Vec<TestItem>>,
+    /// Skill record, level, enabled.
+    pub skills: Vec<(String, u32, bool)>,
 }
 
 pub fn character(name: &str) -> TestCharacter {
@@ -405,6 +407,7 @@ pub fn character(name: &str) -> TestCharacter {
         alternate_active: false,
         bags: vec![Vec::new()],
         stash: vec![Vec::new()],
+        skills: Vec::new(),
     }
 }
 
@@ -472,8 +475,23 @@ impl TestCharacter {
             w.block_end();
         }
         w.block_end();
-        // A later block the reader has no use for.
+        // A block the reader has no use for, then the skills.
         w.block_start(5).u32(1).u32(0).block_end();
+        w.block_start(8).u32(8).u32(self.skills.len() as u32);
+        for (record, level, enabled) in &self.skills {
+            w.string(record)
+                .u32(*level)
+                .u8(u8::from(*enabled))
+                .u8(0)
+                .u32(0)
+                .u32(0)
+                .u32(0)
+                .u8(0)
+                .u8(0);
+            w.string("").string("");
+        }
+        w.u32(2).u32(0).u32(0).block_end();
+        w.block_start(12).u32(1).u32(0).block_end();
         w.finish()
     }
 

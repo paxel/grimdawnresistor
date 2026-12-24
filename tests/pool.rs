@@ -72,7 +72,7 @@ fn an_item_is_the_sum_of_base_affixes_component_and_augment() {
     assert_eq!(resolved.stats.get("defensiveCold"), 12.0);
     assert_eq!(resolved.stats.get("defensiveLightning"), 20.0);
     assert_eq!(resolved.stats.get("offensiveFireModifier"), 8.0);
-    assert_eq!(resolved.level_requirement, 35);
+    assert_eq!(resolved.requirements.level, 35);
     assert_eq!(resolved.set.as_deref(), Some("records/sets/iron.dbr"));
     assert_eq!(resolved.component.as_deref(), Some("Rigid Shell"));
     assert_eq!(resolved.augment.as_deref(), Some("Powder"));
@@ -166,5 +166,147 @@ fn builds_a_pool_from_the_installed_game() {
     for entry in &pool.items {
         assert!(!entry.item.name.starts_with("tag"), "{}", entry.item.name);
         assert!(!entry.item.name.starts_with("records/"), "{}", entry.item.name);
+    }
+}
+
+#[test]
+fn attribute_requirements_come_from_the_equations_of_the_item_type() {
+    let mut g = game("pool-requirements");
+    g.arz.record(
+        "records/game/itemcostformulas.dbr",
+        &[
+            ("headStrengthEquation", text("itemLevel*2+10")),
+            ("daggerDexterityEquation", text("(itemLevel^2)/4 - 1.4")),
+            ("daggerIntelligenceEquation", text("itemLevel + totalAttCount")),
+        ],
+    );
+    g.arz.record(
+        "records/game/heavy.dbr",
+        &[("headStrengthEquation", text("itemLevel*5"))],
+    );
+    let helm = g.gear(
+        "helm",
+        "ArmorProtective_Head",
+        "Helm",
+        &[("itemLevel", num(20.0))],
+    );
+    let heavy = g.gear(
+        "heavy",
+        "ArmorProtective_Head",
+        "Heavy Helm",
+        &[
+            ("itemLevel", num(20.0)),
+            ("itemCostName", text("records/game/heavy.dbr")),
+        ],
+    );
+    let dagger = g.gear(
+        "dagger",
+        "WeaponMelee_Dagger",
+        "Dagger",
+        &[("itemLevel", num(10.0)), ("levelRequirement", num(8.0))],
+    );
+    let relic = g.gear("relic", "ItemArtifact", "Relic", &[("itemLevel", num(30.0))]);
+    let data = open(&g);
+
+    let mut c = character("Hero");
+    c.gear[0] = item(&helm);
+    c.gear[1] = item(&heavy);
+    c.gear[2] = item(&dagger);
+    c.gear[3] = item(&relic);
+    let c = parse(&c);
+    let required = |n: usize| data.resolve(&c.gear[n]).unwrap().unwrap().requirements.attributes;
+    assert_eq!(required(0), [50.0, 0.0, 0.0]);
+    assert_eq!(required(1), [100.0, 0.0, 0.0]);
+    // 100/4 - 1.4 = 23.6, rounded; 10 + (8 - 1).
+    assert_eq!(required(2), [0.0, 24.0, 17.0]);
+    assert_eq!(required(3), [0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn masteries_and_passives_raise_the_attributes_of_the_savegame() {
+    let mut g = game("pool-attributes");
+    g.arz.record(
+        "records/skills/mastery.dbr",
+        &[
+            ("Class", text("Skill_Mastery")),
+            ("characterStrength", common::Field::Float(vec![5.0, 10.0, 15.0])),
+        ],
+    );
+    g.arz.record(
+        "records/skills/star.dbr",
+        &[
+            ("Class", text("Skill_Passive")),
+            ("characterDexterity", num(12.0)),
+            ("characterStrengthModifier", num(4.0)),
+        ],
+    );
+    g.arz.record(
+        "records/skills/aura.dbr",
+        &[
+            ("Class", text("Skill_BuffSelfToggled")),
+            ("characterStrength", num(500.0)),
+        ],
+    );
+    let data = open(&g);
+    let mut c = character("Hero");
+    c.physique = 100.0;
+    c.cunning = 60.0;
+    c.spirit = 50.0;
+    c.skills = vec![
+        ("records/skills/mastery.dbr".to_string(), 3, true),
+        ("records/skills/star.dbr".to_string(), 1, true),
+        ("records/skills/aura.dbr".to_string(), 1, true),
+        ("records/skills/mastery.dbr".to_string(), 2, false),
+    ];
+    let c = parse(&c);
+    assert_eq!(c.skills.as_ref().unwrap().len(), 3);
+    let base = data.attribute_base(&c).unwrap();
+    assert_eq!(base.flat, [115.0, 72.0, 50.0]);
+    assert_eq!(base.percent, [4.0, 0.0, 0.0]);
+    assert_eq!(base.total(), [115.0 * 1.04, 72.0, 50.0]);
+}
+
+#[test]
+fn every_installed_character_can_wear_what_it_wears() {
+    let (Some(game_dir), Some(save_dir)) = (common::real_game_dir(), common::real_save_dir()) else {
+        return;
+    };
+    let paths = GamePaths { game_dir, save_dir };
+    let data = GameData::open(&paths).unwrap();
+    for file in paths.character_files() {
+        let c = Character::open(&file).unwrap();
+        assert!(c.skills.is_some(), "{}: skills not read", c.name);
+        let mut bonus = data.attribute_base(&c).unwrap();
+        let weapons = c.weapons();
+        let worn: Vec<_> = c
+            .gear
+            .iter()
+            .chain([&weapons.main_hand, &weapons.off_hand])
+            .filter_map(|saved| data.resolve(saved).unwrap())
+            .collect();
+        for item in &worn {
+            bonus.add(&grimdawnresistor::item::AttributeBonus::of(&item.stats));
+        }
+        let total = bonus.total();
+        for item in &worn {
+            assert!(
+                item.requirements.level <= c.level,
+                "{}: {} needs level {}",
+                c.name,
+                item.name,
+                item.requirements.level
+            );
+            for n in 0..3 {
+                assert!(
+                    item.requirements.attributes[n] <= total[n] + 0.5,
+                    "{}: {} needs {} {}, the character has {}",
+                    c.name,
+                    item.name,
+                    item.requirements.attributes[n],
+                    grimdawnresistor::item::ATTRIBUTE_NAMES[n],
+                    total[n]
+                );
+            }
+        }
     }
 }

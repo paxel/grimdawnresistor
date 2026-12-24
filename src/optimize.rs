@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::damage::DamageGoal;
-use crate::item::{Item, Slot};
+use crate::item::{AttributeBonus, Attributes, Item, Slot};
 use crate::pool::{Location, Pool};
 use crate::resist::{ResistGoal, ResistValue};
 
@@ -41,12 +41,38 @@ pub struct Evaluation {
     pub damage: f32,
 }
 
+/// The character the set is for, without any item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wearer {
+    pub level: u32,
+    /// Attributes from the savegame, masteries, passive skills and devotions.
+    pub attributes: AttributeBonus,
+}
+
+impl Wearer {
+    /// A wearer every item fits.
+    pub fn unrestricted() -> Self {
+        Self {
+            level: u32::MAX,
+            attributes: AttributeBonus {
+                flat: [f32::INFINITY; 3],
+                percent: [0.0; 3],
+            },
+        }
+    }
+}
+
+/// Requirements are whole numbers; this absorbs rounding in the sums.
+const ATTRIBUTE_SLACK: f32 = 1e-3;
+
 /// What to optimise.
 #[derive(Debug, Clone)]
 pub struct Problem<'a> {
     pub pool: &'a Pool,
     pub resist: &'a ResistGoal,
     pub damage: &'a DamageGoal,
+    /// Who has to be able to wear the set.
+    pub wearer: Wearer,
     pub mode: Mode,
     /// How long the search may run before it returns the best set so far.
     pub time_limit: Duration,
@@ -71,6 +97,10 @@ struct Candidate {
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
+    /// The attributes the item asks for.
+    needs: Attributes,
+    /// The attributes the item gives.
+    bonus: AttributeBonus,
 }
 
 /// Slots that take the same items, such as the two rings.
@@ -98,7 +128,24 @@ impl Problem<'_> {
                 .map(|r| self.resist.cap_gain(*r, &item.stats))
                 .collect(),
             damage: self.damage.score(&item.stats),
+            needs: item.requirements.attributes,
+            bonus: AttributeBonus::of(&item.stats),
         }
+    }
+
+    /// True when the wearer meets the level and attribute requirements of
+    /// every item of the set, the attributes the set itself gives counted in.
+    pub fn wearable(&self, chosen: &[usize]) -> bool {
+        let items: Vec<&Item> = chosen.iter().map(|i| &self.pool.items[*i].item).collect();
+        let mut bonus = self.wearer.attributes;
+        for item in &items {
+            bonus.add(&AttributeBonus::of(&item.stats));
+        }
+        let total = bonus.total();
+        items.iter().all(|item| {
+            item.requirements.level <= self.wearer.level
+                && (0..3).all(|n| item.requirements.attributes[n] <= total[n] + ATTRIBUTE_SLACK)
+        })
     }
 
     /// The slots the search decides, grouped, and the items that stay as they are.
@@ -106,7 +153,7 @@ impl Problem<'_> {
         let mut groups: Vec<Group> = Vec::new();
         for (index, entry) in self.pool.items.iter().enumerate() {
             let slots = entry.item.kind.gear_slots();
-            if slots.is_empty() {
+            if slots.is_empty() || entry.item.requirements.level > self.wearer.level {
                 continue;
             }
             match groups.iter_mut().find(|g| g.slots == slots) {
@@ -219,6 +266,11 @@ impl Problem<'_> {
 /// True when `a` is at least as good as `b` in everything the search looks at.
 fn at_least(a: &Candidate, b: &Candidate) -> bool {
     a.damage >= b.damage
+        && (0..3).all(|n| {
+            a.needs[n] <= b.needs[n]
+                && a.bonus.flat[n] >= b.bonus.flat[n]
+                && a.bonus.percent[n] >= b.bonus.percent[n]
+        })
         && a.gain.iter().zip(&b.gain).all(|(x, y)| x >= y)
         && a.cap_gain.iter().zip(&b.cap_gain).all(|(x, y)| x >= y)
 }
@@ -277,6 +329,7 @@ struct Rest {
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
+    bonus: AttributeBonus,
 }
 
 struct Search<'a> {
@@ -287,6 +340,10 @@ struct Search<'a> {
     value: Vec<f32>,
     cap: Vec<f32>,
     damage: f32,
+    /// The attributes of the wearer with the picked items.
+    bonus: AttributeBonus,
+    /// The highest requirement among the picked items, per attribute.
+    needs: Attributes,
     picks: Vec<Option<usize>>,
     /// Position of each pick in its candidate list, to keep a group's picks apart.
     positions: Vec<Option<usize>>,
@@ -315,6 +372,7 @@ impl<'a> Search<'a> {
                 gain: vec![0.0; dims],
                 cap_gain: vec![0.0; dims],
                 damage: 0.0,
+                bonus: AttributeBonus::default(),
             };
             steps.len() + 1
         ];
@@ -328,6 +386,10 @@ impl<'a> Search<'a> {
                 here.cap_gain[r] += best(&|c| c.cap_gain[r]);
             }
             here.damage += best(&|c| c.damage);
+            for n in 0..3 {
+                here.bonus.flat[n] += best(&|c| c.bonus.flat[n]);
+                here.bonus.percent[n] += best(&|c| c.bonus.percent[n]);
+            }
             rest[depth] = here;
         }
 
@@ -335,6 +397,8 @@ impl<'a> Search<'a> {
         let mut value: Vec<f32> = resist.resistances.iter().map(|r| resist.start(*r)).collect();
         let mut cap = vec![crate::resist::BASE_CAP + resist.overcap; dims];
         let mut damage = 0.0;
+        let mut bonus = problem.wearer.attributes;
+        let mut needs: Attributes = [0.0; 3];
         for index in fixed {
             let fixed = problem.candidate(*index);
             for r in 0..dims {
@@ -342,6 +406,8 @@ impl<'a> Search<'a> {
                 cap[r] += fixed.cap_gain[r];
             }
             damage += fixed.damage;
+            bonus.add(&fixed.bonus);
+            needs = [0, 1, 2].map(|n| needs[n].max(fixed.needs[n]));
         }
         let count = steps.len();
         Self {
@@ -351,6 +417,8 @@ impl<'a> Search<'a> {
             value,
             cap,
             damage,
+            bonus,
+            needs,
             picks: vec![None; count],
             positions: vec![None; count],
             best_picks: vec![None; count],
@@ -378,6 +446,17 @@ impl<'a> Search<'a> {
         self.ordered(counted, self.damage + rest.damage)
     }
 
+    /// False when the picked items ask for more of an attribute than the
+    /// wearer can reach even with the best items still to come.
+    fn can_wear(&self, depth: usize) -> bool {
+        let rest = &self.rest[depth].bonus;
+        (0..3).all(|n| {
+            let reachable = (self.bonus.flat[n] + rest.flat[n])
+                * (1.0 + (self.bonus.percent[n] + rest.percent[n]) / 100.0);
+            self.needs[n] <= reachable + ATTRIBUTE_SLACK
+        })
+    }
+
     fn run(&mut self) {
         self.descend(0);
     }
@@ -389,6 +468,9 @@ impl<'a> Search<'a> {
         self.nodes += 1;
         if self.nodes.is_multiple_of(4096) && self.started.elapsed() >= self.problem.time_limit {
             self.timed_out = true;
+            return;
+        }
+        if !self.can_wear(depth) {
             return;
         }
         let (first, second) = self.bound(depth);
@@ -417,11 +499,14 @@ impl<'a> Search<'a> {
             _ => 0,
         };
         for (position, candidate) in candidates.iter().enumerate().skip(from) {
+            let needs = self.needs;
             self.apply(candidate, 1.0);
+            self.needs = [0, 1, 2].map(|n| needs[n].max(candidate.needs[n]));
             self.picks[depth] = Some(candidate.index);
             self.positions[depth] = Some(position);
             self.descend(depth + 1);
             self.apply(candidate, -1.0);
+            self.needs = needs;
         }
         self.picks[depth] = None;
         self.positions[depth] = None;
@@ -434,5 +519,9 @@ impl<'a> Search<'a> {
             self.cap[r] += sign * candidate.cap_gain[r];
         }
         self.damage += sign * candidate.damage;
+        for n in 0..3 {
+            self.bonus.flat[n] += sign * candidate.bonus.flat[n];
+            self.bonus.percent[n] += sign * candidate.bonus.percent[n];
+        }
     }
 }

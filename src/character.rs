@@ -6,6 +6,7 @@ use crate::save::{SaveReader, SavedItem};
 use crate::{Error, Result};
 
 const MAGIC: u32 = 0x5843_4447; // "GDCX"
+const SKILL_BLOCK: u32 = 8;
 
 /// Number of armour and jewellery slots; the weapon slots are stored apart.
 pub const GEAR_SLOTS: usize = 12;
@@ -45,6 +46,17 @@ pub struct Character {
     pub bags: Vec<Vec<PlacedItem>>,
     /// The tabs of the personal stash.
     pub stash: Vec<Vec<PlacedItem>>,
+    /// Masteries, skills and devotion stars with points in them. `None` when
+    /// the savegame stores them in a layout this tool does not know.
+    pub skills: Option<Vec<Skill>>,
+}
+
+/// A skill, mastery or devotion star the character has points in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skill {
+    /// The database record of the skill.
+    pub record: String,
+    pub level: u32,
 }
 
 impl Character {
@@ -74,9 +86,10 @@ impl Character {
         let _data_version = reader.u32()?;
         reader.bytes(16)?;
 
-        // Blocks come in a fixed order; everything needed is in the first four.
+        // Blocks come in a fixed order: attributes, inventory and stash first,
+        // the skills a few blocks later.
         let mut seen = [false; 3];
-        while !reader.at_end() && seen.contains(&false) {
+        while !reader.at_end() {
             let (id, end) = reader.block_start()?;
             match id {
                 2 => {
@@ -91,16 +104,22 @@ impl Character {
                     read_stash(&mut reader, &mut character)?;
                     seen[2] = true;
                 }
-                1 => {}
-                other => {
-                    return Err(Error::format(
-                        file,
-                        format!("unexpected block {other} before the inventory and stash"),
-                    ));
+                SKILL_BLOCK => {
+                    let version = reader.u32()?;
+                    character.skills = reader
+                        .either_layout(version, |r, extended| read_skills(r, extended, end))
+                        .ok();
+                    break;
                 }
+                _ => {}
             }
-            if id == 1 || id == 2 {
-                reader.skip_to(end)?;
+            if id != 3 && id != 4 {
+                // Everything else is skipped; a block with blocks inside cannot
+                // be skipped, and then the skills stay unknown.
+                if reader.skip_to(end).is_err() || reader.block_end(end).is_err() {
+                    break;
+                }
+                continue;
             }
             reader.block_end(end)?;
         }
@@ -128,6 +147,37 @@ fn read_attributes(reader: &mut SaveReader, character: &mut Character) -> Result
     character.cunning = reader.f32()?;
     character.spirit = reader.f32()?;
     Ok(())
+}
+
+/// The skill list of the skill block. `extended` is the layout of newer game
+/// versions with one more field per skill.
+fn read_skills(reader: &mut SaveReader, extended: bool, end: usize) -> Result<Vec<Skill>> {
+    let count = reader.u32()?;
+    let mut skills = Vec::new();
+    for _ in 0..count {
+        let record = reader.string()?;
+        if !record.to_ascii_lowercase().starts_with("records/") {
+            return Err(Error::format("skills", "a skill without a record name"));
+        }
+        let level = reader.u32()?;
+        let enabled = reader.bool()?;
+        if extended {
+            let _ = reader.u8()?;
+        }
+        let _devotion_level = reader.u32()?;
+        let _devotion_experience = reader.u32()?;
+        let _sublevel = reader.u32()?;
+        let _active = reader.bool()?;
+        let _transition = reader.bool()?;
+        let _autocast = reader.string()?;
+        let _controller = reader.string()?;
+        if enabled && level > 0 {
+            skills.push(Skill { record, level });
+        }
+    }
+    // Three counters follow the list; anything before the end of the block is fine.
+    reader.skip_to(end)?;
+    Ok(skills)
 }
 
 fn read_inventory(reader: &mut SaveReader, character: &mut Character) -> Result<()> {
