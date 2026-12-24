@@ -1,0 +1,261 @@
+//! One run of the tool: read everything, search, and say what to move.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::character::Character;
+use crate::damage::DamageGoal;
+use crate::game::GameData;
+use crate::item::Slot;
+use crate::optimize::{Evaluation, Hands, Mode, Problem, Solution, WeaponSetup, Wearer};
+use crate::paths::GamePaths;
+use crate::pool::Pool;
+use crate::resist::ResistGoal;
+use crate::stash::SharedStash;
+use crate::{Error, Result};
+
+/// The time the search may take when nothing else is asked for.
+pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(30);
+
+/// What one run is asked to do.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Name of the character to equip.
+    pub character: String,
+    pub mode: Mode,
+    pub resist: ResistGoal,
+    pub damage: DamageGoal,
+    /// The weapon setup; `None` keeps the one the character holds.
+    pub weapons: Option<WeaponSetup>,
+    /// Slots that stay as they are.
+    pub locked: Vec<Slot>,
+    pub time_limit: Duration,
+}
+
+/// The names of the characters in the savegame folder.
+pub fn character_names(paths: &GamePaths) -> Result<Vec<String>> {
+    paths
+        .character_files()
+        .iter()
+        .map(|file| Character::open(file).map(|c| c.name))
+        .collect()
+}
+
+/// Reads game and savegames, searches the best set and describes it.
+pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
+    let data = GameData::open(paths)?;
+    let mut characters = Vec::new();
+    for file in paths.character_files() {
+        characters.push(Character::open(&file)?);
+    }
+    let hero = characters
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(&options.character))
+        .ok_or_else(|| {
+            let names: Vec<&str> = characters.iter().map(|c| c.name.as_str()).collect();
+            Error::Input(format!(
+                "no character named {}; found: {}",
+                options.character,
+                names.join(", ")
+            ))
+        })?
+        .clone();
+    // Softcore and hardcore characters cannot hand items to each other.
+    characters.retain(|c| c.hardcore == hero.hardcore);
+    let stash_file = paths.save_dir.join(SharedStash::file_name(hero.hardcore));
+    let shared = if stash_file.exists() {
+        SharedStash::open(&stash_file)?
+    } else {
+        SharedStash::default()
+    };
+    let pool = Pool::build(&data, &characters, &shared, &hero.name)?;
+
+    let problem = Problem {
+        pool: &pool,
+        resist: &options.resist,
+        damage: &options.damage,
+        wearer: Wearer {
+            level: hero.level,
+            attributes: data.attribute_base(&hero)?,
+        },
+        hands: Hands::of(options.weapons, &pool),
+        locked: options.locked.clone(),
+        mode: options.mode,
+        time_limit: options.time_limit,
+    };
+    let before = problem.evaluate_current();
+    let solution = problem.solve();
+    Ok(render(&hero, options, &pool, &before, &solution))
+}
+
+/// A table with left-aligned columns, two spaces apart.
+fn table(rows: &[Vec<String>]) -> String {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..columns)
+        .map(|n| {
+            rows.iter()
+                .filter_map(|r| r.get(n))
+                .map(|c| c.chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut out = String::new();
+    for row in rows {
+        let line: Vec<String> = row
+            .iter()
+            .enumerate()
+            .map(|(n, cell)| format!("{cell:<width$}", width = widths[n]))
+            .collect();
+        out.push_str(line.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+fn number(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+fn render(
+    hero: &Character,
+    options: &Options,
+    pool: &Pool,
+    before: &Evaluation,
+    solution: &Solution,
+) -> String {
+    let mut out = String::new();
+    let mode = match options.mode {
+        Mode::ResistFirst => "resistances first, damage second",
+        Mode::DamageFirst => "damage first, resistances second",
+    };
+    out.push_str(&format!(
+        "{}, level {}: {mode}; difficulty {}\n",
+        hero.name,
+        hero.level,
+        options.resist.difficulty.name()
+    ));
+    out.push_str(&format!(
+        "Chosen from {} items and {} loose components.\n",
+        pool.items.len(),
+        pool.components.iter().map(|c| c.count).sum::<u32>()
+    ));
+    if pool.unknown > 0 {
+        out.push_str(&format!(
+            "{} stored items are unknown to the game database (mods?) and were left out.\n",
+            pool.unknown
+        ));
+    }
+
+    let now: BTreeMap<Slot, usize> = Slot::ALL
+        .iter()
+        .filter_map(|slot| {
+            let index = pool
+                .items
+                .iter()
+                .position(|i| i.location == crate::pool::Location::Equipped(*slot))?;
+            Some((*slot, index))
+        })
+        .collect();
+    let name = |index: &usize| pool.items[*index].item.name.clone();
+    let mut rows = vec![vec![
+        "Slot".to_string(),
+        "Do".to_string(),
+        "Item".to_string(),
+        "Where".to_string(),
+    ]];
+    let mut swaps = 0;
+    for slot in Slot::ALL {
+        let locked = if options.locked.contains(&slot) {
+            " (locked)"
+        } else {
+            ""
+        };
+        let (action, item, place) = match (now.get(&slot), solution.slots.get(&slot)) {
+            (None, None) => ("-".to_string(), "empty".to_string(), String::new()),
+            (Some(old), Some(new)) if old == new => (format!("keep{locked}"), name(new), String::new()),
+            (Some(old), None) => ("take off".to_string(), name(old), String::new()),
+            (old, Some(new)) => {
+                let instead = match old {
+                    Some(old) => format!("{} (instead of {})", name(new), name(old)),
+                    None => name(new),
+                };
+                ("swap".to_string(), instead, pool.items[*new].location.to_string())
+            }
+        };
+        if action == "swap" || action == "take off" {
+            swaps += 1;
+        }
+        rows.push(vec![slot.to_string(), action, item, place]);
+    }
+    out.push('\n');
+    out.push_str(&table(&rows));
+
+    if !solution.components.is_empty() {
+        out.push_str("\nComponents for empty sockets:\n");
+        let rows: Vec<Vec<String>> = solution
+            .components
+            .iter()
+            .map(|(slot, component)| {
+                let loose = &pool.components[*component];
+                vec![
+                    format!("  {slot}"),
+                    loose.component.name.clone(),
+                    loose.location.to_string(),
+                ]
+            })
+            .collect();
+        out.push_str(&table(&rows));
+    }
+
+    out.push('\n');
+    let mut rows = vec![vec![
+        "Resistance".to_string(),
+        "Before".to_string(),
+        "After".to_string(),
+        "Cap".to_string(),
+    ]];
+    for (old, new) in before.resistances.iter().zip(&solution.evaluation.resistances) {
+        rows.push(vec![
+            new.resistance.name().to_string(),
+            number(old.value),
+            number(new.value),
+            number(new.cap),
+        ]);
+    }
+    out.push_str(&table(&rows));
+    let target = if options.resist.overcap > 0.0 {
+        format!("cap plus {}", number(options.resist.overcap))
+    } else {
+        "cap".to_string()
+    };
+    out.push_str(&format!(
+        "\nResistance points missing to {target}: {} before, {} after\n",
+        number(before.missing),
+        number(solution.evaluation.missing)
+    ));
+    out.push_str(&format!(
+        "Damage score: {} before, {} after\n",
+        number(before.damage),
+        number(solution.evaluation.damage)
+    ));
+
+    out.push('\n');
+    if swaps == 0 && solution.components.is_empty() {
+        out.push_str("Nothing to change: the character already wears the best set.\n");
+    }
+    if solution.proven_optimal {
+        out.push_str("No better set exists among these items.\n");
+    } else {
+        out.push_str(&format!(
+            "Not proven optimal: the search hit the time limit of {} seconds; this is the best set found so far.\n",
+            options.time_limit.as_secs()
+        ));
+    }
+    out
+}
