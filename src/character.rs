@@ -99,7 +99,9 @@ impl Character {
                     ));
                 }
             }
-            reader.skip_to(end)?;
+            if id == 1 || id == 2 {
+                reader.skip_to(end)?;
+            }
             reader.block_end(end)?;
         }
         if seen.contains(&false) {
@@ -129,48 +131,78 @@ fn read_attributes(reader: &mut SaveReader, character: &mut Character) -> Result
 }
 
 fn read_inventory(reader: &mut SaveReader, character: &mut Character) -> Result<()> {
-    let _version = reader.u32()?;
+    let version = reader.u32()?;
     if !reader.bool()? {
         character.gear = vec![SavedItem::default(); GEAR_SLOTS];
         return Ok(());
     }
+    let inventory = reader.either_layout(version, read_inventory_items)?;
+    character.bags = inventory.bags;
+    character.gear = inventory.gear;
+    character.weapon_sets = inventory.weapon_sets;
+    character.active_weapon_set = inventory.active_weapon_set;
+    Ok(())
+}
+
+struct Inventory {
+    bags: Vec<Vec<PlacedItem>>,
+    gear: Vec<SavedItem>,
+    weapon_sets: [WeaponSet; 2],
+    active_weapon_set: usize,
+}
+
+fn read_inventory_items(reader: &mut SaveReader, extended: bool) -> Result<Inventory> {
     let bag_count = reader.u32()?;
     let _focused = reader.u32()?;
     let _selected = reader.u32()?;
+    let mut bags = Vec::new();
     for _ in 0..bag_count {
         let (_, end) = reader.block_start()?;
         let _unused = reader.bool()?;
         let count = reader.u32()?;
         let mut bag = Vec::new();
         for _ in 0..count {
-            let item = reader.item()?;
+            let item = reader.item(extended)?;
             let x = reader.u32()?;
             let y = reader.u32()?;
             bag.push(PlacedItem { item, x, y });
         }
         reader.block_end(end)?;
-        character.bags.push(bag);
+        bags.push(bag);
     }
     let alternate_active = reader.bool()?;
+    let mut gear = Vec::with_capacity(GEAR_SLOTS);
     for _ in 0..GEAR_SLOTS {
-        let item = reader.item()?;
+        let item = reader.item(extended)?;
         let _attached = reader.bool()?;
-        character.gear.push(item);
+        gear.push(item);
     }
-    for set in character.weapon_sets.iter_mut() {
+    let mut weapon_sets = [WeaponSet::default(), WeaponSet::default()];
+    for set in weapon_sets.iter_mut() {
         let _unused = reader.bool()?;
-        set.main_hand = reader.item()?;
+        set.main_hand = reader.item(extended)?;
         let _attached = reader.bool()?;
-        set.off_hand = reader.item()?;
+        set.off_hand = reader.item(extended)?;
         let _attached = reader.bool()?;
     }
-    character.active_weapon_set = usize::from(alternate_active);
-    Ok(())
+    Ok(Inventory {
+        bags,
+        gear,
+        weapon_sets,
+        active_weapon_set: usize::from(alternate_active),
+    })
 }
 
 fn read_stash(reader: &mut SaveReader, character: &mut Character) -> Result<()> {
-    let _version = reader.u32()?;
+    let version = reader.u32()?;
+    character.stash = reader.either_layout(version, read_stash_tabs)?;
+    Ok(())
+}
+
+/// The tabs of a stash, personal or shared: a count, then one block per tab.
+pub(crate) fn read_stash_tabs(reader: &mut SaveReader, extended: bool) -> Result<Vec<Vec<PlacedItem>>> {
     let tab_count = reader.u32()?;
+    let mut tabs = Vec::new();
     for _ in 0..tab_count {
         let (_, end) = reader.block_start()?;
         let _width = reader.u32()?;
@@ -178,14 +210,14 @@ fn read_stash(reader: &mut SaveReader, character: &mut Character) -> Result<()> 
         let count = reader.u32()?;
         let mut tab = Vec::new();
         for _ in 0..count {
-            let item = reader.item()?;
+            let item = reader.item(extended)?;
             let x = reader.f32()? as u32;
             let y = reader.f32()? as u32;
             tab.push(PlacedItem { item, x, y });
         }
-        reader.skip_to(end)?;
+        reader.zero_tail(end)?;
         reader.block_end(end)?;
-        character.stash.push(tab);
+        tabs.push(tab);
     }
-    Ok(())
+    Ok(tabs)
 }

@@ -3,6 +3,9 @@
 
 use crate::{Error, Result};
 
+/// Container version 5 stores the short item layout, version 11 the extended one.
+const LAST_SHORT_ITEM_VERSION: u32 = 5;
+
 /// An item as a savegame stores it: database record names plus seeds.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedItem {
@@ -152,11 +155,16 @@ impl<'a> SaveReader<'a> {
         Ok(())
     }
 
+    /// A value that is encrypted but does not advance the key.
+    pub(crate) fn plain_u32(&mut self) -> Result<u32> {
+        Ok(self.raw_u32()? ^ self.state)
+    }
+
     /// Opens a block: returns its id and the offset where its content ends.
     pub(crate) fn block_start(&mut self) -> Result<(u32, usize)> {
         let id = self.u32()?;
         // The length is encrypted but does not advance the key.
-        let len = (self.raw_u32()? ^ self.state) as usize;
+        let len = self.plain_u32()? as usize;
         let end = self
             .pos
             .checked_add(len)
@@ -188,8 +196,40 @@ impl<'a> SaveReader<'a> {
         self.pos >= self.data.len()
     }
 
-    /// The part of an item that every container stores.
-    pub(crate) fn item(&mut self) -> Result<SavedItem> {
+    /// Runs `read` with the item layout that fits the container version and,
+    /// when that does not parse, once more with the other layout. The version
+    /// at which the layout changed is not known exactly.
+    pub(crate) fn either_layout<T>(
+        &mut self,
+        version: u32,
+        mut read: impl FnMut(&mut Self, bool) -> Result<T>,
+    ) -> Result<T> {
+        let extended = version > LAST_SHORT_ITEM_VERSION;
+        let mark = (self.pos, self.state);
+        match read(self, extended) {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                (self.pos, self.state) = mark;
+                read(self, !extended).map_err(|_| error)
+            }
+        }
+    }
+
+    /// Reads the unused tail of a container block; anything but a few zero
+    /// bytes there means the items were read with the wrong layout.
+    pub(crate) fn zero_tail(&mut self, end: usize) -> Result<()> {
+        if end < self.pos || end - self.pos > 20 {
+            return Err(self.error(format!("item list does not end where its block ends ({end})")));
+        }
+        if self.bytes(end - self.pos)?.iter().any(|b| *b != 0) {
+            return Err(self.error("unknown data after an item list"));
+        }
+        Ok(())
+    }
+
+    /// The part of an item that every container stores. `extended` is the
+    /// layout of newer game versions with four more fields.
+    pub(crate) fn item(&mut self, extended: bool) -> Result<SavedItem> {
         let base = self.string()?;
         let prefix = self.string()?;
         let suffix = self.string()?;
@@ -202,13 +242,17 @@ impl<'a> SaveReader<'a> {
         let augment = self.string()?;
         let _unknown = self.u32()?;
         let augment_seed = self.u32()?;
-        // Two record names added by a later game version; empty in every savegame seen.
-        let _ = self.string()?;
-        let _ = self.string()?;
+        if extended {
+            // Two record names; empty in every savegame seen.
+            let _ = self.string()?;
+            let _ = self.string()?;
+        }
         let component_parts = self.u32()?;
         let stack = self.u32()?;
-        let _ = self.u32()?;
-        let _ = self.u32()?;
+        if extended {
+            let _ = self.u32()?;
+            let _ = self.u32()?;
+        }
         Ok(SavedItem {
             base,
             prefix,

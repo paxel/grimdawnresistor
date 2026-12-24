@@ -7,6 +7,7 @@ mod bytes;
 pub mod character;
 pub mod error;
 pub mod save;
+pub mod stash;
 
 pub use error::Error;
 

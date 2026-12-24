@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reads item values from the game database of the base game and all installed expansions ([gdr-1001](https://github.com/paxel/grimdawnresistor/issues/2)).
 - Shows items under their real English names, read from the game's text archives ([gdr-1002](https://github.com/paxel/grimdawnresistor/issues/3)).
 - Reads characters from their savegames: equipped items, inventory bags, personal stash, level and attributes ([gdr-1003](https://github.com/paxel/grimdawnresistor/issues/4)).
+- Reads the shared stash with all its tabs ([gdr-1004](https://github.com/paxel/grimdawnresistor/issues/5)).
 
 ---
 

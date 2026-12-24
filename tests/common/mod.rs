@@ -267,6 +267,28 @@ impl SaveWriter {
         self.checksum()
     }
 
+    /// An item in the short layout of older game versions.
+    pub fn old_item(&mut self, item: &TestItem) -> &mut Self {
+        self.string(&item.base)
+            .string(&item.prefix)
+            .string(&item.suffix)
+            .string("")
+            .string("")
+            .u32(77)
+            .string(&item.component)
+            .string("")
+            .u32(0)
+            .string(&item.augment)
+            .u32(0)
+            .u32(0)
+            .u32(if item.component.is_empty() {
+                0
+            } else {
+                item.component_parts
+            })
+            .u32(item.stack)
+    }
+
     pub fn item(&mut self, item: &TestItem) -> &mut Self {
         self.string(&item.base)
             .string(&item.prefix)
@@ -463,4 +485,41 @@ impl TestCharacter {
         std::fs::write(&path, self.bytes()).expect("write character");
         path
     }
+}
+
+/// The bytes of a shared stash file; `version` 5 writes the short item layout.
+pub fn shared_stash_bytes(tabs: &[Vec<TestItem>], version: u32) -> Vec<u8> {
+    let mut w = SaveWriter::new(0x0bad_cafe);
+    w.u32(2).block_start(18).u32(version);
+    // A field that is encrypted without advancing the key.
+    let state = w.state;
+    w.out.extend(state.to_le_bytes());
+    w.string("").u8(7).u32(tabs.len() as u32);
+    for tab in tabs {
+        w.block_start(0).u32(10).u32(19).u32(tab.len() as u32);
+        for item in tab {
+            if version <= 5 {
+                w.old_item(item);
+            } else {
+                w.item(item);
+            }
+            w.f32(item.x as f32).f32(item.y as f32);
+        }
+        if version > 5 {
+            for _ in 0..5 {
+                w.u32(0);
+            }
+        }
+        w.block_end();
+    }
+    w.block_end();
+    w.finish()
+}
+
+/// Writes `<save>/transfer.gst`.
+pub fn write_shared_stash(save_dir: &Path, tabs: &[Vec<TestItem>]) -> PathBuf {
+    std::fs::create_dir_all(save_dir).expect("create save dir");
+    let path = save_dir.join("transfer.gst");
+    std::fs::write(&path, shared_stash_bytes(tabs, 11)).expect("write stash");
+    path
 }
