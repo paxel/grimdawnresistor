@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Picks the best equipment for a Grim Dawn character from stashes and inventories"
 repository = "https://github.com/paxel/grimdawnresistor"
+license = "MIT"
+readme = "README.md"
 
 [lib]
 name = "grimdawnresistor"

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Set bonuses count, at the tier the number of worn pieces reaches ([gdr-1013](https://github.com/paxel/grimdawnresistor/issues/14)).
 - Suggests loose complete components for empty sockets of the chosen items ([gdr-1014](https://github.com/paxel/grimdawnresistor/issues/15)).
 - `gdr <character>` prints the best set: per slot keep or swap, where the new item lies, the components to insert, and resistances and damage before and after ([gdr-1015](https://github.com/paxel/grimdawnresistor/issues/16)).
+- Linux binary as a tar.gz in the GitHub release of each version ([gdr-1016](https://github.com/paxel/grimdawnresistor/issues/17)).
 
 ---
 

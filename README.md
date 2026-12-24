@@ -1,0 +1,129 @@
+# grimdawnresistor
+
+`gdr` picks the best equipment for a Grim Dawn character. It reads the savegames and the game
+database, looks at everything the characters and stashes hold, and says what to swap: either
+resistances first and damage second, or the other way round.
+
+It only reads. Nothing in the game or the savegames is changed.
+
+## Install
+
+Download `gdr-<version>-x86_64-linux.tar.gz` from the
+[releases](https://github.com/paxel/grimdawnresistor/releases), unpack it and put `gdr` on your
+`PATH`. Or build it yourself:
+
+```sh
+cargo install --git https://github.com/paxel/grimdawnresistor
+```
+
+## Usage
+
+```sh
+gdr                              # list the characters found
+gdr Hero --damage fire,burn      # best set for Hero: resistances first, fire damage second
+gdr Hero --damage fire --mode damage
+```
+
+The answer names, per slot, whether to keep or swap the item and where the new one lies, the
+loose components to put into empty sockets, and the resistances and the damage score before and
+after:
+
+```text
+Hero, level 30: resistances first, damage second; difficulty ultimate
+Chosen from 4 items and 1 loose components.
+
+Slot       Do    Item                             Where
+head       swap  Fire Helm (instead of Old Helm)  shared stash tab 2, column 1 row 1
+amulet     -     empty
+feet       keep  Good Boots
+ring1      swap  Hot Ring                         Mule, bag 1, column 3 row 4
+...
+
+Components for empty sockets:
+  feet  Ember  shared stash tab 2, column 1 row 1
+
+Resistance  Before  After  Cap
+fire        -45     8      80
+cold        -20     -20    80
+...
+
+No better set exists among these items.
+```
+
+### What it chooses from
+
+- what the chosen character wears, carries and keeps in its personal stash,
+- the shared stash,
+- the bags and personal stashes of the other characters, but not what they wear.
+
+Softcore and hardcore are kept apart. Only items the character can wear with its level and
+attributes are suggested. Set bonuses count; components and augments that sit in an item count
+as part of it.
+
+### Options
+
+| Option                 | Meaning                                                                      | Default                      |
+|------------------------|------------------------------------------------------------------------------|------------------------------|
+| `--mode resist`        | Resistances first, damage second                                             | yes                          |
+| `--mode damage`        | Damage first, resistances second                                             |                              |
+| `--damage fire,burn`   | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile             |
+| `--profile FILE`       | A profile file with damage types and weights                                 | built-in weights             |
+| `--print-profile`      | Print the built-in profile as a starting point for a profile file            |                              |
+| `--difficulty NAME`    | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                   |
+| `--base-resist LIST`   | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                         |
+| `--overcap N`          | Points above the cap that still count, against resistance reduction          | `0`                          |
+| `--resistances LIST`   | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances  |
+| `--weapons SETUP`      | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds     |
+| `--lock LIST`          | Slots that keep their item, e.g. `ring1,relic`                               | none                         |
+| `--time-limit SECONDS` | How long the search may take                                                 | `30`                         |
+| `--game-dir DIR`       | The game installation, the folder with `database` and `resources`            | found on its own             |
+| `--save-dir DIR`       | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own             |
+
+Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
+`chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
+`vitality-decay`.
+
+Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
+`chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,
+`disruption`, `reflect`, `lifeleech`.
+
+Slots: `head`, `amulet`, `chest`, `legs`, `feet`, `hands`, `ring1`, `ring2`, `waist`,
+`shoulders`, `medal`, `relic`, `mainhand`, `offhand`.
+
+### The damage score
+
+"Damage" is a weighted sum of what the items give for the build's damage types: % damage, flat
+damage, attack and cast speed, offensive ability. The weights live in a profile file:
+
+```sh
+gdr --print-profile > fire.toml   # then edit damage_types and the weights
+gdr Hero --profile fire.toml
+```
+
+### Resistances from skills and devotions
+
+The tool does not know what skills and devotions add to the resistances. Give it by hand with
+`--base-resist`, otherwise the "before" and "after" values are those of the items alone, minus
+the penalty of the difficulty.
+
+### Where the game is
+
+The game and the savegames are found on their own on Linux (Steam with Proton) and Windows
+(Steam, GOG). `--game-dir` and `--save-dir` override that, and so does a configuration file,
+`~/.config/gdr/config.toml` on Linux:
+
+```toml
+game_dir = "/path/to/Grim Dawn"
+save_dir = "/path/to/save"
+```
+
+The base game and the installed official expansions are read; mods are not.
+
+### When the search runs out of time
+
+The search is exact: it ends when no better set can exist. If it reaches `--time-limit` first,
+the best set found so far is printed and marked as not proven optimal.
+
+## Licence
+
+[MIT](LICENSE)
