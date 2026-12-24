@@ -216,13 +216,15 @@ impl<'a> SaveReader<'a> {
     }
 
     /// Reads the unused tail of a container block; anything but a few zero
-    /// bytes there means the items were read with the wrong layout.
+    /// values there means the items were read with the wrong layout.
     pub(crate) fn zero_tail(&mut self, end: usize) -> Result<()> {
-        if end < self.pos || end - self.pos > 20 {
+        if end < self.pos || end - self.pos > 20 || !(end - self.pos).is_multiple_of(4) {
             return Err(self.error(format!("item list does not end where its block ends ({end})")));
         }
-        if self.bytes(end - self.pos)?.iter().any(|b| *b != 0) {
-            return Err(self.error("unknown data after an item list"));
+        while self.pos < end {
+            if self.u32()? != 0 {
+                return Err(self.error("unknown data after an item list"));
+            }
         }
         Ok(())
     }
