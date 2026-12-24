@@ -2,7 +2,9 @@
 //!
 //! Every slot gets one item of the pool or stays empty. The goals are
 //! compared lexicographically: the resistances always come first, and the
-//! mode says which of damage and skills comes second. The search
+//! mode says which of damage and skills comes second. An item with a loose
+//! component in its socket is a choice of its own, so items and components
+//! are found together. The search
 //! is a depth-first branch and bound: a branch is cut as soon as even the
 //! best items still to come cannot beat the best set found so far.
 
@@ -244,11 +246,51 @@ pub struct Problem<'a> {
     pub time_limit: Duration,
 }
 
-/// How often the set is searched again with its components in place.
-const MAX_ROUNDS: usize = 8;
+/// From this many copies on a loose component cannot run out: no set has
+/// more sockets.
+const PLENTY: u32 = Slot::ALL.len() as u32;
 
-/// Stands for the record of a component that the advice puts into an item.
-const INSERTED: &str = "inserted by advice";
+/// What a search leaves out because the material storage does not cover it
+/// together with the rest: items and components, by their numbers in the pool.
+#[derive(Debug, Clone, Default)]
+struct Without {
+    items: Vec<usize>,
+    components: Vec<usize>,
+    /// The records of the material storage that can run out; the search
+    /// keeps count of them.
+    tight: Vec<String>,
+}
+
+/// Something of a set that the material storage no longer covers.
+enum Short {
+    Item(usize),
+    Component(usize),
+}
+
+/// What a search came up with.
+struct Found {
+    slots: BTreeMap<Slot, usize>,
+    components: BTreeMap<Slot, usize>,
+    timed_out: bool,
+    /// False when no set was found at all.
+    complete: bool,
+    /// The first goal of the set.
+    first: f32,
+}
+
+/// How a search is to run.
+#[derive(Default)]
+struct Run<'a> {
+    /// No slot of a group stays empty.
+    must_fill: bool,
+    /// Only the first goal counts.
+    first_only: bool,
+    /// The most the first goal can reach, when a search has proven it.
+    known_first: Option<f32>,
+    limit: Duration,
+    /// A set to start from.
+    start: Option<&'a Found>,
+}
 
 /// The result of a search.
 #[derive(Debug, Clone)]
@@ -268,11 +310,19 @@ pub struct Solution {
     pub materials_short: bool,
 }
 
-/// The values of one item in the dimensions the search works with.
+/// The values of one item in the dimensions the search works with, as it
+/// is or with a loose component in its socket.
 #[derive(Debug, Clone)]
 struct Candidate {
     /// Index into the pool.
     index: usize,
+    /// The loose component put into the item, as its number in the pool.
+    component: Option<usize>,
+    /// True when the component or a material of the choice can run out.
+    scarce: bool,
+    /// What the choice takes of the materials that can run out, by their
+    /// number among those.
+    takes: Vec<(usize, u32)>,
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
@@ -305,11 +355,13 @@ struct Group {
 }
 
 impl<'a> Problem<'a> {
-    fn candidate(&self, index: usize, sets: &mut Sets<'a>) -> Candidate {
+    fn candidate(&self, index: usize, without: &Without, sets: &mut Sets<'a>) -> Candidate {
         let item = &self.pool.items[index].item;
         let mut candidate = self.values(&item.stats);
         candidate.index = index;
         candidate.needs = item.requirements.attributes;
+        candidate.takes = takes(without, self.pool.items[index].location.needs());
+        candidate.scarce = !candidate.takes.is_empty();
         if let Some(name) = &item.set
             && let Some(bonus) = self.pool.sets.get(name)
         {
@@ -338,10 +390,69 @@ impl<'a> Problem<'a> {
         candidate
     }
 
+    /// The choices one item gives the search: the item as it is, and once
+    /// with each loose component that may go into it. A socket that holds a
+    /// component is only touched when replacing is allowed.
+    fn variants(&self, index: usize, without: &Without, sets: &mut Sets<'a>) -> Vec<Candidate> {
+        let plain = self.candidate(index, without, sets);
+        let item = &self.pool.items[index].item;
+        let mut all = vec![plain];
+        if item.saved.component.is_empty() || self.replace_components {
+            for (number, loose) in self.pool.components.iter().enumerate() {
+                let component = &loose.component;
+                if loose.count == 0
+                    || without.components.contains(&number)
+                    || component.level_requirement > self.wearer.level
+                    || !component.fits.contains(&item.component_slot)
+                {
+                    continue;
+                }
+                let mut takes = takes(
+                    without,
+                    loose
+                        .needs
+                        .iter()
+                        .map(|(record, count)| (record.as_str(), *count))
+                        .collect(),
+                );
+                let scarce = all[0].scarce || loose.count < PLENTY || !takes.is_empty();
+                for take in &all[0].takes {
+                    add_take(&mut takes, *take);
+                }
+                all.push(Candidate {
+                    index,
+                    component: Some(number),
+                    scarce,
+                    takes,
+                    needs: all[0].needs,
+                    piece: all[0].piece,
+                    ..self.values(&self.with_component(index, number))
+                });
+            }
+        }
+        // A choice that another one of the same item matches in everything
+        // is never needed, as long as the other one cannot run out.
+        let keep: Vec<bool> = all
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                !all.iter().enumerate().any(|(j, d)| {
+                    j != i && !d.scarce && at_least(d, c, false) && (!at_least(c, d, false) || j < i)
+                })
+            })
+            .collect();
+        let mut keep = keep.into_iter();
+        all.retain(|_| keep.next().unwrap_or(true));
+        all
+    }
+
     /// Summed item values in the dimensions of the search.
     fn values(&self, stats: &Stats) -> Candidate {
         Candidate {
             index: usize::MAX,
+            component: None,
+            scarce: false,
+            takes: Vec::new(),
             gain: self
                 .resist
                 .resistances
@@ -365,10 +476,20 @@ impl<'a> Problem<'a> {
     /// True when the wearer meets the level and attribute requirements of
     /// every item of the set, the attributes the set itself gives counted in.
     pub fn wearable(&self, chosen: &[usize]) -> bool {
+        self.wearable_with(chosen, &[])
+    }
+
+    /// Like [`Self::wearable`]; `socketed` gives the values of the items
+    /// that get a loose component.
+    fn wearable_with(&self, chosen: &[usize], socketed: &[(usize, Stats)]) -> bool {
         let items: Vec<&Item> = chosen.iter().map(|i| &self.pool.items[*i].item).collect();
         let mut bonus = self.wearer.attributes;
-        for item in &items {
-            bonus.add(&AttributeBonus::of(&item.stats));
+        for index in chosen {
+            let stats = match socketed.iter().find(|(item, _)| item == index) {
+                Some((_, stats)) => stats,
+                None => &self.pool.items[*index].item.stats,
+            };
+            bonus.add(&AttributeBonus::of(stats));
         }
         bonus.add(&AttributeBonus::of(&self.pool.set_stats(chosen)));
         let total = bonus.total();
@@ -379,11 +500,11 @@ impl<'a> Problem<'a> {
     }
 
     /// The slots the search decides, grouped, and the items that stay as they are.
-    fn plan(&self, excluded: &[usize]) -> (Vec<Group>, Vec<Candidate>, Sets<'a>) {
+    fn plan(&self, without: &Without) -> (Vec<Group>, Vec<Candidate>, Sets<'a>) {
         let mut sets = Sets::default();
         let mut groups: Vec<Group> = Vec::new();
         for (index, entry) in self.pool.items.iter().enumerate() {
-            if excluded.contains(&index) {
+            if without.items.contains(&index) {
                 continue;
             }
             let kind = entry.item.kind;
@@ -395,12 +516,19 @@ impl<'a> Problem<'a> {
             if slots.is_empty() || entry.item.requirements.level > self.wearer.level {
                 continue;
             }
+            // An item in a locked slot stays as it is, socket included.
+            let locked = self
+                .locked
+                .iter()
+                .any(|slot| entry.location == Location::Equipped(*slot));
+            let candidates = if locked {
+                vec![self.candidate(index, without, &mut sets)]
+            } else {
+                self.variants(index, without, &mut sets)
+            };
             match groups.iter_mut().find(|g| g.slots == slots) {
-                Some(group) => group.candidates.push(self.candidate(index, &mut sets)),
-                None => groups.push(Group {
-                    slots,
-                    candidates: vec![self.candidate(index, &mut sets)],
-                }),
+                Some(group) => group.candidates.extend(candidates),
+                None => groups.push(Group { slots, candidates }),
             }
         }
         // A locked slot keeps what is worn there, or stays empty. Its item
@@ -413,7 +541,7 @@ impl<'a> Problem<'a> {
                 .iter()
                 .position(|i| i.location == Location::Equipped(*slot))
             {
-                fixed.push(self.candidate(index, &mut sets));
+                fixed.push(self.candidate(index, without, &mut sets));
                 for group in &mut groups {
                     group.candidates.retain(|c| c.index != index);
                 }
@@ -429,6 +557,16 @@ impl<'a> Problem<'a> {
     /// Rates a set given as pool indices.
     pub fn evaluate(&self, chosen: &[usize]) -> Evaluation {
         self.rate(chosen, &[])
+    }
+
+    /// Rates a set given as pool indices, with loose components put into
+    /// some of its items: pairs of pool index and number of the component.
+    pub fn evaluate_with(&self, chosen: &[usize], components: &[(usize, usize)]) -> Evaluation {
+        let socketed: Vec<(usize, Stats)> = components
+            .iter()
+            .map(|(item, number)| (*item, self.with_component(*item, *number)))
+            .collect();
+        self.rate(chosen, &socketed)
     }
 
     /// Rates a set; `socketed` gives the values of the items (pool indices)
@@ -490,6 +628,24 @@ impl<'a> Problem<'a> {
         }
     }
 
+    /// What a choice adds to the second goal at most: its damage, or its
+    /// bonus levels by their weight, without the limit of each skill.
+    fn second(&self, candidate: &Candidate) -> f32 {
+        match self.mode {
+            Mode::Damage => candidate.damage,
+            Mode::Skills => self.weighted_levels(&candidate.skill),
+        }
+    }
+
+    fn weighted_levels(&self, levels: &[f32]) -> f32 {
+        self.skills
+            .skills
+            .iter()
+            .zip(levels)
+            .map(|(skill, level)| skill.weight * level)
+            .sum()
+    }
+
     /// Rates what the character wears now.
     pub fn evaluate_current(&self) -> Evaluation {
         let worn: Vec<usize> = self
@@ -505,53 +661,20 @@ impl<'a> Problem<'a> {
 
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
-        // The search chooses the items, the components come after it. They
-        // can change which items are best, so the set is searched again with
-        // them in place until a round changes nothing: advice that was
-        // followed must not lead to new advice.
-        let mut solution = self.solve_round();
-        for _ in 0..MAX_ROUNDS {
-            // Always from the pool as it is: a component of an item that a
-            // later round takes off again is free for another socket.
-            let pool = applied(self.pool, &solution);
-            let next = Problem {
-                pool: &pool,
-                ..self.clone()
-            }
-            .solve_round();
-            let settled = next.components.is_empty()
-                && next
-                    .slots
-                    .iter()
-                    .all(|(slot, index)| pool.items[*index].location == Location::Equipped(*slot));
-            let mut components = solution.components;
-            components.retain(|slot, _| next.slots.get(slot) == solution.slots.get(slot));
-            components.extend(next.components.iter().map(|(slot, number)| (*slot, *number)));
-            solution = Solution {
-                components,
-                proven_optimal: solution.proven_optimal && next.proven_optimal,
-                materials_short: solution.materials_short || next.materials_short,
-                ..next
-            };
-            if settled {
-                break;
-            }
-        }
-        solution
-    }
-
-    /// One search with the components for its result.
-    fn solve_round(&self) -> Solution {
-        // Every crafted item fits the material storage on its own; when the
-        // chosen ones do not fit together, one is left out and the search
-        // starts again.
-        let mut excluded = Vec::new();
+        // Each thing that comes out of the material storage fits it on its
+        // own. When the chosen ones do not fit together, one is left out and
+        // the search starts again.
+        let mut without = Without {
+            tight: self.tight(),
+            ..Without::default()
+        };
         loop {
-            let mut solution = self.solve_without(&excluded);
-            match self.unaffordable(&solution.slots) {
-                Some(index) => excluded.push(index),
+            let mut solution = self.solve_without(&without);
+            match self.unaffordable(&solution) {
+                Some(Short::Item(index)) => without.items.push(index),
+                Some(Short::Component(number)) => without.components.push(number),
                 None => {
-                    if !excluded.is_empty() {
+                    if !without.items.is_empty() || !without.components.is_empty() {
                         solution.proven_optimal = false;
                         solution.materials_short = true;
                     }
@@ -561,78 +684,242 @@ impl<'a> Problem<'a> {
         }
     }
 
-    /// The first chosen crafted item that the material storage no longer
-    /// covers after the crafts before it.
-    fn unaffordable(&self, slots: &BTreeMap<Slot, usize>) -> Option<usize> {
+    /// The records of the material storage that crafts and sockets can use
+    /// up: those that hold less than every craftable item and a component
+    /// for every socket would take together.
+    fn tight(&self) -> Vec<String> {
+        let mut demand: BTreeMap<&str, u32> = BTreeMap::new();
+        for entry in &self.pool.items {
+            for (record, count) in entry.location.needs() {
+                *demand.entry(record).or_default() += count;
+            }
+        }
+        let mut sockets: BTreeMap<&str, u32> = BTreeMap::new();
+        for loose in &self.pool.components {
+            for (record, count) in &loose.needs {
+                let most = sockets.entry(record).or_default();
+                *most = (*most).max(*count);
+            }
+        }
+        for (record, count) in sockets {
+            *demand.entry(record).or_default() += count * PLENTY;
+        }
+        demand
+            .into_iter()
+            .filter(|(record, wanted)| self.pool.stock.get(*record).copied().unwrap_or(0) < *wanted)
+            .map(|(record, _)| record.to_string())
+            .collect()
+    }
+
+    /// The first crafted item or component of a set that the material
+    /// storage no longer covers after what was taken before it. The search
+    /// keeps the budget itself; this is the check on its result.
+    fn unaffordable(&self, solution: &Solution) -> Option<Short> {
         let mut stock = self.pool.stock.clone();
-        for index in slots.values() {
-            for (record, count) in self.pool.items[*index].location.needs() {
-                match stock.get_mut(record) {
-                    Some(stored) if *stored >= count => *stored -= count,
-                    _ => return Some(*index),
-                }
+        let mut take = |needs: Vec<(&str, u32)>| {
+            needs
+                .into_iter()
+                .all(|(record, count)| match stock.get_mut(record) {
+                    Some(stored) if *stored >= count => {
+                        *stored -= count;
+                        true
+                    }
+                    _ => false,
+                })
+        };
+        for index in solution.slots.values() {
+            if !take(self.pool.items[*index].location.needs()) {
+                return Some(Short::Item(*index));
+            }
+        }
+        for number in solution.components.values() {
+            let needs = &self.pool.components[*number].needs;
+            if !take(
+                needs
+                    .iter()
+                    .map(|(record, count)| (record.as_str(), *count))
+                    .collect(),
+            ) {
+                return Some(Short::Component(*number));
             }
         }
         None
     }
 
-    fn solve_without(&self, excluded: &[usize]) -> Solution {
-        let (mut groups, fixed, sets) = self.plan(excluded);
-        let key = |c: &Candidate| c.gain.iter().sum::<f32>();
+    fn solve_without(&self, without: &Without) -> Solution {
+        let (mut groups, fixed, sets) = self.plan(without);
         // What is worn in a slot the search decides, before anything is dropped.
         let mut worn: Vec<(Slot, usize)> = Vec::new();
         for group in &groups {
             for candidate in &group.candidates {
                 if let Location::Equipped(slot) = self.pool.items[candidate.index].location
                     && group.slots.contains(&slot)
+                    && !worn.contains(&(slot, candidate.index))
                 {
                     worn.push((slot, candidate.index));
                 }
             }
         }
-        for group in &mut groups {
-            drop_dominated(group);
-            // Promising items first: the earlier a good set is found, the more is cut.
-            group.candidates.sort_by(|a, b| key(b).total_cmp(&key(a)));
-        }
-        // The slots where most is at stake come first: their items decide
-        // early what the rest can still reach and what the character can wear.
-        let stake = |g: &Group| g.candidates.first().map_or(0.0, key);
-        groups.sort_by(|a, b| stake(b).total_cmp(&stake(a)));
-
-        let mut search = Search::new(self, &groups, &fixed, sets.tiers);
-        search.run();
-        let mut slots = BTreeMap::new();
-        for item in &fixed {
-            if let Location::Equipped(slot) = self.pool.items[item.index].location {
-                slots.insert(slot, item.index);
+        let arrange = |groups: &mut Vec<Group>, first_only: bool| {
+            for group in groups.iter_mut() {
+                drop_dominated(group, first_only);
+                // Promising items first: the earlier a good set is found, the more is cut.
+                group.candidates.sort_by(|a, b| key(b).total_cmp(&key(a)));
             }
-        }
-        for (slot, pick) in search.steps.iter().map(|s| s.slot).zip(&search.best_picks) {
-            if let Some(index) = pick {
-                slots.insert(slot, *index);
-            }
-        }
+            // The slots where most is at stake come first: their items decide
+            // early what the rest can still reach and what the character can wear.
+            let stake = |g: &Group| g.candidates.first().map_or(0.0, key);
+            groups.sort_by(|a, b| stake(b).total_cmp(&stake(a)));
+        };
+        // The resistances come first, so they are searched first and alone:
+        // far fewer choices matter for them. The search for the other goals
+        // then knows what the resistances can reach, and cuts every set
+        // that pays for more of the second goal with resistance points.
+        let started = Instant::now();
+        let mut first = groups.clone();
+        arrange(&mut first, true);
+        let run = Run {
+            first_only: true,
+            limit: self.time_limit,
+            ..Run::default()
+        };
+        let lead = self.search(&first, &fixed, sets.tiers.clone(), without, &run);
+        arrange(&mut groups, false);
+        let run = Run {
+            known_first: (lead.complete && !lead.timed_out).then_some(lead.first),
+            limit: self.time_limit.saturating_sub(started.elapsed()),
+            start: lead.complete.then_some(&lead),
+            ..Run::default()
+        };
+        let found = self.search(&groups, &fixed, sets.tiers, without, &run);
+        let mut slots = found.slots;
         keep_worn_in_place(self.pool, &groups, &mut slots);
-        self.keep_equal_worn(&worn, &mut slots);
-        self.prefer_owned(excluded, &mut slots);
+        self.keep_equal_worn(&worn, without, &mut slots);
+        self.prefer_owned(without, &mut slots);
+        // The sockets of the set as it stands now, without any component
+        // that brings nothing.
+        let components = match self.assign(&slots, without) {
+            Some(assigned) => self.without_idle(&slots, assigned.components),
+            None => BTreeMap::new(),
+        };
         let chosen: Vec<usize> = slots.values().copied().collect();
-        let components = self.fill_sockets(&slots);
         Solution {
             evaluation: self.rate(&chosen, &self.socketed(&slots, &components)),
             slots,
             components,
-            proven_optimal: !search.timed_out,
+            proven_optimal: !found.timed_out,
             materials_short: false,
+        }
+    }
+
+    /// Runs the search over the given groups.
+    fn search(
+        &self,
+        groups: &[Group],
+        fixed: &[Candidate],
+        tiers: Vec<Vec<Candidate>>,
+        without: &Without,
+        run: &Run,
+    ) -> Found {
+        let mut search = Search::new(self, groups, fixed, tiers, &without.tight, run);
+        if let Some(start) = run.start {
+            search.start_from(fixed, start);
+        }
+        search.run();
+        let mut found = Found {
+            slots: BTreeMap::new(),
+            components: BTreeMap::new(),
+            timed_out: search.timed_out,
+            complete: search.best.is_some(),
+            first: search.best.map_or(0.0, |best| best[0]),
+        };
+        for item in fixed {
+            if let Location::Equipped(slot) = self.pool.items[item.index].location {
+                found.slots.insert(slot, item.index);
+            }
+        }
+        for (n, step) in search.steps.iter().enumerate() {
+            if let Some(index) = search.best_picks[n] {
+                found.slots.insert(step.slot, index);
+                if let Some(number) = search.best_components[n] {
+                    found.components.insert(step.slot, number);
+                }
+            }
+        }
+        found
+    }
+
+    /// The best loose components for the sockets of a set whose items are
+    /// given. `None` when the character cannot wear the set.
+    fn assign(&self, slots: &BTreeMap<Slot, usize>, without: &Without) -> Option<Found> {
+        let mut sets = Sets::default();
+        let mut groups = Vec::new();
+        let mut fixed = Vec::new();
+        for (slot, index) in slots {
+            if self.locked.contains(slot) {
+                fixed.push(self.candidate(*index, without, &mut sets));
+            } else {
+                let mut candidates = self.variants(*index, without, &mut sets);
+                candidates.sort_by(|a, b| key(b).total_cmp(&key(a)));
+                groups.push(Group {
+                    slots: vec![*slot],
+                    candidates,
+                });
+            }
+        }
+        let run = Run {
+            must_fill: true,
+            limit: self.time_limit,
+            ..Run::default()
+        };
+        let found = self.search(&groups, &fixed, sets.tiers, without, &run);
+        found.complete.then_some(found)
+    }
+
+    /// The goals of a set of items with the best components in its sockets:
+    /// a new item with a free socket may be the better one for that alone.
+    /// `None` when the character cannot wear the set.
+    fn socketed_score(&self, slots: &BTreeMap<Slot, usize>, without: &Without) -> Option<Score> {
+        let assigned = self.assign(slots, without)?;
+        let chosen: Vec<usize> = slots.values().copied().collect();
+        Some(self.ordered(&self.rate(&chosen, &self.socketed(slots, &assigned.components))))
+    }
+
+    /// Leaves out every component that brings no goal forward: putting it
+    /// in is work, and it may destroy the one it replaces.
+    fn without_idle(
+        &self,
+        slots: &BTreeMap<Slot, usize>,
+        mut components: BTreeMap<Slot, usize>,
+    ) -> BTreeMap<Slot, usize> {
+        let chosen: Vec<usize> = slots.values().copied().collect();
+        let score = |components: &BTreeMap<Slot, usize>| {
+            let socketed = self.socketed(slots, components);
+            self.wearable_with(&chosen, &socketed)
+                .then(|| self.ordered(&self.rate(&chosen, &socketed)))
+        };
+        loop {
+            let Some(now) = score(&components) else {
+                return components;
+            };
+            let idle = components.keys().copied().find(|slot| {
+                let mut fewer = components.clone();
+                fewer.remove(slot);
+                score(&fewer).is_some_and(|s| no_worse(s, now))
+            });
+            match idle {
+                Some(slot) => components.remove(&slot),
+                None => return components,
+            };
         }
     }
 }
 
 impl Problem<'_> {
     /// Puts a worn item back wherever that costs nothing: a swap or an empty
-    /// slot that brings neither goal forward is no advice worth following.
-    fn keep_equal_worn(&self, worn: &[(Slot, usize)], slots: &mut BTreeMap<Slot, usize>) {
-        let score = |slots: &BTreeMap<Slot, usize>| self.socketed_score(slots);
+    /// slot that brings no goal forward is no advice worth following.
+    fn keep_equal_worn(&self, worn: &[(Slot, usize)], without: &Without, slots: &mut BTreeMap<Slot, usize>) {
+        let score = |slots: &BTreeMap<Slot, usize>| self.socketed_score(slots, without);
         loop {
             let mut changed = false;
             for (slot, index) in worn {
@@ -655,18 +942,9 @@ impl Problem<'_> {
         }
     }
 
-    /// The goals of a set with the components its sockets can take: a new
-    /// item with a free socket may be the better one for that alone. `None`
-    /// when the character cannot wear the set.
-    fn socketed_score(&self, slots: &BTreeMap<Slot, usize>) -> Option<Score> {
-        let chosen: Vec<usize> = slots.values().copied().collect();
-        let e = self.rate(&chosen, &self.socketed(slots, &self.fill_sockets(slots)));
-        self.wearable(&chosen).then_some(self.ordered(&e))
-    }
-
     /// Replaces a crafted item by one that is there already wherever that
     /// costs nothing: crafting takes materials and iron.
-    fn prefer_owned(&self, excluded: &[usize], slots: &mut BTreeMap<Slot, usize>) {
+    fn prefer_owned(&self, without: &Without, slots: &mut BTreeMap<Slot, usize>) {
         let crafted = |index: usize| matches!(self.pool.items[index].location, Location::Craft { .. });
         let places: Vec<(Slot, usize)> = slots
             .iter()
@@ -674,14 +952,15 @@ impl Problem<'_> {
             .filter(|(_, index)| crafted(*index))
             .collect();
         for (slot, index) in places {
-            let Some(now) = self.socketed_score(slots) else {
+            let Some(now) = self.socketed_score(slots, without) else {
                 return;
             };
             let kind = self.pool.items[index].item.kind;
             for (other, entry) in self.pool.items.iter().enumerate() {
                 if entry.item.kind != kind
                     || crafted(other)
-                    || excluded.contains(&other)
+                    || without.items.contains(&other)
+                    || entry.item.requirements.level > self.wearer.level
                     || slots.values().any(|i| *i == other)
                     || self
                         .locked
@@ -692,7 +971,10 @@ impl Problem<'_> {
                 }
                 let mut with = slots.clone();
                 with.insert(slot, other);
-                if self.socketed_score(&with).is_some_and(|s| no_worse(s, now)) {
+                if self
+                    .socketed_score(&with, without)
+                    .is_some_and(|s| no_worse(s, now))
+                {
                     *slots = with;
                     break;
                 }
@@ -724,116 +1006,30 @@ impl Problem<'_> {
             })
             .collect()
     }
+}
 
-    /// Picks loose components for the sockets of a chosen set: again and
-    /// again the one that improves the set most, until none does. Sockets
-    /// that hold a component are only touched when replacing is allowed.
-    /// Each component is used at most as often as the pool holds it. This
-    /// comes after the search and is not part of what the search proves.
-    fn fill_sockets(&self, slots: &BTreeMap<Slot, usize>) -> BTreeMap<Slot, usize> {
-        let chosen: Vec<usize> = slots.values().copied().collect();
-        let score = |socketed: &[(usize, Stats)]| self.ordered(&self.rate(&chosen, socketed));
-        let mut left: Vec<u32> = self.pool.components.iter().map(|c| c.count).collect();
-        // The material storage is one budget for all that is taken or crafted.
-        let mut stock = self.pool.stock.clone();
-        for index in &chosen {
-            for (record, count) in self.pool.items[*index].location.needs() {
-                if let Some(stored) = stock.get_mut(record) {
-                    *stored = stored.saturating_sub(count);
-                }
-            }
+/// What `needs` takes of the materials that can run out.
+fn takes(without: &Without, needs: Vec<(&str, u32)>) -> Vec<(usize, u32)> {
+    let mut all: Vec<(usize, u32)> = Vec::new();
+    for (record, count) in needs {
+        if let Some(number) = without.tight.iter().position(|t| t == record) {
+            add_take(&mut all, (number, count));
         }
-        let mut filled: BTreeMap<Slot, usize> = BTreeMap::new();
-        let mut socketed: Vec<(usize, Stats)> = Vec::new();
-        let mut current = score(&socketed);
-        loop {
-            let mut best: Option<(Slot, usize, Score)> = None;
-            for (slot, index) in slots {
-                let item = &self.pool.items[*index].item;
-                if (!item.saved.component.is_empty() && !self.replace_components)
-                    || filled.contains_key(slot)
-                    || self.locked.contains(slot)
-                {
-                    continue;
-                }
-                for (number, loose) in self.pool.components.iter().enumerate() {
-                    let component = &loose.component;
-                    if left[number] == 0
-                        || component.level_requirement > self.wearer.level
-                        || !component.fits.contains(&item.component_slot)
-                        || !covers(&stock, &loose.needs)
-                    {
-                        continue;
-                    }
-                    socketed.push((*index, self.with_component(*index, number)));
-                    let with = score(&socketed);
-                    socketed.pop();
-                    if better(with, best.map_or(current, |b| b.2)) {
-                        best = Some((*slot, number, with));
-                    }
-                }
-            }
-            let Some((slot, number, with)) = best else {
-                return filled;
-            };
-            filled.insert(slot, number);
-            socketed.push((slots[&slot], self.with_component(slots[&slot], number)));
-            left[number] -= 1;
-            for (record, count) in &self.pool.components[number].needs {
-                if let Some(stored) = stock.get_mut(record) {
-                    *stored -= count;
-                }
-            }
-            current = with;
-        }
+    }
+    all
+}
+
+/// Adds to a list of materials taken, one entry per material.
+fn add_take(all: &mut Vec<(usize, u32)>, (number, count): (usize, u32)) {
+    match all.iter_mut().find(|(n, _)| *n == number) {
+        Some((_, sum)) => *sum += count,
+        None => all.push((number, count)),
     }
 }
 
-/// The pool as it is once the advice of `solution` was followed: the chosen
-/// items are worn, the components sit in them, the materials are spent.
-fn applied(pool: &Pool, solution: &Solution) -> Pool {
-    let mut next = pool.clone();
-    let spend = |stock: &mut BTreeMap<String, u32>, record: &str, count: u32| {
-        if let Some(stored) = stock.get_mut(record) {
-            *stored = stored.saturating_sub(count);
-        }
-    };
-    for entry in &mut next.items {
-        if matches!(entry.location, Location::Equipped(_)) {
-            entry.location = Location::WeaponSwap;
-        }
-    }
-    for (slot, index) in &solution.slots {
-        for (record, count) in pool.items[*index].location.needs() {
-            spend(&mut next.stock, record, count);
-        }
-        next.items[*index].location = Location::Equipped(*slot);
-    }
-    for (slot, number) in &solution.components {
-        let Some(index) = solution.slots.get(slot) else {
-            continue;
-        };
-        let loose = &pool.components[*number];
-        let item = &mut next.items[*index].item;
-        for (field, amount) in pool.items[*index].item.inserted.iter() {
-            item.stats.add(field, -amount);
-        }
-        item.stats.add_all(&loose.component.stats);
-        item.inserted = loose.component.stats.clone();
-        item.saved.component = INSERTED.to_string();
-        next.components[*number].count = next.components[*number].count.saturating_sub(1);
-        for (record, count) in &loose.needs {
-            spend(&mut next.stock, record, *count);
-        }
-    }
-    next
-}
-
-/// True when the material storage `stock` holds everything in `needs`.
-fn covers(stock: &BTreeMap<String, u32>, needs: &[(String, u32)]) -> bool {
-    needs
-        .iter()
-        .all(|(record, count)| stock.get(record).copied().unwrap_or(0) >= *count)
+/// What the search sorts the choices of a slot by: the resistance points.
+fn key(candidate: &Candidate) -> f32 {
+    candidate.gain.iter().sum()
 }
 
 /// The scores of a set by goal, the first goal first, all to be maximised.
@@ -858,10 +1054,12 @@ fn no_worse(a: Score, b: Score) -> bool {
 }
 
 /// True when `a` is at least as good as `b` in everything the search looks
-/// at. A piece of a set is only matched by another copy of the same piece.
-fn at_least(a: &Candidate, b: &Candidate) -> bool {
+/// at; with `first_only` damage and skills are left out, as for a search
+/// that is after the resistances alone. A piece of a set is only matched by
+/// another copy of the same piece.
+fn at_least(a: &Candidate, b: &Candidate, first_only: bool) -> bool {
     (b.piece.is_none() || a.piece == b.piece)
-        && a.damage >= b.damage
+        && (first_only || a.damage >= b.damage)
         && (0..3).all(|n| {
             a.needs[n] <= b.needs[n]
                 && a.bonus.flat[n] >= b.bonus.flat[n]
@@ -869,24 +1067,35 @@ fn at_least(a: &Candidate, b: &Candidate) -> bool {
         })
         && a.gain.iter().zip(&b.gain).all(|(x, y)| x >= y)
         && a.cap_gain.iter().zip(&b.cap_gain).all(|(x, y)| x >= y)
-        && a.skill.iter().zip(&b.skill).all(|(x, y)| x >= y)
+        && (first_only || a.skill.iter().zip(&b.skill).all(|(x, y)| x >= y))
 }
 
-/// Removes items that as many others beat or equal as the group has slots:
-/// such an item can always be swapped for one of them without loss.
-fn drop_dominated(group: &mut Group) {
+/// Removes choices that are never needed: one that another choice of the
+/// same item beats or equals, and one that as many other items beat or equal
+/// as the group has slots, because it can always be swapped for one of them
+/// without loss. A choice that can run out beats nothing: another slot may
+/// have taken the last one.
+fn drop_dominated(group: &mut Group, first_only: bool) {
     let slots = group.slots.len();
     let candidates = &group.candidates;
     let keep: Vec<bool> = candidates
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let better = candidates
-                .iter()
-                .enumerate()
-                .filter(|(j, d)| *j != i && at_least(d, c) && (!at_least(c, d) || *j < i))
-                .count();
-            better < slots
+            let mut better: Vec<usize> = Vec::new();
+            for (j, d) in candidates.iter().enumerate() {
+                if j == i || d.scarce || !at_least(d, c, first_only) || (at_least(c, d, first_only) && j > i)
+                {
+                    continue;
+                }
+                if d.index == c.index {
+                    return false;
+                }
+                if !better.contains(&d.index) {
+                    better.push(d.index);
+                }
+            }
+            better.len() < slots
         })
         .collect();
     let mut keep = keep.into_iter();
@@ -954,15 +1163,34 @@ struct Weighting {
     weights: Vec<f32>,
     /// `rest[d]`: the most weighted points the steps `d..` can add.
     rest: Vec<f32>,
+    /// Per price of [`PRICES`], by depth: the most the steps `d..` can add
+    /// to the second goal when every weighted point is worth that price on
+    /// top. A set that keeps up with the best resistances found cannot give
+    /// points away for the second goal, and this says how much that costs.
+    second: Vec<Vec<f32>>,
 }
 
+/// What a weighted resistance point is worth in units of the second goal,
+/// tried side by side; the lowest bound counts.
+const PRICES: [f32; 4] = [0.5, 2.0, 8.0, 32.0];
+
 impl Weighting {
-    fn new(weights: Vec<f32>, steps: &[Step]) -> Self {
+    fn new(weights: Vec<f32>, steps: &[Step], second: &dyn Fn(&Candidate) -> f32) -> Self {
         let mut rest = vec![0.0; steps.len() + 1];
+        let mut priced = vec![vec![0.0; steps.len() + 1]; PRICES.len()];
         for depth in (0..steps.len()).rev() {
-            rest[depth] = rest[depth + 1] + Self::best(&weights, &steps[depth]).1;
+            let step = &steps[depth];
+            rest[depth] = rest[depth + 1] + Self::best(&weights, step).1;
+            for (price, rest) in PRICES.iter().zip(&mut priced) {
+                let worth = |c: &Candidate| second(c) + price * Self::points(&weights, c);
+                rest[depth] = rest[depth + 1] + ranked(step.candidates.iter().map(worth), step.later);
+            }
         }
-        Self { weights, rest }
+        Self {
+            weights,
+            rest,
+            second: priced,
+        }
     }
 
     fn points(weights: &[f32], candidate: &Candidate) -> f32 {
@@ -987,7 +1215,7 @@ impl Weighting {
 
     /// Weightings that bound the whole problem well, found by descending
     /// from "every point counts" towards the weights with the lowest bound.
-    fn fitted(steps: &[Step], start: &[f32], cap: &[f32]) -> Vec<Self> {
+    fn fitted(steps: &[Step], start: &[f32], cap: &[f32], second: &dyn Fn(&Candidate) -> f32) -> Vec<Self> {
         const ROUNDS: usize = 300;
         const KEPT: usize = 16;
         let dims = start.len();
@@ -1020,7 +1248,7 @@ impl Weighting {
         found.truncate(KEPT);
         found
             .into_iter()
-            .map(|(_, weights)| Self::new(weights, steps))
+            .map(|(_, weights)| Self::new(weights, steps, second))
             .collect()
     }
 }
@@ -1097,9 +1325,22 @@ struct Search<'a> {
     /// `set_rest[d][s]`: how many of the steps `d..` can add a piece of set `s`.
     set_rest: Vec<Vec<usize>>,
     picks: Vec<Option<usize>>,
+    /// The loose component of each pick.
+    components: Vec<Option<usize>>,
     /// Position of each pick in its candidate list, to keep a group's picks apart.
     positions: Vec<Option<usize>>,
     best_picks: Vec<Option<usize>>,
+    best_components: Vec<Option<usize>>,
+    /// How many copies the pool holds of each loose component, and how many the picks use.
+    counts: Vec<u32>,
+    used: Vec<u32>,
+    /// What is left of each material that can run out.
+    stock: Vec<u32>,
+    /// True when no slot may stay empty.
+    must_fill: bool,
+    first_only: bool,
+    known_first: Option<f32>,
+    limit: Duration,
     best: Option<Score>,
     started: Instant,
     nodes: u64,
@@ -1112,6 +1353,8 @@ impl<'a> Search<'a> {
         groups: &'a [Group],
         fixed: &[Candidate],
         sets: Vec<Vec<Candidate>>,
+        tight: &[String],
+        run: &Run,
     ) -> Self {
         let steps = steps_of(groups);
         let dims = problem.resist.resistances.len();
@@ -1125,6 +1368,10 @@ impl<'a> Search<'a> {
         let mut skill = vec![0.0; skills];
         let mut bonus = problem.wearer.attributes;
         let mut needs: Attributes = [0.0; 3];
+        let mut stock: Vec<u32> = tight
+            .iter()
+            .map(|record| problem.pool.stock.get(record).copied().unwrap_or(0))
+            .collect();
         let mut pieces = vec![Vec::new(); sets.len()];
         let mut set_rest = vec![vec![0usize; sets.len()]; steps.len() + 1];
         for depth in (0..steps.len()).rev() {
@@ -1150,13 +1397,16 @@ impl<'a> Search<'a> {
             }
             bonus.add(&fixed.bonus);
             needs = [0, 1, 2].map(|n| needs[n].max(fixed.needs[n]));
+            for (record, count) in &fixed.takes {
+                stock[*record] = stock[*record].saturating_sub(*count);
+            }
         }
         let count = steps.len();
         let target = resist.target.unwrap_or(f32::INFINITY);
         let cap_upper: Vec<f32> = (0..dims)
             .map(|r| (cap[r] + rest[0].cap_gain[r]).min(target))
             .collect();
-        let weightings = Weighting::fitted(&steps, &value, &cap_upper);
+        let weightings = Weighting::fitted(&steps, &value, &cap_upper, &|c| problem.second(c));
         let mut search = Self {
             problem,
             steps,
@@ -1172,14 +1422,26 @@ impl<'a> Search<'a> {
             pieces,
             set_rest,
             picks: vec![None; count],
+            components: vec![None; count],
             positions: vec![None; count],
             best_picks: vec![None; count],
+            best_components: vec![None; count],
+            counts: problem.pool.components.iter().map(|c| c.count).collect(),
+            used: vec![0; problem.pool.components.len()],
+            stock,
+            must_fill: run.must_fill,
+            first_only: run.first_only,
+            known_first: run.known_first,
+            limit: run.limit,
             best: None,
             started: Instant::now(),
             nodes: 0,
             timed_out: false,
         };
-        search.seed(fixed);
+        // The seeds leave slots empty where nothing helps.
+        if !run.must_fill {
+            search.seed(fixed);
+        }
         search
     }
 
@@ -1187,10 +1449,13 @@ impl<'a> Search<'a> {
     /// the set that takes the best items by weighted points.
     fn seed(&mut self, fixed: &[Candidate]) {
         let (steps, weightings) = (&self.steps, &self.weightings);
-        let mut found: Option<(Score, Vec<Option<usize>>)> = None;
+        let mut found: Option<(Score, Vec<Option<&Candidate>>)> = None;
         for weighting in weightings {
             let weights = &weighting.weights;
-            let mut picks: Vec<Option<usize>> = vec![None; steps.len()];
+            let mut picks: Vec<Option<&Candidate>> = vec![None; steps.len()];
+            // What the set has taken of the components and materials that can run out.
+            let mut used = vec![0u32; self.counts.len()];
+            let mut stock = self.stock.clone();
             let mut depth = 0;
             while depth < steps.len() {
                 let candidates = steps[depth].candidates;
@@ -1202,30 +1467,99 @@ impl<'a> Search<'a> {
                     Weighting::points(weights, &candidates[*b])
                         .total_cmp(&Weighting::points(weights, &candidates[*a]))
                 });
-                order.truncate(slots);
+                // One choice per item, and none that asks for more than is there.
+                let mut taken: Vec<usize> = Vec::new();
+                for position in order {
+                    let candidate = &candidates[position];
+                    if taken.len() == slots
+                        || taken.iter().any(|t| candidates[*t].index == candidate.index)
+                        || candidate.component.is_some_and(|n| used[n] >= self.counts[n])
+                        || candidate
+                            .takes
+                            .iter()
+                            .any(|(record, count)| stock[*record] < *count)
+                    {
+                        continue;
+                    }
+                    if let Some(number) = candidate.component {
+                        used[number] += 1;
+                    }
+                    for (record, count) in &candidate.takes {
+                        stock[*record] -= count;
+                    }
+                    taken.push(position);
+                }
                 // Slots of one group take their items in list order.
-                order.sort_unstable();
-                for (n, position) in order.iter().enumerate() {
-                    picks[depth + n] = Some(candidates[*position].index);
+                taken.sort_unstable();
+                for (n, position) in taken.iter().enumerate() {
+                    picks[depth + n] = Some(&candidates[*position]);
                 }
                 depth += slots;
             }
             let chosen: Vec<usize> = fixed
                 .iter()
                 .map(|c| c.index)
-                .chain(picks.iter().flatten().copied())
+                .chain(picks.iter().flatten().map(|c| c.index))
                 .collect();
             if !self.problem.wearable(&chosen) {
                 continue;
             }
-            let score = self.problem.ordered(&self.problem.evaluate(&chosen));
+            let components: Vec<(usize, usize)> = picks
+                .iter()
+                .flatten()
+                .filter_map(|c| Some((c.index, c.component?)))
+                .collect();
+            let score = self.rated(&chosen, &components);
             if found.as_ref().is_none_or(|(best, _)| better(score, *best)) {
                 found = Some((score, picks));
             }
         }
         if let Some((score, picks)) = found {
+            self.best_picks = picks.iter().map(|c| c.map(|c| c.index)).collect();
+            self.best_components = picks.iter().map(|c| c.and_then(|c| c.component)).collect();
+            self.best = Some(score);
+        }
+    }
+
+    /// The score of a set as this search counts it.
+    fn rated(&self, chosen: &[usize], components: &[(usize, usize)]) -> Score {
+        let score = self
+            .problem
+            .ordered(&self.problem.evaluate_with(chosen, components));
+        if self.first_only {
+            [score[0], 0.0, 0.0]
+        } else {
+            score
+        }
+    }
+
+    /// Takes a set that an earlier search found as the one to beat.
+    fn start_from(&mut self, fixed: &[Candidate], start: &Found) {
+        let picks: Vec<Option<usize>> = self
+            .steps
+            .iter()
+            .map(|step| start.slots.get(&step.slot).copied())
+            .collect();
+        let parts: Vec<Option<usize>> = self
+            .steps
+            .iter()
+            .map(|step| start.components.get(&step.slot).copied())
+            .collect();
+        let chosen: Vec<usize> = fixed
+            .iter()
+            .map(|c| c.index)
+            .chain(picks.iter().flatten().copied())
+            .collect();
+        let components: Vec<(usize, usize)> = picks
+            .iter()
+            .zip(&parts)
+            .filter_map(|(item, number)| Some(((*item)?, (*number)?)))
+            .collect();
+        let score = self.rated(&chosen, &components);
+        if self.best.is_none_or(|best| better(score, best)) {
             self.best = Some(score);
             self.best_picks = picks;
+            self.best_components = parts;
         }
     }
 
@@ -1286,6 +1620,12 @@ impl<'a> Search<'a> {
         // Capping only takes away, so the plain sum of all points is a bound too.
         let uncapped = self.value.iter().sum::<f32>() + rest.total + sets.total;
         let mut counted = counted.min(uncapped);
+        // No set gets past what the resistances were proven to reach, so
+        // from there on the other goals decide.
+        if let Some(known) = self.known_first {
+            counted = counted.min(known);
+        }
+        let mut second = f32::INFINITY;
         for weighting in weightings {
             let weighted: f32 = (0..self.value.len())
                 .map(|r| {
@@ -1295,14 +1635,37 @@ impl<'a> Search<'a> {
                 })
                 .sum();
             counted = counted.min(weighted + weighting.rest[depth]);
+            // A set that is to keep up with the best resistances found
+            // needs at least that many weighted points.
+            if let Some(best) = self.best {
+                let spare = weighted - best[0] + EPSILON;
+                for (price, rest) in PRICES.iter().zip(&weighting.second) {
+                    second = second.min(price * spare + rest[depth]);
+                }
+            }
+        }
+        if self.first_only {
+            return [counted, 0.0, 0.0];
         }
         // The skills are bounded one by one, with all steps: each can take
         // the best levels still to come, up to its highest level.
         let levels: Vec<f32> = (0..self.skill.len())
             .map(|s| self.skill[s] + self.rest[depth].skill[s] + sets.skill[s])
             .collect();
-        self.problem
-            .order(counted, damage, self.problem.skills.score(&levels))
+        let mut bound = self
+            .problem
+            .order(counted, damage, self.problem.skills.score(&levels));
+        // With nothing left to add the bound is the score of the set itself.
+        if depth < self.steps.len() {
+            let now = match self.problem.mode {
+                Mode::Damage => self.damage + sets.damage,
+                Mode::Skills => {
+                    self.problem.weighted_levels(&self.skill) + self.problem.weighted_levels(&sets.skill)
+                }
+            };
+            bound[1] = bound[1].min(now + second);
+        }
+        bound
     }
 
     /// False when the picked items ask for more of an attribute than the
@@ -1325,7 +1688,7 @@ impl<'a> Search<'a> {
             return;
         }
         self.nodes += 1;
-        if self.nodes.is_multiple_of(4096) && self.started.elapsed() >= self.problem.time_limit {
+        if self.nodes.is_multiple_of(4096) && self.started.elapsed() >= self.limit {
             self.timed_out = true;
             return;
         }
@@ -1341,6 +1704,7 @@ impl<'a> Search<'a> {
             // Nothing is left to add, so the bound is the score of this set.
             self.best = Some(bound);
             self.best_picks.clone_from(&self.picks);
+            self.best_components.clone_from(&self.components);
             return;
         }
 
@@ -1354,19 +1718,53 @@ impl<'a> Search<'a> {
             },
             _ => 0,
         };
+        // An item fills one slot only, whatever sits in its socket.
+        let taken = match (self.steps[depth].follows_same_group, depth.checked_sub(1)) {
+            (true, Some(previous)) => self.picks[previous],
+            _ => None,
+        };
         for (position, candidate) in candidates.iter().enumerate().skip(from) {
+            if taken == Some(candidate.index) {
+                continue;
+            }
+            if candidate
+                .takes
+                .iter()
+                .any(|(record, count)| self.stock[*record] < *count)
+                || candidate
+                    .component
+                    .is_some_and(|number| self.used[number] >= self.counts[number])
+            {
+                continue;
+            }
+            for (record, count) in &candidate.takes {
+                self.stock[*record] -= count;
+            }
+            if let Some(number) = candidate.component {
+                self.used[number] += 1;
+            }
             let needs = self.needs;
             self.apply(candidate, 1.0);
             self.needs = [0, 1, 2].map(|n| needs[n].max(candidate.needs[n]));
             self.picks[depth] = Some(candidate.index);
+            self.components[depth] = candidate.component;
             self.positions[depth] = Some(position);
             self.descend(depth + 1);
             self.apply(candidate, -1.0);
             self.needs = needs;
+            for (record, count) in &candidate.takes {
+                self.stock[*record] += count;
+            }
+            if let Some(number) = candidate.component {
+                self.used[number] -= 1;
+            }
         }
         self.picks[depth] = None;
+        self.components[depth] = None;
         self.positions[depth] = None;
-        self.descend(depth + 1);
+        if !self.must_fill {
+            self.descend(depth + 1);
+        }
     }
 
     fn apply(&mut self, candidate: &Candidate, sign: f32) {

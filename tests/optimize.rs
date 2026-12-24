@@ -1266,8 +1266,8 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
 
 #[test]
 fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
-    // Two embers in the storage: either both go into sockets, or one craft
-    // uses them up. The craft is worth more than one ember, less than two.
+    // Two embers in the storage: either both go into sockets, or one flame
+    // made of them. The flame is worth more than one ember, less than two.
     let mut ember = loose("Ember", &["head", "feet"], 2, &[("defensiveFire", 10.0)]);
     ember.location = Location::Materials;
     ember.needs = vec![("ember".to_string(), 1)];
@@ -1298,9 +1298,13 @@ fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
         time_limit: Duration::from_secs(10),
     }
     .solve();
-    // The greedy pick takes the flame first; no ember is left for the other socket.
-    assert_eq!(solution.components.len(), 1);
-    assert_eq!(solution.evaluation.resistances[0].value, 17.0);
+    // Two embers bring more than the one flame that uses both up.
+    assert_eq!(
+        solution.components,
+        BTreeMap::from([(Slot::Head, 0), (Slot::Feet, 0)])
+    );
+    assert_eq!(solution.evaluation.resistances[0].value, 22.0);
+    assert!(solution.proven_optimal);
 }
 
 fn crafted(item: Item, needs: &[(&str, u32)]) -> PoolItem {
@@ -1357,8 +1361,8 @@ fn crafts_that_fit_alone_but_not_together_are_not_both_chosen() {
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
     let solution = craft_problem(&pool, &resist, &damage).solve();
-    assert!(solution.materials_short);
-    assert!(!solution.proven_optimal);
+    // The search keeps count of the scrap, so the result is proven.
+    assert!(solution.proven_optimal && !solution.materials_short);
     assert_eq!(
         names(&pool, &solution.slots),
         vec![(Slot::Head, "Made Helm".to_string())]
@@ -1682,4 +1686,272 @@ fn a_target_below_the_cap_leaves_slots_to_the_second_goal() {
     // 60 is enough: the helm reaches it alone, and the boots may deal damage.
     resist.target = Some(60.0);
     assert_eq!(feet(&resist), ("Hot Boots".to_string(), 0.0));
+}
+
+#[test]
+fn the_components_count_when_the_items_are_chosen() {
+    // Alone both helms give 70 points and the hot one more damage. With the
+    // one Ember the cold helm gives 100; in the hot helm 20 of its 30 points
+    // would lie above the cap.
+    let pool = Pool {
+        items: vec![
+            spare(
+                make(
+                    "Hot Helm",
+                    ItemKind::Head,
+                    &[("defensiveFire", 70.0), ("offensiveFireModifier", 10.0)],
+                ),
+                0,
+            ),
+            spare(make("Cold Helm", ItemKind::Head, &[("defensiveCold", 70.0)]), 1),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: vec![loose("Ember", &["head"], 1, &[("defensiveFire", 30.0)])],
+    };
+    let resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+    let damage = fire_goal();
+    let solution = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    }
+    .solve();
+    assert!(solution.proven_optimal);
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Cold Helm".to_string())]
+    );
+    assert_eq!(solution.components, BTreeMap::from([(Slot::Head, 0)]));
+    assert_eq!(solution.evaluation.missing, 60.0);
+}
+
+/// Every way to pick items and to put the loose components into them.
+fn brute_force_with_components(problem: &Problem) -> [f32; 3] {
+    let pool = problem.pool;
+    let of_kind = |kind: ItemKind| -> Vec<usize> {
+        (0..pool.items.len())
+            .filter(|n| pool.items[*n].item.kind == kind)
+            .collect()
+    };
+    let mut sets: Vec<Vec<usize>> = vec![vec![]];
+    for kind in [ItemKind::Head, ItemKind::Feet] {
+        let mut wider = sets.clone();
+        for index in of_kind(kind) {
+            wider.extend(sets.iter().map(|set| [set.as_slice(), &[index]].concat()));
+        }
+        sets = wider;
+    }
+    let rings = of_kind(ItemKind::Ring);
+    let mut wider = sets.clone();
+    for (n, a) in rings.iter().enumerate() {
+        wider.extend(sets.iter().map(|set| [set.as_slice(), &[*a]].concat()));
+        for b in &rings[n + 1..] {
+            wider.extend(sets.iter().map(|set| [set.as_slice(), &[*a, *b]].concat()));
+        }
+    }
+    let mut best: Option<[f32; 3]> = None;
+    for chosen in &wider {
+        // Per item of the set: no component, or the number of one plus 1.
+        let mut choice = vec![0usize; chosen.len()];
+        loop {
+            let mut left: Vec<u32> = pool.components.iter().map(|c| c.count).collect();
+            let mut components = Vec::new();
+            let mut allowed = true;
+            for (index, pick) in chosen.iter().zip(&choice) {
+                let Some(number) = pick.checked_sub(1) else {
+                    continue;
+                };
+                let item = &pool.items[*index].item;
+                allowed &= pool.components[number]
+                    .component
+                    .fits
+                    .contains(&item.component_slot)
+                    && (item.saved.component.is_empty() || problem.replace_components)
+                    && left[number] > 0;
+                left[number] = left[number].saturating_sub(1);
+                components.push((*index, number));
+            }
+            if allowed {
+                let score = ordered(problem.mode, &problem.evaluate_with(chosen, &components));
+                let beats = |b: [f32; 3]| {
+                    for n in 0..3 {
+                        if (score[n] - b[n]).abs() > 1e-3 {
+                            return score[n] > b[n];
+                        }
+                    }
+                    false
+                };
+                if best.is_none_or(beats) {
+                    best = Some(score);
+                }
+            }
+            let mut n = 0;
+            while n < choice.len() {
+                choice[n] += 1;
+                if choice[n] <= pool.components.len() {
+                    break;
+                }
+                choice[n] = 0;
+                n += 1;
+            }
+            if n == choice.len() {
+                break;
+            }
+        }
+    }
+    best.unwrap_or([f32::MIN; 3])
+}
+
+#[test]
+fn the_search_finds_what_trying_every_item_and_component_finds() {
+    let mut seed = 0x1f3d_5b79_u32;
+    let mut next = |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % n
+    };
+    for round in 0..40 {
+        let kinds = [ItemKind::Head, ItemKind::Feet, ItemKind::Ring];
+        let mut items = Vec::new();
+        for n in 0..7 {
+            let mut item = make(
+                &format!("item {n}"),
+                kinds[next(3) as usize],
+                &[
+                    ("defensiveFire", next(8) as f32 * 10.0),
+                    ("defensiveCold", next(8) as f32 * 10.0),
+                    ("offensiveFireModifier", next(3) as f32 * 10.0),
+                    ("offensiveFireMin", next(4) as f32),
+                    (STRIKE, (next(4) / 3) as f32),
+                ],
+            );
+            // Some items hold a component already.
+            if next(3) == 0 {
+                let inserted = [
+                    ("defensiveFire", next(3) as f32 * 10.0),
+                    ("offensiveFireMax", next(9) as f32),
+                ];
+                for (field, amount) in inserted {
+                    item.stats.add(field, amount);
+                    item.inserted.add(field, amount);
+                }
+                item.saved.component = "records/old.dbr".to_string();
+            }
+            items.push(spare(item, n));
+        }
+        let components = (0..3)
+            .map(|n| {
+                let fits: Vec<&str> = ["head", "feet", "ring"]
+                    .into_iter()
+                    .filter(|_| next(3) > 0)
+                    .collect();
+                loose(
+                    &format!("component {n}"),
+                    &fits,
+                    1 + next(2),
+                    &[
+                        ("defensiveFire", next(5) as f32 * 10.0),
+                        ("defensiveCold", next(5) as f32 * 10.0),
+                        ("offensiveFireMin", next(4) as f32),
+                        ("offensiveFireMax", next(9) as f32),
+                        (BOLT, (next(3) / 2) as f32),
+                    ],
+                )
+            })
+            .collect();
+        let pool = Pool {
+            items,
+            unknown: 0,
+            stock: Default::default(),
+            sets: Default::default(),
+            components,
+        };
+        let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+        if round % 4 == 3 {
+            resist.target = Some(60.0);
+        }
+        let damage = DamageGoal {
+            weights: Weights {
+                flat_damage: 1.0,
+                ..fire_goal().weights
+            },
+            ..fire_goal()
+        };
+        let skills = skill_goal();
+        for mode in [Mode::Damage, Mode::Skills] {
+            let problem = Problem {
+                pool: &pool,
+                resist: &resist,
+                damage: &damage,
+                skills: &skills,
+                wearer: Wearer::unrestricted(),
+                hands: Hands::of(None, &pool),
+                locked: Vec::new(),
+                mode,
+                replace_components: round % 2 == 0,
+                time_limit: Duration::from_secs(30),
+            };
+            let solution = problem.solve();
+            assert!(solution.proven_optimal);
+            let found = ordered(mode, &solution.evaluation);
+            let expected = brute_force_with_components(&problem);
+            assert!(
+                found.iter().zip(expected).all(|(f, e)| (f - e).abs() < 0.01),
+                "round {round} {mode:?}: found {found:?}, expected {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_component_that_can_run_out_does_not_push_other_items_aside() {
+    // With the one Ember the plain helm beats the helm whose socket is
+    // taken. But the Ember is worth the same in the boots, and then the
+    // other helm is the better one.
+    let pool = Pool {
+        items: vec![
+            spare(make("Plain Helm", ItemKind::Head, &[("defensiveFire", 10.0)]), 0),
+            PoolItem {
+                location: Location::SharedStash { tab: 1, x: 1, y: 0 },
+                ..socketed("Set Helm", ItemKind::Head, Slot::Head, 15.0)
+            },
+            spare(make("Boots", ItemKind::Feet, &[]), 2),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: vec![loose("Ember", &["head", "feet"], 1, &[("defensiveFire", 30.0)])],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    }
+    .solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Set Helm".to_string()),
+            (Slot::Feet, "Boots".to_string())
+        ]
+    );
+    assert_eq!(solution.components, BTreeMap::from([(Slot::Feet, 0)]));
+    assert_eq!(solution.evaluation.resistances[0].value, 50.0);
 }

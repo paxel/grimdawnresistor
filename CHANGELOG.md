@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Resistances come first in every mode: `--mode damage` (the default) rates damage second and skills third, `--mode skills` skills second and damage third; `--mode resist` and the orders with damage or skills before resistances are gone ([gdr-1024](https://github.com/paxel/grimdawnresistor/issues/25)).
 
+### Fixed
+- Items and loose components are chosen together, so a set no longer gives away resistance points that a component in another item's socket would have brought ([gdr-1026](https://github.com/paxel/grimdawnresistor/issues/27)).
+
 ---
 
 Historical changes have been moved to [OLDER_CHANGES.md](OLDER_CHANGES.md).
