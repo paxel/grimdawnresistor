@@ -977,9 +977,15 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
 fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
     let pool = Pool {
         items: vec![
-            spare(make("Helm", ItemKind::Head, &[]), 0),
-            spare(make("Belt", ItemKind::Waist, &[]), 1),
-            spare(make("Boots", ItemKind::Feet, &[]), 2),
+            spare(make("Helm", ItemKind::Head, &[("offensiveFireModifier", 1.0)]), 0),
+            spare(
+                make("Belt", ItemKind::Waist, &[("offensiveFireModifier", 1.0)]),
+                1,
+            ),
+            spare(
+                make("Boots", ItemKind::Feet, &[("offensiveFireModifier", 1.0)]),
+                2,
+            ),
         ],
         unknown: 0,
         sets: Default::default(),
@@ -1004,5 +1010,5 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
     }
     .solve();
     assert_eq!(solution.components.len(), 2);
-    assert_eq!(solution.evaluation.damage, 40.0);
+    assert_eq!(solution.evaluation.damage, 43.0);
 }
