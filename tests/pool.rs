@@ -647,3 +647,20 @@ fn a_set_gives_its_skill_levels_from_the_number_of_pieces_its_record_names() {
         [3.0, 1.0, 1.0]
     );
 }
+
+#[test]
+fn a_set_gives_its_pet_bonus_from_the_number_of_pieces_its_record_names() {
+    let tiers = set_tiers(
+        "pool-set-pets",
+        &[
+            ("petBonusName", text("records/items/lootsets/pack_petbonus.dbr")),
+            ("petBonusLevel", common::Field::Int(vec![0, 1])),
+        ],
+        &[(
+            "records/items/lootsets/pack_petbonus.dbr",
+            &[("offensiveTotalDamageModifier", num(30.0))],
+        )],
+    );
+    let field = "pet:offensiveTotalDamageModifier";
+    assert_eq!([tiers[0].get(field), tiers[1].get(field)], [0.0, 30.0]);
+}

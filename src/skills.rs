@@ -125,11 +125,20 @@ impl GameData {
             }
         }
         stats.add(ALL_SKILLS, level("augmentAllLevel".to_string()));
-        if let Some(name) = record.text("petBonusName")
+        // A set names from how many pieces on its pets get the bonus: 0 is
+        // not yet, 1 the first value of the bonus record. Items name nothing.
+        let granted = record
+            .get("petBonusLevel")
+            .map(|_| level("petBonusLevel".to_string()));
+        if granted != Some(0.0)
+            && let Some(name) = record.text("petBonusName")
             && let Some(pets) = self.db.record(name)?
         {
             let mut bonus = Stats::default();
-            bonus.add_record(&pets, index);
+            bonus.add_record(
+                &pets,
+                granted.map_or(0, |level| (level as usize).saturating_sub(1)),
+            );
             for (field, amount) in bonus.iter() {
                 stats.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);
             }
