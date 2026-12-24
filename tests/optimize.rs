@@ -312,15 +312,15 @@ fn brute_force(problem: &Problem) -> (f32, f32) {
             Mode::ResistFirst => (e.counted, e.damage),
             Mode::DamageFirst => (e.damage, e.counted),
         };
-        let better =
-            best.is_none_or(|b| score.0 > b.0 + 1e-3 || ((score.0 - b.0).abs() <= 1e-3 && score.1 > b.1));
+        let better = problem.wearable(&chosen)
+            && best.is_none_or(|b| score.0 > b.0 + 1e-3 || ((score.0 - b.0).abs() <= 1e-3 && score.1 > b.1));
         if better {
             best = Some(score);
         }
         let mut n = 0;
         loop {
             if n == counter.len() {
-                return best.unwrap();
+                return best.unwrap_or((f32::MIN, f32::MIN));
             }
             counter[n] += 1;
             if counter[n] < options[n].len() {
