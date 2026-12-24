@@ -382,23 +382,55 @@ fn a_raised_cap_counts_when_it_is_filled() {
 
 /// Every way to fill the slots, to check the search against.
 fn brute_force(problem: &Problem) -> (f32, f32) {
-    let kinds = [ItemKind::Head, ItemKind::Chest, ItemKind::Feet, ItemKind::Ring];
+    let kinds = [
+        ItemKind::Head,
+        ItemKind::Chest,
+        ItemKind::Feet,
+        ItemKind::Ring,
+        ItemKind::OneHand,
+    ];
+    // What a locked slot holds is part of every set.
+    let fixed: Vec<usize> = problem
+        .locked
+        .iter()
+        .filter_map(|slot| {
+            problem
+                .pool
+                .items
+                .iter()
+                .position(|i| i.location == Location::Equipped(*slot))
+        })
+        .collect();
     let by_kind = |kind: ItemKind| -> Vec<usize> {
         problem
             .pool
             .items
             .iter()
             .enumerate()
-            .filter(|(_, i)| i.item.kind == kind)
+            .filter(|(n, i)| i.item.kind == kind && !fixed.contains(n))
             .map(|(n, _)| n)
             .collect()
     };
     let mut options: Vec<Vec<Vec<usize>>> = Vec::new();
     for kind in kinds {
+        if kind == ItemKind::OneHand && problem.hands.main.is_empty() {
+            continue;
+        }
         let items = by_kind(kind);
+        let taken = fixed
+            .iter()
+            .filter(|i| problem.pool.items[**i].item.kind == kind)
+            .count();
+        let free = if matches!(kind, ItemKind::Ring | ItemKind::OneHand) {
+            2
+        } else {
+            1
+        } - taken;
         let mut picks: Vec<Vec<usize>> = vec![vec![]];
-        picks.extend(items.iter().map(|i| vec![*i]));
-        if kind == ItemKind::Ring {
+        if free >= 1 {
+            picks.extend(items.iter().map(|i| vec![*i]));
+        }
+        if free >= 2 {
             for (n, a) in items.iter().enumerate() {
                 picks.extend(items[n + 1..].iter().map(|b| vec![*a, *b]));
             }
@@ -408,10 +440,10 @@ fn brute_force(problem: &Problem) -> (f32, f32) {
     let mut best: Option<(f32, f32)> = None;
     let mut counter = vec![0usize; options.len()];
     loop {
-        let chosen: Vec<usize> = counter
+        let chosen: Vec<usize> = fixed
             .iter()
-            .zip(&options)
-            .flat_map(|(c, o)| o[*c].clone())
+            .copied()
+            .chain(counter.iter().zip(&options).flat_map(|(c, o)| o[*c].clone()))
             .collect();
         let e = problem.evaluate(&chosen);
         let score = match problem.mode {
@@ -447,17 +479,36 @@ fn the_search_finds_what_trying_everything_finds() {
         seed ^= seed << 5;
         seed % max
     };
-    for round in 0..40 {
+    for round in 0..80 {
+        // The later rounds are wider: four resistances with losses, two
+        // weapons, few different damage values, one locked worn item.
+        let wide = round >= 40;
         let mut items = Vec::new();
         for n in 0..14 {
-            let kind = [ItemKind::Head, ItemKind::Chest, ItemKind::Feet, ItemKind::Ring][next(4) as usize];
-            let values = [
+            let kinds = [
+                ItemKind::Head,
+                ItemKind::Chest,
+                ItemKind::Feet,
+                ItemKind::Ring,
+                ItemKind::OneHand,
+            ];
+            let kind = kinds[next(if wide { 5 } else { 4 }) as usize];
+            let mut values = vec![
                 ("defensiveFire", next(50) as f32 - 5.0),
                 ("defensiveCold", next(50) as f32),
                 ("defensiveElementalResistance", next(12) as f32),
                 ("defensiveColdMaxResist", (next(8) / 6) as f32 * 3.0),
-                ("offensiveFireModifier", next(60) as f32),
             ];
+            if wide {
+                values.push(("defensivePoison", next(40) as f32 - 15.0));
+                values.push(("defensivePierce", next(30) as f32 - 10.0));
+                values.push((
+                    "offensiveFireModifier",
+                    [0.0, 0.0, 0.0, 10.0, 20.0][next(5) as usize],
+                ));
+            } else {
+                values.push(("offensiveFireModifier", next(60) as f32));
+            }
             let mut item = make(&format!("item {n}"), kind, &values);
             item.saved.base = format!("base {n}");
             // Every other round, items ask for physique and some give it.
@@ -475,6 +526,19 @@ fn the_search_finds_what_trying_everything_finds() {
                 item.saved.base = format!("piece {set} {}", next(4));
             }
             items.push(spare(item, n));
+        }
+        let mut locked = Vec::new();
+        if wide {
+            let slot = match items[0].item.kind {
+                ItemKind::Head => Slot::Head,
+                ItemKind::Chest => Slot::Chest,
+                ItemKind::Feet => Slot::Feet,
+                ItemKind::Ring => Slot::Ring1,
+                _ => Slot::MainHand,
+            };
+            items[0].location = Location::Equipped(slot);
+            items[0].item.requirements = Requirements::default();
+            locked.push(slot);
         }
         let mut pool = Pool {
             items,
@@ -501,7 +565,16 @@ fn the_search_finds_what_trying_everything_finds() {
                 },
             );
         }
-        let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+        let mut resist = resist_goal(if wide {
+            &[
+                Resistance::Fire,
+                Resistance::Cold,
+                Resistance::Poison,
+                Resistance::Pierce,
+            ]
+        } else {
+            &[Resistance::Fire, Resistance::Cold]
+        });
         resist.overcap = (round % 3) as f32 * 10.0;
         let wearer = Wearer {
             level: 10,
@@ -521,8 +594,8 @@ fn the_search_finds_what_trying_everything_finds() {
                 } else {
                     Wearer::unrestricted()
                 },
-                hands: Hands::of(None, &pool),
-                locked: Vec::new(),
+                hands: Hands::of(wide.then_some(WeaponSetup::Dual), &pool),
+                locked: locked.clone(),
                 mode,
                 time_limit: Duration::from_secs(30),
             };
@@ -1011,4 +1084,51 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
     .solve();
     assert_eq!(solution.components.len(), 2);
     assert_eq!(solution.evaluation.damage, 43.0);
+}
+
+#[test]
+fn a_worn_item_stays_when_nothing_is_better() {
+    // The spare is as good and easier to wear; the amulet helps no goal.
+    let mut helm = make("Worn Helm", ItemKind::Head, &[("defensiveFire", 10.0)]);
+    helm.requirements.attributes = [100.0, 0.0, 0.0];
+    let pool = Pool {
+        items: vec![
+            worn(helm, Slot::Head),
+            worn(make("Plain Amulet", ItemKind::Amulet, &[]), Slot::Amulet),
+            spare(make("Twin Helm", ItemKind::Head, &[("defensiveFire", 10.0)]), 0),
+            spare(make("Other Amulet", ItemKind::Amulet, &[]), 1),
+        ],
+        unknown: 0,
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    for mode in [Mode::ResistFirst, Mode::DamageFirst] {
+        let solution = Problem {
+            pool: &pool,
+            resist: &resist,
+            damage: &damage,
+            wearer: Wearer {
+                level: 50,
+                attributes: AttributeBonus {
+                    flat: [150.0, 0.0, 0.0],
+                    percent: [0.0; 3],
+                },
+            },
+            hands: Hands::of(None, &pool),
+            locked: Vec::new(),
+            mode,
+            time_limit: Duration::from_secs(10),
+        }
+        .solve();
+        assert_eq!(
+            names(&pool, &solution.slots),
+            vec![
+                (Slot::Head, "Worn Helm".to_string()),
+                (Slot::Amulet, "Plain Amulet".to_string())
+            ],
+            "{mode:?}"
+        );
+    }
 }

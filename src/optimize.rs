@@ -461,6 +461,17 @@ impl<'a> Problem<'a> {
             Mode::ResistFirst => c.gain.iter().sum::<f32>(),
             Mode::DamageFirst => c.damage,
         };
+        // What is worn in a slot the search decides, before anything is dropped.
+        let mut worn: Vec<(Slot, usize)> = Vec::new();
+        for group in &groups {
+            for candidate in &group.candidates {
+                if let Location::Equipped(slot) = self.pool.items[candidate.index].location
+                    && group.slots.contains(&slot)
+                {
+                    worn.push((slot, candidate.index));
+                }
+            }
+        }
         for group in &mut groups {
             drop_dominated(group);
             // Promising items first: the earlier a good set is found, the more is cut.
@@ -490,6 +501,7 @@ impl<'a> Problem<'a> {
             }
         }
         keep_worn_in_place(self.pool, &groups, &mut slots);
+        self.keep_equal_worn(&worn, &mut slots);
         let chosen: Vec<usize> = slots.values().copied().collect();
         let components = self.fill_sockets(&slots);
         let added: Vec<usize> = components.values().copied().collect();
@@ -503,6 +515,36 @@ impl<'a> Problem<'a> {
 }
 
 impl Problem<'_> {
+    /// Puts a worn item back wherever that costs nothing: a swap or an empty
+    /// slot that brings neither goal forward is no advice worth following.
+    fn keep_equal_worn(&self, worn: &[(Slot, usize)], slots: &mut BTreeMap<Slot, usize>) {
+        let score = |slots: &BTreeMap<Slot, usize>| {
+            let chosen: Vec<usize> = slots.values().copied().collect();
+            let e = self.evaluate(&chosen);
+            self.wearable(&chosen).then_some((e.counted, e.damage))
+        };
+        loop {
+            let mut changed = false;
+            for (slot, index) in worn {
+                if slots.get(slot) == Some(index) || slots.values().any(|i| i == index) {
+                    continue;
+                }
+                let Some(now) = score(slots) else {
+                    return;
+                };
+                let mut with = slots.clone();
+                with.insert(*slot, *index);
+                if score(&with).is_some_and(|s| s.0 >= now.0 - EPSILON && s.1 >= now.1 - EPSILON) {
+                    *slots = with;
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
+
     /// Picks loose components for the empty sockets of a chosen set: again
     /// and again the one that improves the set most, until none does. Each
     /// component is used at most as often as the pool holds it. This comes
