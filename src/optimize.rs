@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::damage::DamageGoal;
-use crate::item::{AttributeBonus, Attributes, Item, Slot};
+use crate::item::{AttributeBonus, Attributes, Item, ItemKind, Slot};
 use crate::pool::{Location, Pool};
 use crate::resist::{ResistGoal, ResistValue};
+use crate::{Error, Result};
 
 /// Which goal is optimised fully; the other one only breaks ties.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,6 +22,125 @@ pub enum Mode {
     ResistFirst,
     /// Damage first, resistances second.
     DamageFirst,
+}
+
+/// How the two hands are used. The build decides this, not the optimizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeaponSetup {
+    /// A one-handed weapon and a shield.
+    Shield,
+    /// A one-handed weapon and a caster off-hand.
+    OffHand,
+    /// One weapon for both hands.
+    TwoHand,
+    /// Two one-handed weapons.
+    Dual,
+}
+
+impl WeaponSetup {
+    /// The setup of that name.
+    pub fn parse(name: &str) -> Result<Self> {
+        match name
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['-', '_', ' '], "")
+            .as_str()
+        {
+            "shield" => Ok(Self::Shield),
+            "offhand" | "focus" => Ok(Self::OffHand),
+            "twohand" | "2h" => Ok(Self::TwoHand),
+            "dual" | "dualwield" => Ok(Self::Dual),
+            _ => Err(Error::Input(format!(
+                "unknown weapon setup {name}; known: shield, offhand, two-hand, dual"
+            ))),
+        }
+    }
+
+    /// The name used in options and output.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shield => "shield",
+            Self::OffHand => "offhand",
+            Self::TwoHand => "two-hand",
+            Self::Dual => "dual",
+        }
+    }
+}
+
+/// The kinds of items each hand may hold. The search swaps only within them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Hands {
+    pub main: Vec<ItemKind>,
+    pub off: Vec<ItemKind>,
+}
+
+impl Hands {
+    /// The hands for a given setup, or for what the character holds now when
+    /// none is given. Melee stays melee and ranged stays ranged, by the
+    /// weapon in the main hand; with empty hands and no setup, hands stay empty.
+    pub fn of(setup: Option<WeaponSetup>, pool: &Pool) -> Self {
+        let held = |slot: Slot| pool.equipped(slot).map(|i| i.item.kind);
+        let (main, off) = (held(Slot::MainHand), held(Slot::OffHand));
+        let ranged = matches!(main, Some(ItemKind::Ranged1h | ItemKind::Ranged2h));
+        let melee = matches!(main, Some(ItemKind::OneHand | ItemKind::TwoHand));
+        let pick = |melee_kind: ItemKind, ranged_kind: ItemKind| match (melee, ranged) {
+            (true, _) => vec![melee_kind],
+            (_, true) => vec![ranged_kind],
+            _ => vec![melee_kind, ranged_kind],
+        };
+        let one_hand = pick(ItemKind::OneHand, ItemKind::Ranged1h);
+        let setup = setup.or(match (main, off) {
+            (Some(ItemKind::TwoHand | ItemKind::Ranged2h), _) => Some(WeaponSetup::TwoHand),
+            (_, Some(ItemKind::Shield)) => Some(WeaponSetup::Shield),
+            (_, Some(ItemKind::Focus)) => Some(WeaponSetup::OffHand),
+            (_, Some(ItemKind::OneHand | ItemKind::Ranged1h)) => Some(WeaponSetup::Dual),
+            _ => None,
+        });
+        match setup {
+            Some(WeaponSetup::Shield) => Self {
+                main: one_hand,
+                off: vec![ItemKind::Shield],
+            },
+            Some(WeaponSetup::OffHand) => Self {
+                main: one_hand,
+                off: vec![ItemKind::Focus],
+            },
+            Some(WeaponSetup::TwoHand) => Self {
+                main: pick(ItemKind::TwoHand, ItemKind::Ranged2h),
+                off: Vec::new(),
+            },
+            Some(WeaponSetup::Dual) => {
+                // Two weapons are both melee or both ranged.
+                let kind = if ranged {
+                    ItemKind::Ranged1h
+                } else {
+                    ItemKind::OneHand
+                };
+                Self {
+                    main: vec![kind],
+                    off: vec![kind],
+                }
+            }
+            // A single one-handed weapon and nothing else: the free hand may take either.
+            None if main.is_some() => Self {
+                main: one_hand,
+                off: vec![ItemKind::Shield, ItemKind::Focus],
+            },
+            None => Self::default(),
+        }
+    }
+
+    /// The slots an item of this kind may go into.
+    fn slots(&self, kind: ItemKind) -> Vec<Slot> {
+        let mut slots = Vec::new();
+        if self.main.contains(&kind) {
+            slots.push(Slot::MainHand);
+        }
+        if self.off.contains(&kind) {
+            slots.push(Slot::OffHand);
+        }
+        slots
+    }
 }
 
 /// Two scores closer than this count as equal.
@@ -73,6 +193,8 @@ pub struct Problem<'a> {
     pub damage: &'a DamageGoal,
     /// Who has to be able to wear the set.
     pub wearer: Wearer,
+    /// What each hand may hold.
+    pub hands: Hands,
     pub mode: Mode,
     /// How long the search may run before it returns the best set so far.
     pub time_limit: Duration,
@@ -152,29 +274,24 @@ impl Problem<'_> {
     fn plan(&self) -> (Vec<Group>, Vec<usize>) {
         let mut groups: Vec<Group> = Vec::new();
         for (index, entry) in self.pool.items.iter().enumerate() {
-            let slots = entry.item.kind.gear_slots();
+            let kind = entry.item.kind;
+            let slots = if kind.is_hand() {
+                self.hands.slots(kind)
+            } else {
+                kind.gear_slots().to_vec()
+            };
             if slots.is_empty() || entry.item.requirements.level > self.wearer.level {
                 continue;
             }
             match groups.iter_mut().find(|g| g.slots == slots) {
                 Some(group) => group.candidates.push(self.candidate(index)),
                 None => groups.push(Group {
-                    slots: slots.to_vec(),
+                    slots,
                     candidates: vec![self.candidate(index)],
                 }),
             }
         }
-        // The hands keep what they hold.
-        let fixed = [Slot::MainHand, Slot::OffHand]
-            .into_iter()
-            .filter_map(|slot| {
-                self.pool
-                    .items
-                    .iter()
-                    .position(|i| i.location == Location::Equipped(slot))
-            })
-            .collect();
-        (groups, fixed)
+        (groups, Vec::new())
     }
 
     /// Rates a set given as pool indices.

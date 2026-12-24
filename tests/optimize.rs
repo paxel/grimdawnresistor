@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
 use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
-use grimdawnresistor::optimize::{Mode, Problem, Wearer};
+use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer};
 use grimdawnresistor::pool::{Location, Pool, PoolItem};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
@@ -106,6 +106,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
         resist: &resist,
         damage: &damage,
         wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -161,6 +162,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         resist: &resist,
         damage: &damage,
         wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -192,6 +194,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         resist: &resist,
         damage: &damage,
         wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -199,26 +202,27 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
     assert!(solution.slots.is_empty());
 }
 
-#[test]
-fn hands_keep_what_they_hold_and_count() {
-    let pool = Pool {
-        items: vec![
-            worn(
-                make("Sword", ItemKind::OneHand, &[("offensiveFireModifier", 10.0)]),
-                Slot::MainHand,
-            ),
-            spare(
-                make(
-                    "Better Sword",
-                    ItemKind::OneHand,
-                    &[("offensiveFireModifier", 50.0)],
-                ),
-                0,
-            ),
-            spare(make("Helm", ItemKind::Head, &[("offensiveFireModifier", 7.0)]), 1),
-        ],
-        unknown: 0,
-    };
+fn weapon_pool() -> Vec<PoolItem> {
+    let dmg = |n: f32| [("offensiveFireModifier", n)];
+    vec![
+        spare(make("Better Sword", ItemKind::OneHand, &dmg(50.0)), 0),
+        spare(make("Good Axe", ItemKind::OneHand, &dmg(40.0)), 1),
+        spare(make("Better Shield", ItemKind::Shield, &dmg(20.0)), 2),
+        spare(make("Tome", ItemKind::Focus, &dmg(60.0)), 3),
+        spare(make("Greatsword", ItemKind::TwoHand, &dmg(200.0)), 4),
+        spare(make("Pistol", ItemKind::Ranged1h, &dmg(300.0)), 5),
+        spare(make("Second Pistol", ItemKind::Ranged1h, &dmg(250.0)), 6),
+        spare(make("Rifle", ItemKind::Ranged2h, &dmg(400.0)), 7),
+    ]
+}
+
+fn best_hands(
+    mut items: Vec<PoolItem>,
+    held: Vec<PoolItem>,
+    setup: Option<WeaponSetup>,
+) -> Vec<(Slot, String)> {
+    items.extend(held);
+    let pool = Pool { items, unknown: 0 };
     let resist = resist_goal(&[Resistance::Fire]);
     let damage = fire_goal();
     let solution = Problem {
@@ -226,18 +230,99 @@ fn hands_keep_what_they_hold_and_count() {
         resist: &resist,
         damage: &damage,
         wearer: Wearer::unrestricted(),
+        hands: Hands::of(setup, &pool),
         mode: Mode::DamageFirst,
         time_limit: Duration::from_secs(10),
     }
     .solve();
+    names(&pool, &solution.slots)
+}
+
+fn hands(main: &str, off: &str) -> Vec<(Slot, String)> {
+    let mut hands = vec![(Slot::MainHand, main.to_string())];
+    if !off.is_empty() {
+        hands.push((Slot::OffHand, off.to_string()));
+    }
+    hands
+}
+
+#[test]
+fn without_an_option_the_held_weapon_setup_is_kept() {
+    let dmg = |n: f32| [("offensiveFireModifier", n)];
+    let sword = || worn(make("Sword", ItemKind::OneHand, &dmg(10.0)), Slot::MainHand);
+
+    let shield = worn(make("Shield", ItemKind::Shield, &dmg(1.0)), Slot::OffHand);
     assert_eq!(
-        names(&pool, &solution.slots),
-        vec![
-            (Slot::Head, "Helm".to_string()),
-            (Slot::MainHand, "Sword".to_string())
-        ]
+        best_hands(weapon_pool(), vec![sword(), shield], None),
+        hands("Better Sword", "Better Shield")
     );
-    assert_eq!(solution.evaluation.damage, 17.0);
+
+    let focus = worn(make("Orb", ItemKind::Focus, &dmg(1.0)), Slot::OffHand);
+    assert_eq!(
+        best_hands(weapon_pool(), vec![sword(), focus], None),
+        hands("Better Sword", "Tome")
+    );
+
+    let dagger = worn(make("Dagger", ItemKind::OneHand, &dmg(1.0)), Slot::OffHand);
+    assert_eq!(
+        best_hands(weapon_pool(), vec![sword(), dagger], None),
+        hands("Better Sword", "Good Axe")
+    );
+
+    let maul = worn(make("Maul", ItemKind::TwoHand, &dmg(1.0)), Slot::MainHand);
+    assert_eq!(
+        best_hands(weapon_pool(), vec![maul], None),
+        hands("Greatsword", "")
+    );
+
+    // Ranged stays ranged.
+    let gun = worn(make("Old Pistol", ItemKind::Ranged1h, &dmg(1.0)), Slot::MainHand);
+    let other = worn(make("Other Pistol", ItemKind::Ranged1h, &dmg(1.0)), Slot::OffHand);
+    assert_eq!(
+        best_hands(weapon_pool(), vec![gun, other], None),
+        hands("Pistol", "Second Pistol")
+    );
+    let bow = worn(make("Bow", ItemKind::Ranged2h, &dmg(1.0)), Slot::MainHand);
+    assert_eq!(best_hands(weapon_pool(), vec![bow], None), hands("Rifle", ""));
+
+    // Empty hands stay empty.
+    assert_eq!(best_hands(weapon_pool(), vec![], None), vec![]);
+}
+
+#[test]
+fn the_weapon_setup_option_overrides_what_is_held() {
+    let dmg = |n: f32| [("offensiveFireModifier", n)];
+    let held = || {
+        vec![
+            worn(make("Sword", ItemKind::OneHand, &dmg(10.0)), Slot::MainHand),
+            worn(make("Shield", ItemKind::Shield, &dmg(1.0)), Slot::OffHand),
+        ]
+    };
+    assert_eq!(
+        best_hands(weapon_pool(), held(), Some(WeaponSetup::TwoHand)),
+        hands("Greatsword", "")
+    );
+    assert_eq!(
+        best_hands(weapon_pool(), held(), Some(WeaponSetup::OffHand)),
+        hands("Better Sword", "Tome")
+    );
+    assert_eq!(
+        best_hands(weapon_pool(), held(), Some(WeaponSetup::Dual)),
+        hands("Better Sword", "Good Axe")
+    );
+    assert_eq!(
+        best_hands(weapon_pool(), held(), Some(WeaponSetup::Shield)),
+        hands("Better Sword", "Better Shield")
+    );
+    // With empty hands a setup opens melee and ranged alike.
+    assert_eq!(
+        best_hands(weapon_pool(), vec![], Some(WeaponSetup::TwoHand)),
+        hands("Rifle", "")
+    );
+
+    assert_eq!(WeaponSetup::parse("Two-Hand").unwrap(), WeaponSetup::TwoHand);
+    assert_eq!(WeaponSetup::parse("dual wield").unwrap(), WeaponSetup::Dual);
+    assert!(WeaponSetup::parse("three hands").is_err());
 }
 
 #[test]
@@ -263,6 +348,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         resist: &resist,
         damage: &damage,
         wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     }
@@ -384,6 +470,7 @@ fn the_search_finds_what_trying_everything_finds() {
                 } else {
                     Wearer::unrestricted()
                 },
+                hands: Hands::of(None, &pool),
                 mode,
                 time_limit: Duration::from_secs(30),
             };
@@ -441,6 +528,7 @@ fn a_search_that_runs_out_of_time_says_so() {
         resist: &resist,
         damage: &damage,
         wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::ZERO,
     }
@@ -475,6 +563,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
                 percent: [0.0; 3],
             },
         },
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
@@ -512,6 +601,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         resist: &resist,
         damage: &damage,
         wearer: wearer(310.0),
+        hands: Hands::of(None, &pool),
         mode: Mode::ResistFirst,
         time_limit: Duration::from_secs(10),
     };
