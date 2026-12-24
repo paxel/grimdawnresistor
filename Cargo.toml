@@ -1,0 +1,22 @@
+[package]
+name = "grimdawnresistor"
+version = "0.1.0"
+edition = "2024"
+description = "Picks the best equipment for a Grim Dawn character from stashes and inventories"
+repository = "https://github.com/paxel/grimdawnresistor"
+
+[lib]
+name = "grimdawnresistor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gdr"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
