@@ -53,7 +53,7 @@ No better set exists among these items.
 ### What it chooses from
 
 - what the chosen character wears, carries and keeps in its personal stash,
-- the shared stash,
+- the shared stash, and for components also the shared material storage,
 - the bags and personal stashes of the other characters, but not what they wear.
 
 Softcore and hardcore are kept apart. Only items the character can wear with its level and

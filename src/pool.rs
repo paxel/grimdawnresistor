@@ -6,7 +6,7 @@ use std::fmt;
 use crate::character::{Character, PlacedItem};
 use crate::game::GameData;
 use crate::item::{Component, Item, Slot, Stats};
-use crate::stash::SharedStash;
+use crate::stash::{Materials, SharedStash};
 use crate::{Error, Result};
 
 /// Where an item was found.
@@ -32,6 +32,8 @@ pub enum Location {
     },
     /// In a tab of the shared stash.
     SharedStash { tab: usize, x: u32, y: u32 },
+    /// In the shared material storage.
+    Materials,
 }
 
 impl fmt::Display for Location {
@@ -53,6 +55,7 @@ impl fmt::Display for Location {
             Location::SharedStash { tab, x, y } => {
                 write!(f, "shared stash tab {tab}, column {} row {}", x + 1, y + 1)
             }
+            Location::Materials => write!(f, "material storage"),
         }
     }
 }
@@ -169,6 +172,30 @@ impl Pool {
             }
         }
         Ok(pool)
+    }
+
+    /// Adds the components of the shared material storage; everything in
+    /// there is complete.
+    pub fn add_materials(&mut self, data: &GameData, materials: &Materials) -> Result<()> {
+        for (record, stored) in &materials.entries {
+            if *stored == 0 {
+                continue;
+            }
+            let saved = crate::save::SavedItem {
+                base: record.clone(),
+                component_parts: u32::MAX,
+                stack: *stored,
+                ..Default::default()
+            };
+            if let Some(component) = data.loose_component(&saved)? {
+                self.components.push(LooseComponent {
+                    component,
+                    location: Location::Materials,
+                    count: *stored,
+                });
+            }
+        }
+        Ok(())
     }
 
     fn add(&mut self, data: &GameData, saved: &crate::save::SavedItem, location: Location) -> Result<()> {

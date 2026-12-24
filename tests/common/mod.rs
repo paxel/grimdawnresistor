@@ -542,6 +542,21 @@ pub fn write_shared_stash(save_dir: &Path, tabs: &[Vec<TestItem>]) -> PathBuf {
     path
 }
 
+/// The bytes of a material storage file.
+pub fn materials_bytes(entries: &[(&str, u32)]) -> Vec<u8> {
+    let mut w = SaveWriter::new(0x0bad_cafe);
+    w.u32(1).block_start(20).u32(1);
+    // A field that is encrypted without advancing the key.
+    let state = w.state;
+    w.out.extend(state.to_le_bytes());
+    w.string("").u32(entries.len() as u32);
+    for (record, stored) in entries {
+        w.block_start(0).string(record).u32(*stored).block_end();
+    }
+    w.block_end();
+    w.finish()
+}
+
 /// A made-up installation: database, text archive and an empty save folder.
 pub struct TestGame {
     pub dir: PathBuf,

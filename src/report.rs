@@ -11,7 +11,7 @@ use crate::optimize::{Evaluation, Hands, Mode, Problem, Solution, WeaponSetup, W
 use crate::paths::GamePaths;
 use crate::pool::Pool;
 use crate::resist::ResistGoal;
-use crate::stash::SharedStash;
+use crate::stash::{Materials, SharedStash};
 use crate::{Error, Result};
 
 /// The time the search may take when nothing else is asked for.
@@ -68,7 +68,11 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     } else {
         SharedStash::default()
     };
-    let pool = Pool::build(&data, &characters, &shared, &hero.name)?;
+    let mut pool = Pool::build(&data, &characters, &shared, &hero.name)?;
+    let materials_file = paths.save_dir.join(Materials::file_name(hero.hardcore));
+    if materials_file.exists() {
+        pool.add_materials(&data, &Materials::open(&materials_file)?)?;
+    }
 
     let problem = Problem {
         pool: &pool,

@@ -6,7 +6,7 @@ use grimdawnresistor::game::GameData;
 use grimdawnresistor::item::{ItemKind, Slot};
 use grimdawnresistor::paths::GamePaths;
 use grimdawnresistor::pool::{Location, Pool};
-use grimdawnresistor::stash::SharedStash;
+use grimdawnresistor::stash::{Materials, SharedStash};
 
 fn open(game: &common::TestGame) -> GameData {
     game.write();
@@ -419,4 +419,44 @@ fn complete_loose_components_are_collected_with_their_targets() {
         pool.equipped(Slot::MainHand).unwrap().item.component_slot,
         "sword"
     );
+}
+
+#[test]
+fn components_of_the_material_storage_are_loose_components() {
+    let mut g = game("materials");
+    let ember = g.attachment(
+        "ember",
+        "ItemRelic",
+        "Ember",
+        &[
+            ("completedRelicLevel", common::int(3)),
+            ("head", common::int(1)),
+            ("defensiveFire", num(12.0)),
+        ],
+    );
+    let spent = g.attachment("spent", "ItemRelic", "Spent", &[("head", common::int(1))]);
+    let scrap = g.gear("scrap", "ItemNote", "Scrap", &[]);
+    let data = open(&g);
+
+    let entries = [
+        (ember.as_str(), 318),
+        (spent.as_str(), 0),
+        (scrap.as_str(), 207),
+        ("records/gone.dbr", 3),
+    ];
+    let materials = Materials::parse(&common::materials_bytes(&entries), "test").unwrap();
+    let mut pool = Pool::build(
+        &data,
+        &[parse(&character("Hero"))],
+        &SharedStash::default(),
+        "Hero",
+    )
+    .unwrap();
+    pool.add_materials(&data, &materials).unwrap();
+
+    assert_eq!(pool.components.len(), 1);
+    let loose = &pool.components[0];
+    assert_eq!((loose.component.name.as_str(), loose.count), ("Ember", 318));
+    assert_eq!(loose.location, Location::Materials);
+    assert_eq!(loose.location.to_string(), "material storage");
 }

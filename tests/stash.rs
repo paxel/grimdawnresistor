@@ -1,7 +1,7 @@
 mod common;
 
-use common::{item, shared_stash_bytes};
-use grimdawnresistor::stash::SharedStash;
+use common::{item, materials_bytes, shared_stash_bytes};
+use grimdawnresistor::stash::{Materials, SharedStash};
 
 #[test]
 fn reads_tabs_with_items_and_positions() {
@@ -70,4 +70,34 @@ fn reads_the_installed_shared_stashes() {
         }
     }
     assert!(count > 0);
+}
+
+#[test]
+fn reads_the_material_storage() {
+    let entries = [
+        ("records/items/materia/ember.dbr", 318),
+        ("records/items/crafting/scrap.dbr", 0),
+    ];
+    let materials = Materials::parse(&materials_bytes(&entries), "test").unwrap();
+    assert_eq!(
+        materials.entries,
+        vec![
+            ("records/items/materia/ember.dbr".to_string(), 318),
+            ("records/items/crafting/scrap.dbr".to_string(), 0)
+        ]
+    );
+    assert_eq!(Materials::file_name(false), "reagents.gst");
+    assert_eq!(Materials::file_name(true), "reagents.gsh");
+    assert!(Materials::parse(&shared_stash_bytes(&[], 11), "test").is_err());
+}
+
+#[test]
+fn reads_the_installed_material_storage() {
+    let Some(saves) = common::real_save_dir() else {
+        return;
+    };
+    let path = saves.join(Materials::file_name(false));
+    if path.exists() {
+        assert!(!Materials::open(&path).unwrap().entries.is_empty());
+    }
 }
