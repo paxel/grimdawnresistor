@@ -103,6 +103,7 @@ name = "grimdawnresistor"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "lz4_flex",
  "thiserror",
 ]
 
@@ -117,6 +118,12 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+
+[[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
 
 [[package]]
 name = "once_cell_polyfill"
