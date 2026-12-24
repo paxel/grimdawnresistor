@@ -356,6 +356,8 @@ pub struct Item {
     pub inserted: Stats,
     /// Name of the applied augment.
     pub augment: Option<String>,
+    /// Records of the skills that the item or its affixes change without raising them.
+    pub modifies: Vec<String>,
     /// The item type as components name it: `head`, `ring`, `sword`, `shield`, …
     pub component_slot: String,
     /// The item as the savegame stores it.
@@ -377,13 +379,13 @@ impl GameData {
         };
 
         let mut stats = Stats::default();
-        stats.add_record(&base, 0);
+        self.add_stats(&mut stats, &base, 0)?;
         let mut level_requirement = base.number("levelRequirement") as u32;
 
         let prefix = self.optional(&saved.prefix)?;
         let suffix = self.optional(&saved.suffix)?;
         for affix in [&prefix, &suffix].into_iter().flatten() {
-            stats.add_record(affix, 0);
+            self.add_stats(&mut stats, affix, 0)?;
             level_requirement = level_requirement.max(affix.number("levelRequirement") as u32);
         }
         let component = self.optional(&saved.component)?;
@@ -392,14 +394,25 @@ impl GameData {
             .iter()
             .flatten()
         {
-            stats.add_record(record, 0);
+            self.add_stats(&mut stats, record, 0)?;
+        }
+        let mut modifies = Vec::new();
+        for record in [Some(&base), prefix.as_ref(), suffix.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            for n in 1..=6 {
+                if let Some(skill) = record.text(&format!("modifiedSkillName{n}")) {
+                    modifies.push(crate::arz::normalize(skill));
+                }
+            }
         }
         let mut inserted = Stats::default();
         for record in [self.optional(&saved.component_bonus)?, component.clone()]
             .iter()
             .flatten()
         {
-            inserted.add_record(record, 0);
+            self.add_stats(&mut inserted, record, 0)?;
         }
         stats.add_all(&inserted);
 
@@ -432,6 +445,7 @@ impl GameData {
             component: component.as_ref().and_then(|r| tag(r, "description")),
             inserted,
             augment: augment.as_ref().and_then(|r| tag(r, "description")),
+            modifies,
             component_slot: base
                 .text("Class")
                 .and_then(|class| class.rsplit('_').next())
@@ -455,7 +469,7 @@ impl GameData {
             return Ok(None);
         }
         let mut stats = Stats::default();
-        stats.add_record(&record, 0);
+        self.add_stats(&mut stats, &record, 0)?;
         let name = record
             .text("description")
             .map(|tag| self.text(tag))

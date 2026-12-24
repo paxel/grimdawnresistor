@@ -22,6 +22,7 @@ cargo install --git https://github.com/paxel/grimdawnresistor
 gdr                              # list the characters found
 gdr Hero --damage fire,burn      # best set for Hero: resistances first, fire damage second
 gdr Hero --damage fire --mode damage
+gdr Hero --damage fire --mode skills   # the set that raises Hero's own skills most
 ```
 
 The answer names, per slot, whether to keep or swap the item and where the new one lies, the
@@ -68,6 +69,7 @@ as part of it.
 |------------------------|------------------------------------------------------------------------------|------------------------------|
 | `--mode resist`        | Resistances first, damage second                                             | yes                          |
 | `--mode damage`        | Damage first, resistances second                                             |                              |
+| `--mode skills`        | Levels of the character's skills first, then resistances, then damage        |                              |
 | `--damage fire,burn`   | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile             |
 | `--profile FILE`       | A profile file with damage types and weights                                 | built-in weights             |
 | `--print-profile`      | Print the built-in profile as a starting point for a profile file            |                              |
@@ -102,6 +104,18 @@ damage, attack and cast speed, offensive ability. The weights live in a profile 
 gdr --print-profile > fire.toml   # then edit damage_types and the weights
 gdr Hero --profile fire.toml
 ```
+
+### The skills mode
+
+`--mode skills` builds the set around the skills the character has points in. Every bonus level
+an item gives to such a skill counts, weighted by the points in that skill: "+1" to a skill
+with 16 points is worth 16, to a skill with one point 1. "+N to all skills" of a mastery counts
+for each of its skills with points. Levels above the highest level a skill can reach count
+nothing, and neither do bonuses to skills without points. Masteries and devotions are left out.
+
+The report lists the bonus levels per skill before and after. Items that change a skill without
+raising it ("100% of physical damage converted to fire") are not rated; the report names those
+of the chosen set.
 
 ### Resistances from skills and devotions
 

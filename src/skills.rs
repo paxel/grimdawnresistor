@@ -1,0 +1,183 @@
+//! The skill goal: bonus levels to the skills a character has points in.
+//!
+//! Items raise skills in three ways: one skill, all skills of a mastery, or
+//! all skills. These bonuses are kept among the summed item values under
+//! names of their own, so that affixes, components and set bonuses carry
+//! them like any other value.
+
+use std::collections::BTreeMap;
+
+use crate::Result;
+use crate::arz::{Record, normalize};
+use crate::character::Character;
+use crate::game::GameData;
+use crate::item::Stats;
+
+/// The field of the bonus levels to all skills.
+const ALL_SKILLS: &str = "skill:*";
+
+/// Where the skills of the masteries lie in the database.
+const MASTERY_SKILLS: &str = "records/skills/playerclass";
+
+/// How many records a skill may point through to the one with its name and levels.
+const MAX_HOPS: usize = 4;
+
+/// The field of the bonus levels to one skill.
+fn skill_field(record: &str) -> String {
+    format!("skill:{}", normalize(record))
+}
+
+/// The field of the bonus levels to all skills of the mastery that the
+/// record of a skill or mastery belongs to.
+fn mastery_field(record: &str) -> String {
+    let record = normalize(record);
+    let folder = record.rsplit_once('/').map_or("", |(folder, _)| folder);
+    format!("mastery:{folder}")
+}
+
+/// A skill of the character that bonus levels can still raise.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillTarget {
+    pub name: String,
+    /// The field with the bonus levels to this skill alone.
+    field: String,
+    /// The field with the bonus levels to all skills of its mastery.
+    mastery: String,
+    /// The points the character put into the skill; one bonus level counts this much.
+    pub weight: f32,
+    /// The bonus levels that count: up to the highest level the skill can reach.
+    pub room: f32,
+}
+
+/// What "skills" means for one run.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SkillGoal {
+    /// The skills that count.
+    pub skills: Vec<SkillTarget>,
+    /// The name of every skill the character has points in, by its record.
+    pub names: BTreeMap<String, String>,
+}
+
+/// The goal of a run that does not look at skills.
+pub static NO_SKILLS: SkillGoal = SkillGoal {
+    skills: Vec::new(),
+    names: BTreeMap::new(),
+};
+
+impl SkillGoal {
+    /// A goal with the given skills as `(record, name, points, room)`.
+    pub fn of(skills: &[(&str, &str, u32, u32)]) -> Self {
+        let mut goal = Self::default();
+        for (record, name, points, room) in skills {
+            goal.names.insert(normalize(record), name.to_string());
+            if *room > 0 {
+                goal.skills.push(SkillTarget {
+                    name: name.to_string(),
+                    field: skill_field(record),
+                    mastery: mastery_field(record),
+                    weight: *points as f32,
+                    room: *room as f32,
+                });
+            }
+        }
+        goal
+    }
+
+    /// The bonus levels the summed item values give to each skill that
+    /// counts, before any limit.
+    pub fn levels(&self, stats: &Stats) -> Vec<f32> {
+        let all = stats.get(ALL_SKILLS);
+        self.skills
+            .iter()
+            .map(|skill| stats.get(&skill.field) + stats.get(&skill.mastery) + all)
+            .collect()
+    }
+
+    /// The weighted sum of the bonus levels of a whole set, each skill up to
+    /// its highest level; higher is better.
+    pub fn score(&self, levels: &[f32]) -> f32 {
+        self.skills
+            .iter()
+            .zip(levels)
+            .map(|(skill, level)| skill.weight * level.min(skill.room))
+            .sum()
+    }
+}
+
+impl GameData {
+    /// Adds what a record gives to summed item values: its own values and
+    /// its bonus levels to skills. `index` is the number
+    /// of the value to take where a field has several.
+    pub fn add_stats(&self, stats: &mut Stats, record: &Record, index: usize) -> Result<()> {
+        stats.add_record(record, index);
+        let level = |field: String| {
+            let values = record.numbers(&field);
+            values.get(index).or(values.last()).copied().unwrap_or(0.0)
+        };
+        for n in 1..=5 {
+            if let Some(skill) = record.text(&format!("augmentSkillName{n}")) {
+                stats.add(&skill_field(skill), level(format!("augmentSkillLevel{n}")));
+            }
+        }
+        for n in 1..=3 {
+            if let Some(mastery) = record.text(&format!("augmentMasteryName{n}")) {
+                stats.add(&mastery_field(mastery), level(format!("augmentMasteryLevel{n}")));
+            }
+        }
+        stats.add(ALL_SKILLS, level("augmentAllLevel".to_string()));
+        Ok(())
+    }
+
+    /// The skill goal of a character: every skill of a mastery it has points
+    /// in. `None` when the savegame does not tell the skills.
+    pub fn skill_goal(&self, character: &Character) -> Result<Option<SkillGoal>> {
+        let Some(skills) = &character.skills else {
+            return Ok(None);
+        };
+        let mut goal = SkillGoal::default();
+        for skill in skills {
+            let key = normalize(&skill.record);
+            if !key.starts_with(MASTERY_SKILLS) {
+                continue;
+            }
+            let Some((name, highest)) = self.skill_levels(&key)? else {
+                continue;
+            };
+            goal.names.insert(key.clone(), name.clone());
+            let room = highest.saturating_sub(skill.level);
+            if room > 0 {
+                goal.skills.push(SkillTarget {
+                    name,
+                    field: skill_field(&key),
+                    mastery: mastery_field(&key),
+                    weight: skill.level as f32,
+                    room: room as f32,
+                });
+            }
+        }
+        Ok(Some(goal))
+    }
+
+    /// The name of a skill and the highest level bonuses can bring it to.
+    /// Buffs and pet skills keep both in a record the skill points to.
+    /// `None` for a mastery or a record that is no skill.
+    fn skill_levels(&self, record: &str) -> Result<Option<(String, u32)>> {
+        let mut name = record.to_string();
+        for _ in 0..MAX_HOPS {
+            let Some(skill) = self.db.record(&name)? else {
+                return Ok(None);
+            };
+            if skill.text("Class") == Some("Skill_Mastery") {
+                return Ok(None);
+            }
+            if let Some(tag) = skill.text("skillDisplayName") {
+                return Ok(Some((self.text(tag), skill.number("skillUltimateLevel") as u32)));
+            }
+            match skill.text("buffSkillName").or(skill.text("petSkillName")) {
+                Some(next) => name = next.to_string(),
+                None => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+}

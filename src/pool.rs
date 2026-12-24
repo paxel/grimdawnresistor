@@ -354,13 +354,12 @@ impl GameData {
             return Ok(None);
         };
         let members = set.texts("setMembers").len();
-        let tiers = (0..members)
-            .map(|index| {
-                let mut stats = Stats::default();
-                stats.add_record(&set, index);
-                stats
-            })
-            .collect();
+        let mut tiers = Vec::new();
+        for index in 0..members {
+            let mut stats = Stats::default();
+            self.add_stats(&mut stats, &set, index)?;
+            tiers.push(stats);
+        }
         let name = set.text("setName").map(|tag| self.text(tag)).unwrap_or_default();
         Ok(Some(SetBonus { name, tiers }))
     }

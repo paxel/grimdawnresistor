@@ -12,6 +12,7 @@ use crate::paths::GamePaths;
 use crate::pool::Pool;
 use crate::recipes::Recipes;
 use crate::resist::ResistGoal;
+use crate::skills::SkillGoal;
 use crate::stash::{Materials, SharedStash};
 use crate::{Error, Result};
 
@@ -81,10 +82,22 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         pool.add_recipes(&data, &Recipes::open(&recipes_file)?)?;
     }
 
+    // The skills count in the skills mode alone; the other modes search as before.
+    let skills = if options.mode == Mode::SkillsFirst {
+        data.skill_goal(&hero)?.ok_or_else(|| {
+            Error::Input(format!(
+                "the savegame of {} does not tell its skills in a layout this tool knows; the skills mode needs them",
+                hero.name
+            ))
+        })?
+    } else {
+        SkillGoal::default()
+    };
     let problem = Problem {
         pool: &pool,
         resist: &options.resist,
         damage: &options.damage,
+        skills: &skills,
         wearer: Wearer {
             level: hero.level,
             attributes: data.attribute_base(&hero)?,
@@ -97,7 +110,7 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     };
     let before = problem.evaluate_current();
     let solution = problem.solve();
-    Ok(render(&hero, options, &pool, &before, &solution))
+    Ok(render(&hero, options, &pool, &skills, &before, &solution))
 }
 
 /// A table with left-aligned columns, two spaces apart.
@@ -138,6 +151,7 @@ fn render(
     hero: &Character,
     options: &Options,
     pool: &Pool,
+    skills: &SkillGoal,
     before: &Evaluation,
     solution: &Solution,
 ) -> String {
@@ -145,6 +159,7 @@ fn render(
     let mode = match options.mode {
         Mode::ResistFirst => "resistances first, damage second",
         Mode::DamageFirst => "damage first, resistances second",
+        Mode::SkillsFirst => "skills first, resistances second, damage third",
     };
     out.push_str(&format!(
         "{}, level {}: {mode}; difficulty {}\n",
@@ -272,6 +287,10 @@ fn render(
         number(solution.evaluation.damage)
     ));
 
+    if options.mode == Mode::SkillsFirst {
+        out.push_str(&skill_report(pool, skills, before, solution));
+    }
+
     out.push('\n');
     if swaps == 0 && solution.components.is_empty() {
         out.push_str("Nothing to change: the character already wears the best set.\n");
@@ -292,6 +311,58 @@ fn render(
             "Not proven optimal: the search hit the time limit of {} seconds; this is the best set found so far.\n",
             options.time_limit.as_secs()
         ));
+    }
+    out
+}
+
+/// The bonus levels to the skills of the character, and the skills that
+/// items of the set change without raising them.
+fn skill_report(pool: &Pool, skills: &SkillGoal, before: &Evaluation, solution: &Solution) -> String {
+    let mut out = String::from("\n");
+    let mut rows = vec![vec![
+        "Skill".to_string(),
+        "Points".to_string(),
+        "Before".to_string(),
+        "After".to_string(),
+        "Counts up to".to_string(),
+    ]];
+    let levels = before.skill_levels.iter().zip(&solution.evaluation.skill_levels);
+    for (skill, (old, new)) in skills.skills.iter().zip(levels) {
+        if *old > 0.0 || *new > 0.0 {
+            rows.push(vec![
+                skill.name.clone(),
+                number(skill.weight),
+                format!("+{}", number(*old)),
+                format!("+{}", number(*new)),
+                format!("+{}", number(skill.room)),
+            ]);
+        }
+    }
+    if rows.len() > 1 {
+        out.push_str(&table(&rows));
+    } else {
+        out.push_str("No item raises a skill the character has points in.\n");
+    }
+    out.push_str(&format!(
+        "\nSkill score (bonus levels times points in the skill): {} before, {} after\n",
+        number(before.skills),
+        number(solution.evaluation.skills)
+    ));
+    let mut rows = Vec::new();
+    for index in solution.slots.values() {
+        let item = &pool.items[*index].item;
+        for skill in &item.modifies {
+            if let Some(name) = skills.names.get(skill) {
+                let row = vec![format!("  {name}"), item.name.clone()];
+                if !rows.contains(&row) {
+                    rows.push(row);
+                }
+            }
+        }
+    }
+    if !rows.is_empty() {
+        out.push_str("\nSkills that items of this set change (not rated):\n");
+        out.push_str(&table(&rows));
     }
     out
 }

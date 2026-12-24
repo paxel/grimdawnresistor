@@ -1,6 +1,6 @@
 //! The search for the best set.
 //!
-//! Every slot gets one item of the pool or stays empty. Two goals are
+//! Every slot gets one item of the pool or stays empty. The goals are
 //! compared lexicographically; which one comes first is the mode. The search
 //! is a depth-first branch and bound: a branch is cut as soon as even the
 //! best items still to come cannot beat the best set found so far.
@@ -12,6 +12,7 @@ use crate::damage::DamageGoal;
 use crate::item::{AttributeBonus, Attributes, Item, ItemKind, Slot, Stats};
 use crate::pool::{Location, Pool};
 use crate::resist::{ResistGoal, ResistValue};
+use crate::skills::SkillGoal;
 use crate::{Error, Result};
 
 /// Which goal is optimised fully; the other one only breaks ties.
@@ -22,16 +23,19 @@ pub enum Mode {
     ResistFirst,
     /// Damage first, resistances second.
     DamageFirst,
+    /// Levels of the character's skills first, then resistances, then damage.
+    SkillsFirst,
 }
 
 impl Mode {
-    /// `resist` or `damage`.
+    /// `resist`, `damage` or `skills`.
     pub fn parse(name: &str) -> Result<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "resist" | "resistances" => Ok(Self::ResistFirst),
             "damage" | "dps" => Ok(Self::DamageFirst),
+            "skills" | "skill" => Ok(Self::SkillsFirst),
             _ => Err(Error::Input(format!(
-                "unknown mode {name}; known: resist, damage"
+                "unknown mode {name}; known: resist, damage, skills"
             ))),
         }
     }
@@ -187,6 +191,10 @@ pub struct Evaluation {
     pub counted: f32,
     /// The weighted damage sum.
     pub damage: f32,
+    /// The bonus levels to each skill of the skill goal, before any limit.
+    pub skill_levels: Vec<f32>,
+    /// The weighted sum of the bonus levels that count.
+    pub skills: f32,
 }
 
 /// The character the set is for, without any item.
@@ -219,6 +227,8 @@ pub struct Problem<'a> {
     pub pool: &'a Pool,
     pub resist: &'a ResistGoal,
     pub damage: &'a DamageGoal,
+    /// The skills whose levels count; they come first in the skills mode.
+    pub skills: &'a SkillGoal,
     /// Who has to be able to wear the set.
     pub wearer: Wearer,
     /// What each hand may hold.
@@ -264,6 +274,8 @@ struct Candidate {
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
+    /// The bonus levels to each skill of the skill goal.
+    skill: Vec<f32>,
     /// The attributes the item asks for.
     needs: Attributes,
     /// The attributes the item gives.
@@ -341,6 +353,7 @@ impl<'a> Problem<'a> {
                 .map(|r| self.resist.cap_gain(*r, stats))
                 .collect(),
             damage: self.damage.score(stats),
+            skill: self.skills.levels(stats),
             needs: [0.0; 3],
             bonus: AttributeBonus::of(stats),
             piece: None,
@@ -447,11 +460,32 @@ impl<'a> Problem<'a> {
             })
             .collect();
         let limit = |v: &ResistValue| v.cap + self.resist.overcap;
+        let mut skill_levels = vec![0.0; self.skills.skills.len()];
+        for item in &items {
+            for (sum, level) in skill_levels.iter_mut().zip(self.skills.levels(item)) {
+                *sum += level;
+            }
+        }
         Evaluation {
             missing: resistances.iter().map(|v| (limit(v) - v.value).max(0.0)).sum(),
             counted: resistances.iter().map(|v| v.value.min(limit(v))).sum(),
             damage: items.iter().map(|i| self.damage.score(i)).sum(),
+            skills: self.skills.score(&skill_levels),
+            skill_levels,
             resistances,
+        }
+    }
+
+    /// The scores of a set by goal, the first goal of the mode first.
+    fn ordered(&self, evaluation: &Evaluation) -> Score {
+        self.order(evaluation.counted, evaluation.damage, evaluation.skills)
+    }
+
+    fn order(&self, counted: f32, damage: f32, skills: f32) -> Score {
+        match self.mode {
+            Mode::ResistFirst => [counted, damage, 0.0],
+            Mode::DamageFirst => [damage, counted, 0.0],
+            Mode::SkillsFirst => [skills, counted, damage],
         }
     }
 
@@ -546,6 +580,13 @@ impl<'a> Problem<'a> {
         let key = |c: &Candidate| match self.mode {
             Mode::ResistFirst => c.gain.iter().sum::<f32>(),
             Mode::DamageFirst => c.damage,
+            Mode::SkillsFirst => self
+                .skills
+                .skills
+                .iter()
+                .zip(&c.skill)
+                .map(|(skill, level)| skill.weight * level)
+                .sum(),
         };
         // What is worn in a slot the search decides, before anything is dropped.
         let mut worn: Vec<(Slot, usize)> = Vec::new();
@@ -617,7 +658,7 @@ impl Problem<'_> {
                 };
                 let mut with = slots.clone();
                 with.insert(*slot, *index);
-                if score(&with).is_some_and(|s| s.0 >= now.0 - EPSILON && s.1 >= now.1 - EPSILON) {
+                if score(&with).is_some_and(|s| no_worse(s, now)) {
                     *slots = with;
                     changed = true;
                 }
@@ -628,13 +669,13 @@ impl Problem<'_> {
         }
     }
 
-    /// Both goals of a set with the components its sockets can take: a new
+    /// The goals of a set with the components its sockets can take: a new
     /// item with a free socket may be the better one for that alone. `None`
     /// when the character cannot wear the set.
     fn socketed_score(&self, slots: &BTreeMap<Slot, usize>) -> Option<Score> {
         let chosen: Vec<usize> = slots.values().copied().collect();
         let e = self.rate(&chosen, &self.socketed(slots, &self.fill_sockets(slots)));
-        self.wearable(&chosen).then_some((e.counted, e.damage))
+        self.wearable(&chosen).then_some(self.ordered(&e))
     }
 
     /// Replaces a crafted item by one that is there already wherever that
@@ -665,10 +706,7 @@ impl Problem<'_> {
                 }
                 let mut with = slots.clone();
                 with.insert(slot, other);
-                if self
-                    .socketed_score(&with)
-                    .is_some_and(|s| s.0 >= now.0 - EPSILON && s.1 >= now.1 - EPSILON)
-                {
+                if self.socketed_score(&with).is_some_and(|s| no_worse(s, now)) {
                     *slots = with;
                     break;
                 }
@@ -708,13 +746,7 @@ impl Problem<'_> {
     /// comes after the search and is not part of what the search proves.
     fn fill_sockets(&self, slots: &BTreeMap<Slot, usize>) -> BTreeMap<Slot, usize> {
         let chosen: Vec<usize> = slots.values().copied().collect();
-        let score = |socketed: &[(usize, Stats)]| {
-            let e = self.rate(&chosen, socketed);
-            match self.mode {
-                Mode::ResistFirst => (e.counted, e.damage),
-                Mode::DamageFirst => (e.damage, e.counted),
-            }
-        };
+        let score = |socketed: &[(usize, Stats)]| self.ordered(&self.rate(&chosen, socketed));
         let mut left: Vec<u32> = self.pool.components.iter().map(|c| c.count).collect();
         // The material storage is one budget for all that is taken or crafted.
         let mut stock = self.pool.stock.clone();
@@ -729,7 +761,7 @@ impl Problem<'_> {
         let mut socketed: Vec<(usize, Stats)> = Vec::new();
         let mut current = score(&socketed);
         loop {
-            let mut best: Option<(Slot, usize, (f32, f32))> = None;
+            let mut best: Option<(Slot, usize, Score)> = None;
             for (slot, index) in slots {
                 let item = &self.pool.items[*index].item;
                 if (!item.saved.component.is_empty() && !self.replace_components)
@@ -832,12 +864,25 @@ fn top_damage(group: &Group) -> Group {
     }
 }
 
-/// The scores of a set as (first goal, second goal), both to be maximised.
-type Score = (f32, f32);
+/// The scores of a set by goal, the first goal first, all to be maximised.
+type Score = [f32; 3];
 
 /// True when the scores `a` are better than `b`: first goal first.
-fn better(a: (f32, f32), b: (f32, f32)) -> bool {
-    a.0 > b.0 + EPSILON || (a.0 >= b.0 - EPSILON && a.1 > b.1 + EPSILON)
+fn better(a: Score, b: Score) -> bool {
+    for n in 0..a.len() {
+        if a[n] > b[n] + EPSILON {
+            return true;
+        }
+        if a[n] < b[n] - EPSILON {
+            return false;
+        }
+    }
+    false
+}
+
+/// True when the scores `a` are at least those of `b` in every goal.
+fn no_worse(a: Score, b: Score) -> bool {
+    a.iter().zip(b).all(|(x, y)| *x >= y - EPSILON)
 }
 
 /// True when `a` is at least as good as `b` in everything the search looks
@@ -852,6 +897,7 @@ fn at_least(a: &Candidate, b: &Candidate) -> bool {
         })
         && a.gain.iter().zip(&b.gain).all(|(x, y)| x >= y)
         && a.cap_gain.iter().zip(&b.cap_gain).all(|(x, y)| x >= y)
+        && a.skill.iter().zip(&b.skill).all(|(x, y)| x >= y)
 }
 
 /// Removes items that as many others beat or equal as the group has slots:
@@ -924,6 +970,7 @@ struct Rest {
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
+    skill: Vec<f32>,
     bonus: AttributeBonus,
 }
 
@@ -1030,13 +1077,14 @@ fn steps_of(groups: &[Group]) -> Vec<Step<'_>> {
 }
 
 /// `rest[d]`: the most the steps `d..` can add, per dimension.
-fn rest_of(steps: &[Step], dims: usize) -> Vec<Rest> {
+fn rest_of(steps: &[Step], dims: usize, skills: usize) -> Vec<Rest> {
     let mut rest = vec![
         Rest {
             total: 0.0,
             gain: vec![0.0; dims],
             cap_gain: vec![0.0; dims],
             damage: 0.0,
+            skill: vec![0.0; skills],
             bonus: AttributeBonus::default(),
         };
         steps.len() + 1
@@ -1050,6 +1098,9 @@ fn rest_of(steps: &[Step], dims: usize) -> Vec<Rest> {
             here.cap_gain[r] += best(&|c| c.cap_gain[r]);
         }
         here.damage += best(&|c| c.damage);
+        for s in 0..skills {
+            here.skill[s] += best(&|c| c.skill[s]);
+        }
         here.total += best(&|c| c.gain.iter().sum());
         for n in 0..3 {
             here.bonus.flat[n] += best(&|c| c.bonus.flat[n]);
@@ -1070,6 +1121,8 @@ struct Search<'a> {
     value: Vec<f32>,
     cap: Vec<f32>,
     damage: f32,
+    /// The bonus levels of the picked items to each skill of the skill goal.
+    skill: Vec<f32>,
     /// The attributes of the wearer with the picked items.
     bonus: AttributeBonus,
     /// The highest requirement among the picked items, per attribute.
@@ -1084,7 +1137,7 @@ struct Search<'a> {
     /// Position of each pick in its candidate list, to keep a group's picks apart.
     positions: Vec<Option<usize>>,
     best_picks: Vec<Option<usize>>,
-    best: Option<(f32, f32)>,
+    best: Option<Score>,
     started: Instant,
     nodes: u64,
     timed_out: bool,
@@ -1100,12 +1153,14 @@ impl<'a> Search<'a> {
     ) -> Self {
         let steps = steps_of(groups);
         let dims = problem.resist.resistances.len();
-        let rest = rest_of(&steps, dims);
+        let skills = problem.skills.skills.len();
+        let rest = rest_of(&steps, dims, skills);
 
         let resist = problem.resist;
         let mut value: Vec<f32> = resist.resistances.iter().map(|r| resist.start(*r)).collect();
         let mut cap = vec![crate::resist::BASE_CAP + resist.overcap; dims];
         let mut damage = 0.0;
+        let mut skill = vec![0.0; skills];
         let mut bonus = problem.wearer.attributes;
         let mut needs: Attributes = [0.0; 3];
         let mut pieces = vec![Vec::new(); sets.len()];
@@ -1128,6 +1183,9 @@ impl<'a> Search<'a> {
                 cap[r] += fixed.cap_gain[r];
             }
             damage += fixed.damage;
+            for s in 0..skills {
+                skill[s] += fixed.skill[s];
+            }
             bonus.add(&fixed.bonus);
             needs = [0, 1, 2].map(|n| needs[n].max(fixed.needs[n]));
         }
@@ -1137,7 +1195,7 @@ impl<'a> Search<'a> {
         let tight = tight.map(|groups| {
             let steps = steps_of(groups);
             Tight {
-                rest: rest_of(&steps, dims),
+                rest: rest_of(&steps, dims, skills),
                 weightings: Weighting::fitted(&steps, &value, &cap_upper),
                 steps,
             }
@@ -1151,6 +1209,7 @@ impl<'a> Search<'a> {
             value,
             cap,
             damage,
+            skill,
             bonus,
             needs,
             sets,
@@ -1206,8 +1265,7 @@ impl<'a> Search<'a> {
             if !self.problem.wearable(&chosen) {
                 continue;
             }
-            let evaluation = self.problem.evaluate(&chosen);
-            let score = self.ordered(evaluation.counted, evaluation.damage);
+            let score = self.problem.ordered(&self.problem.evaluate(&chosen));
             if found.as_ref().is_none_or(|(best, _)| better(score, *best)) {
                 found = Some((score, picks));
             }
@@ -1218,24 +1276,18 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// The scores as (first goal, second goal), both to be maximised.
-    fn ordered(&self, counted: f32, damage: f32) -> (f32, f32) {
-        match self.problem.mode {
-            Mode::ResistFirst => (counted, damage),
-            Mode::DamageFirst => (damage, counted),
-        }
-    }
-
     /// The most the sets can give from `depth` on: per set and dimension the
     /// best tier between the pieces picked and the pieces still reachable.
     /// With nothing left to pick this is exactly the bonus of the picks.
     fn set_extra(&self, depth: usize) -> Rest {
         let dims = self.value.len();
+        let skills = self.skill.len();
         let mut extra = Rest {
             total: 0.0,
             gain: vec![0.0; dims],
             cap_gain: vec![0.0; dims],
             damage: 0.0,
+            skill: vec![0.0; skills],
             bonus: AttributeBonus::default(),
         };
         for (set, tiers) in self.sets.iter().enumerate() {
@@ -1253,6 +1305,9 @@ impl<'a> Search<'a> {
                 extra.cap_gain[r] += best(&|c| c.cap_gain[r]);
             }
             extra.damage += best(&|c| c.damage);
+            for s in 0..skills {
+                extra.skill[s] += best(&|c| c.skill[s]);
+            }
             extra.total += best(&|c| c.gain.iter().sum());
             for n in 0..3 {
                 extra.bonus.flat[n] += best(&|c| c.bonus.flat[n]);
@@ -1263,12 +1318,12 @@ impl<'a> Search<'a> {
     }
 
     /// The best scores still reachable from `depth` with the current picks.
-    fn bound(&self, depth: usize, sets: &Rest) -> (f32, f32) {
+    fn bound(&self, depth: usize, sets: &Rest) -> Score {
         let damage = self.damage + self.rest[depth].damage + sets.damage;
         // A set that can at most tie the best damage found has to take the
         // items with the most damage from here on.
         let (rest, weightings) = match (&self.tight, self.best) {
-            (Some(tight), Some((best, _))) if damage <= best + EPSILON => {
+            (Some(tight), Some(best)) if damage <= best[0] + EPSILON => {
                 (&tight.rest[depth], &tight.weightings)
             }
             _ => (&self.rest[depth], &self.weightings),
@@ -1292,7 +1347,13 @@ impl<'a> Search<'a> {
                 .sum();
             counted = counted.min(weighted + weighting.rest[depth]);
         }
-        self.ordered(counted, damage)
+        // The skills are bounded one by one, with all steps: each can take
+        // the best levels still to come, up to its highest level.
+        let levels: Vec<f32> = (0..self.skill.len())
+            .map(|s| self.skill[s] + self.rest[depth].skill[s] + sets.skill[s])
+            .collect();
+        self.problem
+            .order(counted, damage, self.problem.skills.score(&levels))
     }
 
     /// False when the picked items ask for more of an attribute than the
@@ -1323,17 +1384,13 @@ impl<'a> Search<'a> {
         if !self.can_wear(depth, &sets) {
             return;
         }
-        let (first, second) = self.bound(depth, &sets);
-        if let Some((best_first, best_second)) = self.best {
-            let cannot_win = first < best_first - EPSILON
-                || (first <= best_first + EPSILON && second <= best_second + EPSILON);
-            if cannot_win {
-                return;
-            }
+        let bound = self.bound(depth, &sets);
+        if self.best.is_some_and(|best| !better(bound, best)) {
+            return;
         }
         if depth == self.steps.len() {
             // Nothing is left to add, so the bound is the score of this set.
-            self.best = Some((first, second));
+            self.best = Some(bound);
             self.best_picks.clone_from(&self.picks);
             return;
         }
@@ -1369,6 +1426,9 @@ impl<'a> Search<'a> {
             self.cap[r] += sign * candidate.cap_gain[r];
         }
         self.damage += sign * candidate.damage;
+        for s in 0..self.skill.len() {
+            self.skill[s] += sign * candidate.skill[s];
+        }
         for n in 0..3 {
             self.bonus.flat[n] += sign * candidate.bonus.flat[n];
             self.bonus.percent[n] += sign * candidate.bonus.percent[n];

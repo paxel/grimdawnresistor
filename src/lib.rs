@@ -17,6 +17,7 @@ pub mod recipes;
 pub mod report;
 pub mod resist;
 pub mod save;
+pub mod skills;
 pub mod stash;
 
 pub use error::Error;

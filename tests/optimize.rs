@@ -11,6 +11,7 @@ use grimdawnresistor::pool::{Location, LooseComponent, Pool, PoolItem, SetBonus}
 use grimdawnresistor::recipes::Ingredient;
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 use grimdawnresistor::save::SavedItem;
+use grimdawnresistor::skills::{NO_SKILLS, SkillGoal};
 
 pub fn make(name: &str, kind: ItemKind, values: &[(&str, f32)]) -> Item {
     let mut stats = Stats::default();
@@ -26,6 +27,7 @@ pub fn make(name: &str, kind: ItemKind, values: &[(&str, f32)]) -> Item {
         component: None,
         inserted: Stats::default(),
         augment: None,
+        modifies: Vec::new(),
         component_slot: format!("{kind:?}").to_ascii_lowercase(),
         saved: SavedItem::default(),
     }
@@ -65,6 +67,29 @@ pub fn resist_goal(list: &[Resistance]) -> ResistGoal {
         difficulty: Difficulty::Normal,
         overcap: 0.0,
         base: BTreeMap::new(),
+    }
+}
+
+/// Two skills of one mastery and one of another, with little room each.
+fn skill_goal() -> SkillGoal {
+    SkillGoal::of(&[
+        ("records/skills/playerclass01/strike.dbr", "Strike", 12, 3),
+        ("records/skills/playerclass01/guard.dbr", "Guard", 1, 2),
+        ("records/skills/playerclass02/bolt.dbr", "Bolt", 5, 4),
+    ])
+}
+
+const STRIKE: &str = "skill:records/skills/playerclass01/strike.dbr";
+const BOLT: &str = "skill:records/skills/playerclass02/bolt.dbr";
+const FIRST_MASTERY: &str = "mastery:records/skills/playerclass01";
+const ALL_SKILLS: &str = "skill:*";
+
+/// The goals of a set in the order of the mode.
+fn ordered(mode: Mode, e: &grimdawnresistor::optimize::Evaluation) -> [f32; 3] {
+    match mode {
+        Mode::ResistFirst => [e.counted, e.damage, 0.0],
+        Mode::DamageFirst => [e.damage, e.counted, 0.0],
+        Mode::SkillsFirst => [e.skills, e.counted, e.damage],
     }
 }
 
@@ -112,6 +137,7 @@ fn resist_mode_fills_resistances_first_and_breaks_ties_with_damage() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -173,6 +199,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -210,6 +237,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -254,6 +282,7 @@ fn best_hands(
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(setup, &pool),
         locked: Vec::new(),
@@ -377,6 +406,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -393,7 +423,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
 }
 
 /// Every way to fill the slots, to check the search against.
-fn brute_force(problem: &Problem) -> (f32, f32) {
+fn brute_force(problem: &Problem) -> [f32; 3] {
     let kinds = [
         ItemKind::Head,
         ItemKind::Chest,
@@ -449,7 +479,7 @@ fn brute_force(problem: &Problem) -> (f32, f32) {
         }
         options.push(picks);
     }
-    let mut best: Option<(f32, f32)> = None;
+    let mut best: Option<[f32; 3]> = None;
     let mut counter = vec![0usize; options.len()];
     loop {
         let chosen: Vec<usize> = fixed
@@ -457,20 +487,23 @@ fn brute_force(problem: &Problem) -> (f32, f32) {
             .copied()
             .chain(counter.iter().zip(&options).flat_map(|(c, o)| o[*c].clone()))
             .collect();
-        let e = problem.evaluate(&chosen);
-        let score = match problem.mode {
-            Mode::ResistFirst => (e.counted, e.damage),
-            Mode::DamageFirst => (e.damage, e.counted),
+        let score = ordered(problem.mode, &problem.evaluate(&chosen));
+        let beats = |b: [f32; 3]| {
+            for n in 0..3 {
+                if (score[n] - b[n]).abs() > 1e-3 {
+                    return score[n] > b[n];
+                }
+            }
+            false
         };
-        let better = problem.wearable(&chosen)
-            && best.is_none_or(|b| score.0 > b.0 + 1e-3 || ((score.0 - b.0).abs() <= 1e-3 && score.1 > b.1));
+        let better = problem.wearable(&chosen) && best.is_none_or(beats);
         if better {
             best = Some(score);
         }
         let mut n = 0;
         loop {
             if n == counter.len() {
-                return best.unwrap_or((f32::MIN, f32::MIN));
+                return best.unwrap_or([f32::MIN; 3]);
             }
             counter[n] += 1;
             if counter[n] < options[n].len() {
@@ -521,6 +554,11 @@ fn the_search_finds_what_trying_everything_finds() {
             } else {
                 values.push(("offensiveFireModifier", next(60) as f32));
             }
+            // Bonus levels to skills, more than the skills have room for.
+            values.push((STRIKE, (next(4) / 2) as f32));
+            values.push((BOLT, (next(6) / 2) as f32));
+            values.push((FIRST_MASTERY, (next(5) / 4) as f32));
+            values.push((ALL_SKILLS, (next(7) / 6) as f32));
             let mut item = make(&format!("item {n}"), kind, &values);
             item.saved.base = format!("base {n}");
             // Every other round, items ask for physique and some give it.
@@ -567,6 +605,8 @@ fn the_search_finds_what_trying_everything_finds() {
                     stats.add("defensiveColdMaxResist", (pieces / 2 * next(4)) as f32);
                     stats.add("offensiveFireModifier", (pieces * next(40)) as f32);
                     stats.add("characterStrength", (pieces / 3 * 40) as f32);
+                    stats.add(STRIKE, (pieces / 2 * next(2)) as f32);
+                    stats.add(FIRST_MASTERY, (pieces / 3) as f32);
                     stats
                 })
                 .collect();
@@ -597,11 +637,17 @@ fn the_search_finds_what_trying_everything_finds() {
             },
         };
         let damage = fire_goal();
-        for mode in [Mode::ResistFirst, Mode::DamageFirst] {
+        let skills = skill_goal();
+        for mode in [Mode::ResistFirst, Mode::DamageFirst, Mode::SkillsFirst] {
             let problem = Problem {
                 pool: &pool,
                 resist: &resist,
                 damage: &damage,
+                skills: if mode == Mode::SkillsFirst {
+                    &skills
+                } else {
+                    &NO_SKILLS
+                },
                 wearer: if round % 2 == 1 {
                     wearer
                 } else {
@@ -620,13 +666,10 @@ fn the_search_finds_what_trying_everything_finds() {
                 problem.wearable(&chosen),
                 "round {round} {mode:?}: the set cannot be worn"
             );
-            let found = match mode {
-                Mode::ResistFirst => (solution.evaluation.counted, solution.evaluation.damage),
-                Mode::DamageFirst => (solution.evaluation.damage, solution.evaluation.counted),
-            };
+            let found = ordered(mode, &solution.evaluation);
             let expected = brute_force(&problem);
             assert!(
-                (found.0 - expected.0).abs() < 0.01 && (found.1 - expected.1).abs() < 0.01,
+                found.iter().zip(expected).all(|(f, e)| (f - e).abs() < 0.01),
                 "round {round} {mode:?}: found {found:?}, expected {expected:?}"
             );
         }
@@ -672,6 +715,7 @@ fn a_search_that_runs_out_of_time_says_so() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -706,6 +750,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer {
             level: 50,
             attributes: AttributeBonus {
@@ -755,6 +800,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: wearer(310.0),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -807,6 +853,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: parse_slots("ring1, Head, legs").unwrap(),
@@ -855,6 +902,7 @@ fn a_locked_hand_keeps_its_weapon() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::OffHand],
@@ -931,6 +979,7 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -977,6 +1026,7 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Head],
@@ -1052,6 +1102,7 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer {
             level: 50,
             ..Wearer::unrestricted()
@@ -1107,6 +1158,7 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -1143,6 +1195,7 @@ fn a_worn_item_stays_when_nothing_is_better() {
             pool: &pool,
             resist: &resist,
             damage: &damage,
+            skills: &NO_SKILLS,
             wearer: Wearer {
                 level: 50,
                 attributes: AttributeBonus {
@@ -1201,6 +1254,7 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Feet],
@@ -1250,6 +1304,7 @@ fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
         pool: &pool,
         resist: &resist,
         damage: &damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -1285,6 +1340,7 @@ fn craft_problem<'a>(pool: &'a Pool, resist: &'a ResistGoal, damage: &'a DamageG
         pool,
         resist,
         damage,
+        skills: &NO_SKILLS,
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, pool),
         locked: Vec::new(),
@@ -1440,6 +1496,8 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
                     ("defensiveCold", next(40) as f32),
                     ("offensiveFireMin", next(6) as f32),
                     ("offensiveFireModifier", next(4) as f32 * 10.0),
+                    (STRIKE, (next(4) / 2) as f32),
+                    (FIRST_MASTERY, (next(5) / 4) as f32),
                 ],
             );
             // Some items hold a component already, some with a damage range.
@@ -1469,6 +1527,8 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
                         ("defensiveCold", next(20) as f32),
                         ("offensiveFireMin", next(8) as f32),
                         ("offensiveFireMax", next(16) as f32),
+                        (BOLT, (next(3) / 2 * 2) as f32),
+                        (STRIKE, (next(4) / 3) as f32),
                     ],
                 )
             })
@@ -1482,11 +1542,17 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
         };
         let resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
         let damage = fire_goal();
-        for mode in [Mode::ResistFirst, Mode::DamageFirst] {
+        let skills = skill_goal();
+        for mode in [Mode::ResistFirst, Mode::DamageFirst, Mode::SkillsFirst] {
             let problem = |pool| Problem {
                 pool,
                 resist: &resist,
                 damage: &damage,
+                skills: if mode == Mode::SkillsFirst {
+                    &skills
+                } else {
+                    &NO_SKILLS
+                },
                 wearer: Wearer::unrestricted(),
                 hands: Hands::of(None, pool),
                 locked: Vec::new(),
@@ -1516,6 +1582,75 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
                 (first.evaluation.damage - second.evaluation.damage).abs() < 0.01,
                 "round {round} {mode:?}"
             );
+            assert_eq!(
+                first.evaluation.skills, second.evaluation.skills,
+                "round {round} {mode:?}"
+            );
         }
     }
+}
+
+#[test]
+fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
+    // Strike has 12 points and room for 3 levels, Guard 1 point and room for 2.
+    let skills = skill_goal();
+    let pool = Pool {
+        items: vec![
+            // +2 Strike is worth 24, and beats everything else.
+            spare(make("Striker", ItemKind::Head, &[(STRIKE, 2.0)]), 0),
+            spare(make("Fire Hood", ItemKind::Head, &[("defensiveFire", 80.0)]), 1),
+            // With the head, +1 to the mastery fills Strike; the +3 of the
+            // other chest would be wasted on it, and Guard has room for 2.
+            spare(
+                make(
+                    "Tutor",
+                    ItemKind::Chest,
+                    &[(FIRST_MASTERY, 2.0), ("defensiveFire", 5.0)],
+                ),
+                2,
+            ),
+            spare(
+                make(
+                    "Brute",
+                    ItemKind::Chest,
+                    &[(STRIKE, 3.0), ("defensiveFire", 60.0)],
+                ),
+                3,
+            ),
+            // No skill at all: the second goal decides.
+            spare(make("Cold Boots", ItemKind::Feet, &[("defensiveCold", 10.0)]), 4),
+            spare(make("Fire Boots", ItemKind::Feet, &[("defensiveFire", 30.0)]), 5),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        skills: &skills,
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        mode: Mode::SkillsFirst,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    }
+    .solve();
+    assert!(solution.proven_optimal);
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Striker".to_string()),
+            (Slot::Chest, "Tutor".to_string()),
+            (Slot::Feet, "Fire Boots".to_string()),
+        ]
+    );
+    // Strike: 2 + 2 = 4, of which 3 count, times 12. Guard: 2 times 1.
+    assert_eq!(solution.evaluation.skills, 38.0);
+    assert_eq!(solution.evaluation.skill_levels, vec![4.0, 2.0, 0.0]);
 }

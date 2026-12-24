@@ -20,7 +20,8 @@ struct Cli {
     /// The character to equip; without it the characters found are listed
     character: Option<String>,
 
-    /// What comes first: resist (resistances, then damage) or damage (damage, then resistances)
+    /// What comes first: resist (resistances, then damage), damage (damage, then resistances)
+    /// or skills (levels of the character's skills, then resistances, then damage)
     #[arg(long, default_value = "resist")]
     mode: String,
 
