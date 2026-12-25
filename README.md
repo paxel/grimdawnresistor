@@ -198,7 +198,8 @@ the penalty of the difficulty.
 
 The window (`gdr`) and the terminal front end (`gdr --tui`) do the same, one character at a
 time: choose the character, set the options in the form, search. The form has a field for every
-option of the table above. The proposal then shows the same rows and details as the command
+option of the table above. Damage types, counted resistances, locked slots and mules are ticked
+in a menu instead of typed. The proposal then shows the same rows and details as the command
 line prints.
 
 - **Stop**: a running search can be stopped. The best set found so far is shown, marked as not
@@ -221,7 +222,8 @@ set in the form are written to the configuration file.
 |-------------------------|----------------------------------------------------|
 | `Tab`                   | switch between the form and the proposal           |
 | `Up`, `Down`            | move to another line or row                        |
-| `Enter`                 | edit a text; `Enter` again ends it                 |
+| `Enter`                 | edit a text, `Enter` again ends it; open a menu    |
+| space                   | tick a name in a menu; `Esc` closes the menu       |
 | `Left`, `Right`, space  | change a choice or a switch, or the character      |
 | `s`                     | search                                             |
 | `x`                     | stop the search                                    |

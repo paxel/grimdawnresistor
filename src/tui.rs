@@ -10,9 +10,9 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph};
 
-use crate::form::Kind;
+use crate::form::{Field, Kind};
 use crate::paths::{Environment, PathSettings};
 use crate::report::{Part, Row};
 use crate::session::{Entry, Session};
@@ -37,6 +37,8 @@ pub struct Tui {
     pub line: usize,
     /// True while a text of the form is typed into.
     pub editing: bool,
+    /// The chosen name in the open menu of a pick field, when one is open.
+    pub menu: Option<usize>,
     /// The chosen row of the proposal, the second set's after the main set's.
     pub row: usize,
     /// How far the proposal is scrolled.
@@ -54,6 +56,7 @@ impl Tui {
             pane: Pane::Form,
             line: 0,
             editing: false,
+            menu: None,
             row: 0,
             scroll: 0,
             height: 0,
@@ -85,6 +88,38 @@ impl Tui {
         }
     }
 
+    /// The pick field on the chosen line of the form, with the names its
+    /// menu offers.
+    fn pick(&self) -> Option<(&'static Field, Vec<String>)> {
+        match self.session.entries().get(self.line).copied()? {
+            Entry::Field(field) if matches!(field.kind, Kind::Pick(_)) => {
+                Some((field, self.session.choices(field)))
+            }
+            _ => None,
+        }
+    }
+
+    /// A key while a menu is open: move, tick, close.
+    fn menu_key(&mut self, code: KeyCode) {
+        let (Some(row), Some((field, names))) = (self.menu, self.pick()) else {
+            self.menu = None;
+            return;
+        };
+        match code {
+            KeyCode::Up => self.menu = Some(row.saturating_sub(1)),
+            KeyCode::Down => self.menu = Some((row + 1).min(names.len().saturating_sub(1))),
+            KeyCode::Home => self.menu = Some(0),
+            KeyCode::End => self.menu = Some(names.len().saturating_sub(1)),
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                if let Some(name) = names.get(row) {
+                    self.session.form.toggle(field.id, name);
+                }
+            }
+            KeyCode::Esc | KeyCode::Left | KeyCode::Tab | KeyCode::Char('q') => self.menu = None,
+            _ => {}
+        }
+    }
+
     /// Takes in what happened in the background. True when auto mode found
     /// a new outfit: time to beep.
     pub fn tick(&mut self) -> bool {
@@ -106,6 +141,10 @@ impl Tui {
         }
         if self.editing {
             self.type_key(key.code);
+            return;
+        }
+        if self.menu.is_some() {
+            self.menu_key(key.code);
             return;
         }
         match key.code {
@@ -173,6 +212,11 @@ impl Tui {
                         if let Some(now) = self.session.selected.filter(|_| count > 0) {
                             let next = if forward { now + 1 } else { now + count - 1 };
                             self.session.select(next % count);
+                        }
+                    }
+                    Entry::Field(field) if matches!(field.kind, Kind::Pick(_)) => {
+                        if code != KeyCode::Left && code != KeyCode::Delete {
+                            self.menu = Some(0);
                         }
                     }
                     Entry::Field(field) if field.kind == Kind::Text => {
@@ -260,6 +304,7 @@ impl Tui {
             Layout::horizontal([Constraint::Length(FORM_WIDTH), Constraint::Min(10)]).areas(body);
         self.draw_status(frame, status);
         self.draw_form(frame, form);
+        self.draw_menu(frame, form);
         self.draw_proposal(frame, proposal);
         frame.render_widget(Paragraph::new(self.keys()).dim(), keys);
     }
@@ -313,6 +358,36 @@ impl Tui {
             Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()).block(block),
             area,
         );
+    }
+
+    /// The open menu, over the form: every name with its tick mark.
+    fn draw_menu(&self, frame: &mut Frame, form: Rect) {
+        let (Some(row), Some((field, names))) = (self.menu, self.pick()) else {
+            return;
+        };
+        let picked = self.session.form.picked(field.id);
+        let height = (names.len() as u16 + 2).min(form.height);
+        let area = Rect {
+            x: form.x + 2,
+            y: form.y + (form.height - height) / 2,
+            width: form.width.saturating_sub(4),
+            height,
+        };
+        let inner = height.saturating_sub(2) as usize;
+        let skip = (row + 1).saturating_sub(inner);
+        let lines: Vec<Line> = names
+            .iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(n, name)| {
+                let on = picked.iter().any(|have| have.eq_ignore_ascii_case(name));
+                let line = Line::from(format!("[{}] {name}", if on { 'x' } else { ' ' }));
+                if n == row { line.reversed() } else { line }
+            })
+            .collect();
+        let block = Block::bordered().title(format!(" {} ", field.label));
+        frame.render_widget(Clear, area);
+        frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 
     fn draw_proposal(&mut self, frame: &mut Frame, area: Rect) {
@@ -375,6 +450,8 @@ impl Tui {
         };
         let pane = if self.editing {
             "type, Enter done".to_string()
+        } else if self.menu.is_some() {
+            "Up/Down name  Space tick  Esc close".to_string()
         } else {
             match self.pane {
                 Pane::Form => {

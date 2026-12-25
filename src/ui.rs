@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use egui::{Color32, RichText};
+use egui::containers::menu::{MenuButton, MenuConfig};
+use egui::{Color32, PopupCloseBehavior, RichText};
 
 use crate::form::{Field, Kind};
 use crate::paths::{Environment, PathSettings};
@@ -183,6 +184,29 @@ fn input(session: &mut Session, field: &'static Field, ui: &mut egui::Ui, label:
                 ui.text_edit_singleline(text)
                     .on_hover_text(field.hint)
                     .labelled_by(label);
+            }
+        }
+        Kind::Pick(_) => {
+            let picked = session.form.picked(field.id);
+            let shown = if picked.is_empty() {
+                "none".to_string()
+            } else {
+                picked.join(", ")
+            };
+            // The menu stays open while names are ticked.
+            let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+            let mut ticked = None;
+            let (button, _) = MenuButton::new(shown).config(stay).ui(ui, |ui| {
+                for name in session.choices(field) {
+                    let mut on = picked.iter().any(|have| have.eq_ignore_ascii_case(&name));
+                    if ui.checkbox(&mut on, name.as_str()).changed() {
+                        ticked = Some(name);
+                    }
+                }
+            });
+            button.on_hover_text(field.hint).labelled_by(label);
+            if let Some(name) = ticked {
+                session.form.toggle(field.id, &name);
             }
         }
         Kind::Flag => {

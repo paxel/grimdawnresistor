@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::form::{FIELDS, Field, Form, RuledOut};
+use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut};
 use crate::item::Slot;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::report::{self, Proposal};
@@ -225,6 +225,20 @@ impl Session {
         entries.push(Entry::GameDir);
         entries.push(Entry::SaveDir);
         entries
+    }
+
+    /// The names the menu of a pick field offers.
+    pub fn choices(&self, field: &Field) -> Vec<String> {
+        match field.kind {
+            Kind::Pick(List::Mules) => self
+                .characters
+                .iter()
+                .filter(|name| Some(name.as_str()) != self.character())
+                .cloned()
+                .collect(),
+            Kind::Pick(list) => list.names(),
+            _ => Vec::new(),
+        }
     }
 
     /// True once, when auto mode has found a new outfit: the front end

@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The front ends say when the savegames changed since the search ([gdr-1035](https://github.com/paxel/grimdawnresistor/issues/36)).
 - A running search can be stopped in the front ends; the best set found so far is shown as not proven ([gdr-1036](https://github.com/paxel/grimdawnresistor/issues/37)).
 - The window writes its menu entry and icon on Linux ([gdr-1037](https://github.com/paxel/grimdawnresistor/issues/38)).
+- Damage types, counted resistances, locked slots and mules are ticked in a menu in the front ends ([gdr-1040](https://github.com/paxel/grimdawnresistor/issues/41)).
 - An auto mode in the front ends that searches when the savegames change and beeps at a new outfit ([gdr-1038](https://github.com/paxel/grimdawnresistor/issues/39)).
 
 ### Changed

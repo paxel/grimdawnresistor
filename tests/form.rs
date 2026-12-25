@@ -90,7 +90,7 @@ fn every_field_reads_and_writes_its_own_part_of_the_form() {
                 assert!(form.text_mut(field.id).is_none());
                 *form.flag_mut(field.id).expect("a flag") = true;
             }
-            Kind::Text | Kind::Choice(_) => {
+            Kind::Text | Kind::Choice(_) | Kind::Pick(_) => {
                 assert!(form.flag_mut(field.id).is_none());
                 *form.text_mut(field.id).expect("a text") = format!("value {n}");
             }
@@ -100,7 +100,9 @@ fn every_field_reads_and_writes_its_own_part_of_the_form() {
     for (n, field) in FIELDS.iter().enumerate() {
         match field.kind {
             Kind::Flag => assert!(form.flag(field.id), "{}", field.label),
-            Kind::Text | Kind::Choice(_) => assert_eq!(form.text(field.id), format!("value {n}")),
+            Kind::Text | Kind::Choice(_) | Kind::Pick(_) => {
+                assert_eq!(form.text(field.id), format!("value {n}"));
+            }
         }
     }
     // And no option of the form is missing from the list.
@@ -142,4 +144,45 @@ fn what_makes_no_sense_is_said_in_words() {
         }),
         "name the mules or take all of them, not both"
     );
+}
+
+#[test]
+fn a_pick_field_keeps_the_ticked_names_as_a_list_the_options_understand() {
+    use grimdawnresistor::form::List;
+    let mut form = Form::default();
+    form.toggle(FieldId::Damage, "fire");
+    form.toggle(FieldId::Damage, "burn");
+    assert_eq!(form.damage, "fire,burn");
+    assert_eq!(form.picked(FieldId::Damage), ["fire", "burn"]);
+    assert_eq!(form.shown(field(FieldId::Damage)), "fire, burn");
+    // Ticking a name again takes it off, however it was written.
+    form.damage = "Fire , burn".to_string();
+    form.toggle(FieldId::Damage, "fire");
+    assert_eq!(form.damage, "burn");
+    form.toggle(FieldId::Lock, "ring1");
+    form.toggle(FieldId::Resistances, "stun");
+    form.toggle(FieldId::Mules, "Bank One");
+    form.toggle(FieldId::Mules, "Bank2");
+    assert_eq!(form.mules, "Bank One,Bank2");
+    // Every name a menu offers is one the options take.
+    for (id, list) in [
+        (FieldId::Damage, List::DamageTypes),
+        (FieldId::Resistances, List::Resistances),
+        (FieldId::Lock, List::Slots),
+    ] {
+        assert_eq!(field(id).kind, Kind::Pick(list));
+        for name in list.names() {
+            let mut one = Form {
+                damage: "fire".to_string(),
+                ..Form::default()
+            };
+            if id == FieldId::Damage {
+                one.damage.clear();
+            }
+            one.toggle(id, &name);
+            one.options("Hero")
+                .unwrap_or_else(|e| panic!("{id:?} {name}: {e}"));
+        }
+    }
+    form.options("Hero").unwrap();
 }

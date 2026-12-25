@@ -79,16 +79,33 @@ fn finish(tui: &mut Tui) {
     }
 }
 
+/// Opens the menu of a pick field, ticks a name and closes the menu.
+fn tick(tui: &mut Tui, label: &str, name: &str) {
+    go_to(tui, label);
+    press(tui, KeyCode::Enter);
+    assert!(tui.menu.is_some(), "{label} opens no menu");
+    let field = grimdawnresistor::form::FIELDS
+        .iter()
+        .find(|field| field.label == label)
+        .unwrap();
+    let at = tui
+        .session
+        .choices(field)
+        .iter()
+        .position(|have| have == name)
+        .unwrap_or_else(|| panic!("no {name} in the menu of {label}"));
+    for _ in 0..at {
+        press(tui, KeyCode::Down);
+    }
+    press(tui, KeyCode::Char(' '));
+    press(tui, KeyCode::Esc);
+    assert!(tui.menu.is_none());
+}
+
 /// Fills in what the fixture needs and searches.
 fn search(tui: &mut Tui) {
-    go_to(tui, "Damage types");
-    press(tui, KeyCode::Enter);
-    type_text(tui, "fire");
-    press(tui, KeyCode::Enter);
-    go_to(tui, "Counted resistances");
-    press(tui, KeyCode::Enter);
-    type_text(tui, "fire");
-    press(tui, KeyCode::Enter);
+    tick(tui, "Damage types", "fire");
+    tick(tui, "Counted resistances", "fire");
     press(tui, KeyCode::Char('s'));
     finish(tui);
 }
@@ -101,6 +118,7 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
         "Character",
         "Mode",
         "Damage types",
+        "Resistance goal",
         "Difficulty",
         "Target",
         "Overcap",
@@ -243,4 +261,40 @@ fn a_message_and_the_changed_saves_show_in_the_status_lines() {
         text.contains("The savegames changed since this search."),
         "{text}"
     );
+}
+
+#[test]
+fn known_names_are_ticked_in_a_menu() {
+    let mut tui = tui("tui-menu");
+    go_to(&mut tui, "Damage types");
+    press(&mut tui, KeyCode::Enter);
+    let text = screen(&mut tui);
+    assert!(text.contains("[ ] elemental"), "{text}");
+    assert!(text.contains("[ ] vitality-decay"), "{text}");
+    // Letters do nothing in a menu, and q closes it instead of quitting.
+    press(&mut tui, KeyCode::Char('s'));
+    assert!(tui.session.searching().is_none());
+    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Char(' '));
+    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Enter);
+    assert_eq!(tui.session.form.damage, "physical,pierce");
+    let text = screen(&mut tui);
+    assert!(text.contains("[x] physical"), "{text}");
+    assert!(text.contains("[x] pierce"), "{text}");
+    // Ticking again takes the name off.
+    press(&mut tui, KeyCode::Enter);
+    assert_eq!(tui.session.form.damage, "physical");
+    press(&mut tui, KeyCode::Char('q'));
+    assert!(tui.menu.is_none());
+    assert!(!tui.quit);
+    assert!(chosen_line(&mut tui).starts_with("Damage types         physical"));
+
+    // The mules are the other characters; slots and resistances have menus too.
+    tick(&mut tui, "Mules", "Second Hero");
+    assert_eq!(tui.session.form.mules, "Second Hero");
+    tick(&mut tui, "Locked slots", "ring1");
+    assert_eq!(tui.session.form.lock, "ring1");
+    tick(&mut tui, "Counted resistances", "stun");
+    assert_eq!(tui.session.form.resistances, "stun");
 }

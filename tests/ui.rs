@@ -57,6 +57,7 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
         "Character",
         "Mode",
         "Damage types",
+        "Resistance goal",
         "Difficulty",
         "Target",
         "Overcap",
@@ -133,4 +134,22 @@ fn a_message_and_changed_saves_are_shown() {
     harness.state_mut().saves_changed = true;
     harness.run_steps(2);
     harness.get_by_label("The savegames changed since this search. Search again to take them in.");
+}
+
+#[test]
+fn known_names_are_ticked_in_a_menu() {
+    let mut harness = window("ui-menu");
+    harness.state_mut().form.damage = String::new();
+    harness.run_steps(2);
+    // The button of a pick field is named after the field.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Damage types")
+        .click();
+    harness.run_steps(3);
+    click(&mut harness, "burn", 0);
+    click(&mut harness, "cold", 0);
+    assert_eq!(harness.state().form.damage, "burn,cold");
+    // The menu is still open: ticking again takes the name off.
+    click(&mut harness, "burn", 0);
+    assert_eq!(harness.state().form.damage, "cold");
 }

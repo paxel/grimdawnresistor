@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::damage::{Profile, parse_types};
+use crate::damage::{DamageType, Profile, parse_types};
+use crate::item::Slot;
 use crate::optimize::{Mode, WeaponSetup, parse_slots};
 use crate::pool::Mules;
 use crate::report::{DEFAULT_TIME_LIMIT, Options};
-use crate::resist::{Difficulty, Prefer, ResistGoal, parse_base, parse_list};
+use crate::resist::{Difficulty, Prefer, ResistGoal, Resistance, parse_base, parse_list};
 use crate::save::ItemKey;
 use crate::{Error, Result};
 
@@ -215,6 +216,35 @@ pub enum Kind {
     Choice(&'static [(&'static str, &'static str)]),
     /// On or off.
     Flag,
+    /// Any number of the names of a known list, kept as text with commas
+    /// between them; the front ends offer the names in a menu.
+    Pick(List),
+}
+
+/// A list of names a field picks from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    DamageTypes,
+    Resistances,
+    Slots,
+    /// The other characters; only the session knows them.
+    Mules,
+}
+
+impl List {
+    /// The names of the list, as far as they are the same for everybody.
+    pub fn names(self) -> Vec<String> {
+        match self {
+            Self::DamageTypes => ["elemental"]
+                .into_iter()
+                .chain(DamageType::ALL.iter().map(|kind| kind.name()))
+                .map(str::to_string)
+                .collect(),
+            Self::Resistances => Resistance::ALL.iter().map(|r| r.name().to_string()).collect(),
+            Self::Slots => Slot::ALL.iter().map(|slot| slot.name().to_string()).collect(),
+            Self::Mules => Vec::new(),
+        }
+    }
 }
 
 /// One field of the form as the front ends show it.
@@ -256,8 +286,8 @@ pub const FIELDS: [Field; 19] = [
     Field {
         id: FieldId::Damage,
         label: "Damage types",
-        hint: "fire,burn or elemental or pets; empty: from the profile",
-        kind: Kind::Text,
+        hint: "the damage types of the build; none: those of the profile",
+        kind: Kind::Pick(List::DamageTypes),
     },
     Field {
         id: FieldId::ResistGoal,
@@ -292,8 +322,8 @@ pub const FIELDS: [Field; 19] = [
     Field {
         id: FieldId::Resistances,
         label: "Counted resistances",
-        hint: "e.g. fire,cold,stun; empty: the nine damage resistances",
-        kind: Kind::Text,
+        hint: "the resistances that count; none: the nine damage resistances",
+        kind: Kind::Pick(List::Resistances),
     },
     Field {
         id: FieldId::Weapons,
@@ -316,8 +346,8 @@ pub const FIELDS: [Field; 19] = [
     Field {
         id: FieldId::Mules,
         label: "Mules",
-        hint: "other characters whose worn items may be taken, e.g. Bank One, Bank2",
-        kind: Kind::Text,
+        hint: "other characters whose worn items may be taken",
+        kind: Kind::Pick(List::Mules),
     },
     Field {
         id: FieldId::MulesAll,
@@ -328,8 +358,8 @@ pub const FIELDS: [Field; 19] = [
     Field {
         id: FieldId::Lock,
         label: "Locked slots",
-        hint: "slots that keep their item, e.g. ring1,relic",
-        kind: Kind::Text,
+        hint: "slots that keep their item",
+        kind: Kind::Pick(List::Slots),
     },
     Field {
         id: FieldId::ReplaceComponents,
@@ -430,11 +460,36 @@ impl Form {
         }
     }
 
+    /// The names a pick field holds.
+    pub fn picked(&self, id: FieldId) -> Vec<String> {
+        self.text(id)
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Adds a name to a pick field, or takes it off when it is there.
+    pub fn toggle(&mut self, id: FieldId, name: &str) {
+        let mut picked = self.picked(id);
+        match picked.iter().position(|have| have.eq_ignore_ascii_case(name)) {
+            Some(at) => {
+                picked.remove(at);
+            }
+            None => picked.push(name.to_string()),
+        }
+        if let Some(text) = self.text_mut(id) {
+            *text = picked.join(",");
+        }
+    }
+
     /// The words a field shows for what it holds: the label of a choice,
     /// `yes` or `no` for a flag, the text itself otherwise.
     pub fn shown(&self, field: &Field) -> String {
         match field.kind {
             Kind::Text => self.text(field.id).to_string(),
+            Kind::Pick(_) => self.picked(field.id).join(", "),
             Kind::Flag => if self.flag(field.id) { "yes" } else { "no" }.to_string(),
             Kind::Choice(values) => {
                 let now = self.text(field.id).trim();
@@ -450,7 +505,7 @@ impl Form {
     /// Moves a choice to its next value, or the one before; switches a flag.
     pub fn step(&mut self, field: &Field, forward: bool) {
         match field.kind {
-            Kind::Text => {}
+            Kind::Text | Kind::Pick(_) => {}
             Kind::Flag => {
                 if let Some(flag) = self.flag_mut(field.id) {
                     *flag = !*flag;
