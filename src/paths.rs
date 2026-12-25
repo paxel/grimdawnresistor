@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
@@ -63,6 +63,13 @@ impl Environment {
         }
     }
 
+    /// The file with what the front ends remember for each character.
+    pub fn characters_file(&self) -> Option<PathBuf> {
+        self.config_dir
+            .as_ref()
+            .map(|dir| dir.join("gdr").join("characters.toml"))
+    }
+
     /// The configuration file of this tool.
     pub fn config_file(&self) -> Option<PathBuf> {
         self.config_dir
@@ -72,12 +79,14 @@ impl Environment {
 }
 
 /// Paths the user gave, as options or in the configuration file.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PathSettings {
     /// The game installation, the folder that holds `database` and `resources`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub game_dir: Option<PathBuf>,
     /// The savegame folder, the one that holds `main` and `transfer.gst`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub save_dir: Option<PathBuf>,
 }
 
@@ -90,6 +99,16 @@ impl PathSettings {
             Err(e) => return Err(Error::io(file, e)),
         };
         toml::from_str(&content).map_err(|e| Error::format(file.display().to_string(), e.to_string()))
+    }
+
+    /// Writes the configuration file, with its folder when that is missing.
+    pub fn save(&self, file: &Path) -> Result<()> {
+        let content =
+            toml::to_string(self).map_err(|e| Error::format(file.display().to_string(), e.to_string()))?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        }
+        std::fs::write(file, content).map_err(|e| Error::io(file, e))
     }
 
     /// These settings, filled up from `fallback` where they say nothing.
@@ -162,6 +181,22 @@ impl GamePaths {
             }
         }
         files
+    }
+
+    /// When the savegames were last written: the newest change of a
+    /// character file or of a file in the savegame folder itself.
+    pub fn saves_changed_at(&self) -> Option<SystemTime> {
+        let top = std::fs::read_dir(&self.save_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file());
+        self.character_files()
+            .into_iter()
+            .chain(top)
+            .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
+            .max()
     }
 
     /// The savegame files of all characters, sorted by path.

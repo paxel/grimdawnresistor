@@ -18,6 +18,7 @@ pub mod recipes;
 pub mod report;
 pub mod resist;
 pub mod save;
+pub mod settings;
 pub mod skills;
 pub mod stash;
 pub mod tough;
