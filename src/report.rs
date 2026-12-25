@@ -1,7 +1,7 @@
 //! One run of the tool: read everything, search, and say what to move.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::character::Character;
@@ -93,6 +93,8 @@ pub struct Proposal {
     pub second: Option<Part>,
     /// False when a search ended before its result was proven.
     pub proven: bool,
+    /// True when the search was stopped from outside.
+    pub stopped: bool,
 }
 
 impl Part {
@@ -224,9 +226,11 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     let second = options
         .second_set
         .map(|mode| problem.second_set(&solution, mode, options.second_weapons));
+    let stopped = stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
     let main = render(
         &hero,
         options,
+        stopped,
         &pool,
         &skills,
         problem.wearer.points,
@@ -235,10 +239,15 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     );
     let proven = solution.proven_optimal && second.as_ref().is_none_or(|s| s.solution.proven_optimal);
     let second = match (&second, options.second_set) {
-        (Some(second), Some(mode)) => Some(second_report(options, mode, &pool, second)),
+        (Some(second), Some(mode)) => Some(second_report(options, mode, stopped, &pool, second)),
         _ => None,
     };
-    Ok(Proposal { main, second, proven })
+    Ok(Proposal {
+        main,
+        second,
+        proven,
+        stopped,
+    })
 }
 
 /// A table with left-aligned columns, two spaces apart.
@@ -275,9 +284,11 @@ fn number(value: f32) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render(
     hero: &Character,
     options: &Options,
+    stopped: bool,
     pool: &Pool,
     skills: &SkillGoal,
     points: Option<Points>,
@@ -404,6 +415,8 @@ fn render(
         );
     } else if solution.proven_optimal {
         out.push_str("No better set exists among these items.\n");
+    } else if stopped {
+        out.push_str("Not proven optimal: the search was stopped; this is the best set found so far.\n");
     } else {
         out.push_str(&format!(
             "Not proven optimal: the search hit the time limit of {} seconds; this is the best set found so far.\n",
@@ -518,7 +531,7 @@ fn component_rows(pool: &Pool, solution: &Solution, slots: &[Slot]) -> String {
 }
 
 /// What to put into the hands of the weapon set that is not in use.
-fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet) -> Part {
+fn second_report(options: &Options, mode: Mode, stopped: bool, pool: &Pool, second: &SecondSet) -> Part {
     let target = limit_text(options);
     const HANDS: [Slot; 2] = [Slot::MainHand, Slot::OffHand];
     let now: BTreeMap<Slot, usize> = pool
@@ -553,7 +566,9 @@ fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet)
         number(before),
         number(after)
     ));
-    if !solution.proven_optimal {
+    if !solution.proven_optimal && stopped {
+        out.push_str("Not proven optimal: the search for the second set was stopped.\n");
+    } else if !solution.proven_optimal {
         out.push_str(&format!(
             "Not proven optimal: the search for the second set hit the time limit of {} seconds.\n",
             options.time_limit.as_secs()

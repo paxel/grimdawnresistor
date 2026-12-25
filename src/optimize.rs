@@ -976,6 +976,12 @@ impl<'a> Problem<'a> {
             ..Run::default()
         };
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
+        // The components as the search put them in, by item.
+        let searched: BTreeMap<usize, usize> = found
+            .components
+            .iter()
+            .filter_map(|(slot, number)| Some((*found.slots.get(slot)?, *number)))
+            .collect();
         let mut slots = found.slots;
         keep_worn_in_place(self.pool, &groups, &mut slots);
         self.keep_equal_worn(&worn, without, &mut slots);
@@ -984,7 +990,12 @@ impl<'a> Problem<'a> {
         // that brings nothing.
         let components = match self.assign(&slots, without) {
             Some(assigned) => self.without_idle(&slots, assigned.components),
-            None => BTreeMap::new(),
+            // Out of time, or stopped: the components the search itself
+            // found stay with their items.
+            None => slots
+                .iter()
+                .filter_map(|(slot, index)| Some((*slot, *searched.get(index)?)))
+                .collect(),
         };
         let chosen: Vec<usize> = slots.values().copied().collect();
         let socketed = self.socketed(&slots, &components);

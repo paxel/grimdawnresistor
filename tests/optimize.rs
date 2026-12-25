@@ -2656,6 +2656,10 @@ fn a_stopped_search_gives_a_set_that_can_be_worn_and_is_not_proven() {
         Resistance::Pierce,
     ]);
     let damage = fire_goal();
+    let mut pool = pool;
+    // A strong stone for every helm: the stopped search must not lose it.
+    pool.components
+        .push(loose("Stone", &["head"], 12, &[("offensiveFireModifier", 500.0)]));
     let stop = std::sync::atomic::AtomicBool::new(true);
     let problem = Problem {
         stop: Some(&stop),
@@ -2673,6 +2677,12 @@ fn a_stopped_search_gives_a_set_that_can_be_worn_and_is_not_proven() {
     assert!(solution.slots.len() >= 10, "{:?}", solution.slots);
     let chosen: Vec<usize> = solution.slots.values().copied().collect();
     assert!(problem.wearable(&chosen));
+    assert_eq!(
+        solution.components.get(&Slot::Head),
+        Some(&0),
+        "{:?}",
+        solution.components
+    );
     // The second set honours the stop as well.
     let second = problem.second_set(&solution, Mode::Tank, Some(WeaponSetup::Shield));
     assert!(
