@@ -173,3 +173,276 @@ impl Form {
         })
     }
 }
+
+/// The fields of the form, for the front ends to list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldId {
+    Mode,
+    Damage,
+    Profile,
+    Difficulty,
+    BaseResist,
+    Overcap,
+    Target,
+    Resistances,
+    Weapons,
+    SecondSet,
+    SecondWeapons,
+    Mules,
+    MulesAll,
+    Lock,
+    ReplaceComponents,
+    Respec,
+    TimeLimit,
+}
+
+/// How a field is filled in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Free text.
+    Text,
+    /// One of these values, each with the words it is shown as.
+    Choice(&'static [(&'static str, &'static str)]),
+    /// On or off.
+    Flag,
+}
+
+/// One field of the form as the front ends show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    pub id: FieldId,
+    pub label: &'static str,
+    /// What to type, in a few words.
+    pub hint: &'static str,
+    pub kind: Kind,
+}
+
+const MODES: &[(&str, &str)] = &[("damage", "damage"), ("skills", "skills"), ("tank", "tank")];
+const DIFFICULTIES: &[(&str, &str)] = &[("normal", "normal"), ("elite", "elite"), ("ultimate", "ultimate")];
+const SETUPS: &[(&str, &str)] = &[
+    ("", "as held"),
+    ("shield", "shield"),
+    ("offhand", "offhand"),
+    ("two-hand", "two-hand"),
+    ("dual", "dual"),
+];
+const SECOND_MODES: &[(&str, &str)] = &[
+    ("", "off"),
+    ("damage", "damage"),
+    ("skills", "skills"),
+    ("tank", "tank"),
+];
+
+/// Every field, in the order the front ends show them.
+pub const FIELDS: [Field; 17] = [
+    Field {
+        id: FieldId::Mode,
+        label: "Mode",
+        hint: "what comes after the resistances",
+        kind: Kind::Choice(MODES),
+    },
+    Field {
+        id: FieldId::Damage,
+        label: "Damage types",
+        hint: "fire,burn or elemental or pets; empty: from the profile",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::Difficulty,
+        label: "Difficulty",
+        hint: "the resistance penalty that applies",
+        kind: Kind::Choice(DIFFICULTIES),
+    },
+    Field {
+        id: FieldId::Target,
+        label: "Target",
+        hint: "value that is enough for every resistance, e.g. 70; empty: the cap",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::Overcap,
+        label: "Overcap",
+        hint: "points above the cap that still count",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::BaseResist,
+        label: "Base resistances",
+        hint: "from skills and devotions, e.g. fire=20,cold=15",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::Resistances,
+        label: "Counted resistances",
+        hint: "e.g. fire,cold,stun; empty: the nine damage resistances",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::Weapons,
+        label: "Weapons",
+        hint: "the weapon setup of the set in hand",
+        kind: Kind::Choice(SETUPS),
+    },
+    Field {
+        id: FieldId::SecondSet,
+        label: "Second set",
+        hint: "also propose the other weapon set, by this mode",
+        kind: Kind::Choice(SECOND_MODES),
+    },
+    Field {
+        id: FieldId::SecondWeapons,
+        label: "Second weapons",
+        hint: "the weapon setup of the second set",
+        kind: Kind::Choice(SETUPS),
+    },
+    Field {
+        id: FieldId::Mules,
+        label: "Mules",
+        hint: "other characters whose worn items may be taken, e.g. Bank One, Bank2",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::MulesAll,
+        label: "All mules",
+        hint: "what every other character wears may be taken",
+        kind: Kind::Flag,
+    },
+    Field {
+        id: FieldId::Lock,
+        label: "Locked slots",
+        hint: "slots that keep their item, e.g. ring1,relic",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::ReplaceComponents,
+        label: "Replace components",
+        hint: "a loose component may replace an inserted one; the old one is lost",
+        kind: Kind::Flag,
+    },
+    Field {
+        id: FieldId::Respec,
+        label: "Respec",
+        hint: "the set may ask for attribute points to be moved",
+        kind: Kind::Flag,
+    },
+    Field {
+        id: FieldId::TimeLimit,
+        label: "Time limit",
+        hint: "seconds the search may take",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::Profile,
+        label: "Profile file",
+        hint: "a file with damage types and weights; empty: built in",
+        kind: Kind::Text,
+    },
+];
+
+impl Form {
+    /// The text of a field; a flag has none.
+    pub fn text(&self, id: FieldId) -> &str {
+        match id {
+            FieldId::Mode => &self.mode,
+            FieldId::Damage => &self.damage,
+            FieldId::Profile => &self.profile,
+            FieldId::Difficulty => &self.difficulty,
+            FieldId::BaseResist => &self.base_resist,
+            FieldId::Overcap => &self.overcap,
+            FieldId::Target => &self.target,
+            FieldId::Resistances => &self.resistances,
+            FieldId::Weapons => &self.weapons,
+            FieldId::SecondSet => &self.second_set,
+            FieldId::SecondWeapons => &self.second_weapons,
+            FieldId::Mules => &self.mules,
+            FieldId::Lock => &self.lock,
+            FieldId::TimeLimit => &self.time_limit,
+            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec => "",
+        }
+    }
+
+    /// The text of a field, to write into; a flag has none.
+    pub fn text_mut(&mut self, id: FieldId) -> Option<&mut String> {
+        Some(match id {
+            FieldId::Mode => &mut self.mode,
+            FieldId::Damage => &mut self.damage,
+            FieldId::Profile => &mut self.profile,
+            FieldId::Difficulty => &mut self.difficulty,
+            FieldId::BaseResist => &mut self.base_resist,
+            FieldId::Overcap => &mut self.overcap,
+            FieldId::Target => &mut self.target,
+            FieldId::Resistances => &mut self.resistances,
+            FieldId::Weapons => &mut self.weapons,
+            FieldId::SecondSet => &mut self.second_set,
+            FieldId::SecondWeapons => &mut self.second_weapons,
+            FieldId::Mules => &mut self.mules,
+            FieldId::Lock => &mut self.lock,
+            FieldId::TimeLimit => &mut self.time_limit,
+            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec => return None,
+        })
+    }
+
+    /// A flag of the form, to switch; a text field has none.
+    pub fn flag_mut(&mut self, id: FieldId) -> Option<&mut bool> {
+        match id {
+            FieldId::MulesAll => Some(&mut self.mules_all),
+            FieldId::ReplaceComponents => Some(&mut self.replace_components),
+            FieldId::Respec => Some(&mut self.respec),
+            _ => None,
+        }
+    }
+
+    /// Whether a flag is on; false for a text field.
+    pub fn flag(&self, id: FieldId) -> bool {
+        match id {
+            FieldId::MulesAll => self.mules_all,
+            FieldId::ReplaceComponents => self.replace_components,
+            FieldId::Respec => self.respec,
+            _ => false,
+        }
+    }
+
+    /// The words a field shows for what it holds: the label of a choice,
+    /// `yes` or `no` for a flag, the text itself otherwise.
+    pub fn shown(&self, field: &Field) -> String {
+        match field.kind {
+            Kind::Text => self.text(field.id).to_string(),
+            Kind::Flag => if self.flag(field.id) { "yes" } else { "no" }.to_string(),
+            Kind::Choice(values) => {
+                let now = self.text(field.id).trim();
+                values
+                    .iter()
+                    .find(|(value, _)| value.eq_ignore_ascii_case(now))
+                    .map_or(now, |(_, label)| label)
+                    .to_string()
+            }
+        }
+    }
+
+    /// Moves a choice to its next value, or the one before; switches a flag.
+    pub fn step(&mut self, field: &Field, forward: bool) {
+        match field.kind {
+            Kind::Text => {}
+            Kind::Flag => {
+                if let Some(flag) = self.flag_mut(field.id) {
+                    *flag = !*flag;
+                }
+            }
+            Kind::Choice(values) => {
+                let now = self.text(field.id).trim().to_string();
+                let at = values
+                    .iter()
+                    .position(|(value, _)| value.eq_ignore_ascii_case(&now))
+                    .unwrap_or(0);
+                let next = if forward {
+                    (at + 1) % values.len()
+                } else {
+                    (at + values.len() - 1) % values.len()
+                };
+                if let (Some(text), Some((value, _))) = (self.text_mut(field.id), values.get(next)) {
+                    *text = (*value).to_string();
+                }
+            }
+        }
+    }
+}
