@@ -1068,8 +1068,11 @@ impl<'a> Problem<'a> {
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
         // The tidying has what the search left of its time and a quarter
         // on top: each of its checks is a search for the best components.
-        let without = &Without {
-            until: Some(started + self.time_limit + self.time_limit / 4),
+        // The last of them fills the sockets of the set as it then stands,
+        // and half of that quarter is kept for it.
+        let last = started + self.time_limit + self.time_limit / 4;
+        let tidy = &Without {
+            until: Some(last - self.time_limit / 8),
             ..without.clone()
         };
         // The components as the search put them in, by item.
@@ -1080,18 +1083,37 @@ impl<'a> Problem<'a> {
             .collect();
         let mut slots = found.slots;
         keep_worn_in_place(self.pool, &groups, &mut slots);
-        self.keep_equal_worn(&worn, without, &mut slots);
-        self.prefer_owned(without, &mut slots);
+        self.keep_equal_worn(&worn, tidy, &mut slots);
+        self.prefer_owned(tidy, &mut slots);
+        let without = &Without {
+            until: Some(last),
+            ..without.clone()
+        };
+        // What the search itself put into the items that stayed.
+        let kept: BTreeMap<Slot, usize> = slots
+            .iter()
+            .filter_map(|(slot, index)| Some((*slot, *searched.get(index)?)))
+            .collect();
+        let chosen: Vec<usize> = slots.values().copied().collect();
+        let score = |components: &BTreeMap<Slot, usize>| {
+            let socketed = self.socketed(&slots, components);
+            self.wearable_with(&chosen, &socketed)
+                .then(|| self.ordered(&self.rate(&chosen, &socketed)))
+        };
         // The sockets of the set as it stands now, without any component
         // that brings nothing.
         let components = match self.assign(&slots, without) {
+            // Out of time before the best was sure: what the search had
+            // found stays when it is the better of the two.
+            Some(assigned) if assigned.timed_out => match (score(&assigned.components), score(&kept)) {
+                (Some(new), Some(old)) if better(old, new) => kept,
+                (None, Some(_)) => kept,
+                _ => self.without_idle(&slots, assigned.components),
+            },
             Some(assigned) => self.without_idle(&slots, assigned.components),
             // Out of time, or stopped: the components the search itself
             // found stay with their items.
-            None => slots
-                .iter()
-                .filter_map(|(slot, index)| Some((*slot, *searched.get(index)?)))
-                .collect(),
+            None => kept,
         };
         let chosen: Vec<usize> = slots.values().copied().collect();
         let socketed = self.socketed(&slots, &components);

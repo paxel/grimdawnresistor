@@ -708,43 +708,60 @@ fn a_recipe_every_smith_knows_counts_and_a_missing_ingredient_is_made_first() {
     );
     let data = open(&g);
 
-    // One silver lies there, two are made from four ore.
-    let materials = Materials::parse(
-        &common::materials_bytes(&[(silver.as_str(), 1), (scrap.as_str(), 100), (ore.as_str(), 30)]),
-        "test",
-    )
-    .unwrap();
     // The steel recipe is learned as well: it counts once.
     let recipes = Recipes::parse(&common::recipes_bytes(&[&steel_formula]), "test").unwrap();
-    let mut pool = Pool::build(
-        &data,
-        &[parse(&character("Hero"))],
-        &SharedStash::default(),
-        "Hero",
-    )
-    .unwrap();
-    pool.add_materials(&data, &materials).unwrap();
-    pool.add_recipes(&data, &recipes).unwrap();
+    let crafted = |ore_stored: u32| {
+        let materials = Materials::parse(
+            &common::materials_bytes(&[
+                (silver.as_str(), 1),
+                (scrap.as_str(), 100),
+                (ore.as_str(), ore_stored),
+            ]),
+            "test",
+        )
+        .unwrap();
+        let mut pool = Pool::build(
+            &data,
+            &[parse(&character("Hero"))],
+            &SharedStash::default(),
+            "Hero",
+        )
+        .unwrap();
+        pool.add_materials(&data, &materials).unwrap();
+        pool.add_recipes(&data, &recipes).unwrap();
+        pool.components
+            .into_iter()
+            .filter(|c| matches!(c.location, Location::Craft { .. }))
+            .collect::<Vec<_>>()
+    };
 
-    let crafted: Vec<_> = pool
-        .components
-        .iter()
-        .filter(|c| matches!(c.location, Location::Craft { .. }))
-        .collect();
-    let names: Vec<&str> = crafted.iter().map(|c| c.component.name.as_str()).collect();
+    // Little ore: the one silver that lies there is taken, two are made
+    // from four ore, and that is enough for one steel.
+    let few = crafted(5);
+    let names: Vec<&str> = few.iter().map(|c| c.component.name.as_str()).collect();
     assert_eq!(names, ["Blessed Steel", "Silver"]);
-    let steel = crafted[0];
-    assert_eq!(steel.count, 1);
+    assert_eq!(few[0].count, 1);
     assert_eq!(
-        steel.needs,
+        few[0].needs,
         vec![(scrap.clone(), 3), (silver.clone(), 1), (ore.clone(), 4)]
     );
     assert_eq!(
-        steel.location.to_string(),
+        few[0].location.to_string(),
         "craft 2 Silver from 4 Ore, then craft from 3 Scrap, 3 Silver, 1700 iron"
     );
-    assert_eq!(crafted[1].count, 15);
-    assert_eq!(crafted[1].location.to_string(), "craft from 2 Ore, 100 iron");
+    assert_eq!(few[1].count, 2);
+    assert_eq!(few[1].location.to_string(), "craft from 2 Ore, 100 iron");
+
+    // Plenty of ore: all the silver is made, which gives five steel and
+    // not the one that the stored silver would end at.
+    let plenty = crafted(30);
+    assert_eq!(plenty[0].count, 5);
+    assert_eq!(plenty[0].needs, vec![(scrap.clone(), 3), (ore.clone(), 6)]);
+    assert_eq!(
+        plenty[0].location.to_string(),
+        "craft 3 Silver from 6 Ore, then craft from 3 Scrap, 3 Silver, 1800 iron"
+    );
+    assert_eq!(plenty[1].count, 15);
 }
 
 /// A set of two pieces whose record carries `fields`; returns the bonus per number of pieces.

@@ -174,6 +174,8 @@ struct Plan {
     takes: Vec<(String, u32)>,
     steps: Vec<CraftStep>,
     cost: u32,
+    /// True when ingredients with a recipe are made and not taken.
+    make: bool,
 }
 
 /// No chain of crafts is longer than this.
@@ -181,12 +183,20 @@ const LONGEST_CHAIN: usize = 5;
 
 impl Plan {
     /// The plan for one piece of `recipe` with all of `stock` at hand;
-    /// `None` when an ingredient is neither there nor can be made.
-    fn of(recipe: &Recipe, book: &BTreeMap<&str, &Recipe>, stock: &BTreeMap<String, u32>) -> Option<Self> {
+    /// `None` when an ingredient is neither there nor can be made. With
+    /// `make` every ingredient that has a recipe is made, even when some
+    /// of it lies there.
+    fn of(
+        recipe: &Recipe,
+        book: &BTreeMap<&str, &Recipe>,
+        stock: &BTreeMap<String, u32>,
+        make: bool,
+    ) -> Option<Self> {
         let mut plan = Plan {
             takes: Vec::new(),
             steps: Vec::new(),
             cost: recipe.cost,
+            make,
         };
         let mut left = stock.clone();
         let mut chain = vec![recipe.result.as_str()];
@@ -206,7 +216,9 @@ impl Plan {
     ) -> bool {
         for ingredient in &recipe.ingredients {
             let wanted = ingredient.count.saturating_mul(pieces);
-            let stored = left.get_mut(&ingredient.record);
+            let stored = left
+                .get_mut(&ingredient.record)
+                .filter(|_| !(self.make && book.contains_key(ingredient.record.as_str())));
             let taken = stored.as_ref().map_or(0, |stored| wanted.min(**stored));
             if let Some(stored) = stored {
                 *stored -= taken;
@@ -483,16 +495,28 @@ impl Pool {
             book.entry(recipe.result.as_str()).or_insert(recipe);
         }
         for recipe in &known {
-            let Some(plan) = Plan::of(recipe, &book, &self.stock) else {
+            // How often the materials are enough for this recipe alone.
+            let times = |plan: &Plan| {
+                plan.takes
+                    .iter()
+                    .map(|(record, count)| self.stock.get(record).copied().unwrap_or(0) / (*count).max(1))
+                    .min()
+                    .unwrap_or(0)
+            };
+            // An ingredient that lies there is taken, or it is made all the
+            // same: the few that lie there would end the crafting after one
+            // piece. The way that gives more pieces is the one proposed.
+            let plans = [false, true].map(|make| Plan::of(recipe, &book, &self.stock, make));
+            let Some(plan) = plans.into_iter().flatten().reduce(|stored, made| {
+                if times(&made) > times(&stored) {
+                    made
+                } else {
+                    stored
+                }
+            }) else {
                 continue;
             };
-            // How often the materials are enough for this recipe alone.
-            let times = plan
-                .takes
-                .iter()
-                .map(|(record, count)| self.stock.get(record).copied().unwrap_or(0) / (*count).max(1))
-                .min()
-                .unwrap_or(0);
+            let times = times(&plan);
             if times == 0 {
                 continue;
             }
