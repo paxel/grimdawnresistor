@@ -629,6 +629,7 @@ fn the_search_finds_what_trying_everything_finds() {
                 step: [10.0; 3],
                 spent: [5, 0, 0],
                 unspent: 2,
+                floor: [0.0; 3],
             }),
         };
         let damage = fire_goal();
@@ -1990,6 +1991,7 @@ fn pointed(unspent: u32, respec: bool) -> Wearer {
             step: [8.0; 3],
             spent: [10, 0, 5],
             unspent,
+            floor: [0.0; 3],
         }),
     }
 }
@@ -2123,4 +2125,72 @@ fn the_points_must_cover_every_item_of_the_set_together() {
     let again = respec_problem(&pool, &resist, &damage, after).solve();
     assert_eq!(again.slots, solution.slots);
     assert_eq!(again.points, None);
+}
+
+#[test]
+fn an_owned_item_that_needs_points_does_not_replace_an_equal_crafted_one() {
+    let mut owned = make("Stash Helm", ItemKind::Head, &[("defensiveFire", 30.0)]);
+    owned.requirements.attributes = [160.0, 0.0, 0.0];
+    let pool = Pool {
+        items: vec![
+            crafted(
+                make("Made Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+                &[("scrap", 1)],
+            ),
+            spare(owned, 0),
+        ],
+        unknown: 0,
+        stock: [("scrap".to_string(), 9)].into_iter().collect(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = respec_problem(&pool, &resist, &damage, pointed(0, true)).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Made Helm".to_string())]
+    );
+    assert_eq!(solution.points, None);
+}
+
+#[test]
+fn points_that_items_outside_the_set_need_stay_where_they_are() {
+    let mut heavy = make("Heavy Helm", ItemKind::Head, &[("defensiveFire", 40.0)]);
+    heavy.requirements.attributes = [160.0, 0.0, 0.0];
+    let pool = Pool {
+        items: vec![
+            spare(heavy, 0),
+            spare(make("Light Helm", ItemKind::Head, &[("defensiveFire", 10.0)]), 1),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    // The other weapon set asks for 66 spirit, two of the five points
+    // there: three are free, the helm needs four.
+    let keeping = |unspent: u32| {
+        let mut wearer = pointed(unspent, true);
+        if let Some(points) = &mut wearer.points {
+            points.floor = [0.0, 0.0, 66.0];
+        }
+        wearer
+    };
+    let solution = respec_problem(&pool, &resist, &damage, keeping(0)).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Light Helm".to_string())]
+    );
+    assert_eq!(solution.points, None);
+
+    let solution = respec_problem(&pool, &resist, &damage, keeping(1)).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Heavy Helm".to_string())]
+    );
+    let points = solution.points.unwrap();
+    assert_eq!((points.spent, points.unspent), ([14, 0, 2], 0));
 }

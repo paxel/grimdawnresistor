@@ -105,7 +105,15 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
             level: hero.level,
             attributes: data.attribute_base(&hero)?,
             points: if options.respec {
-                Some(data.attribute_points(&hero)?)
+                let mut points = data.attribute_points(&hero)?;
+                // The other weapon set must stay wearable.
+                for entry in &pool.items {
+                    if entry.location == crate::pool::Location::WeaponSwap {
+                        let asked = &entry.item.requirements.attributes;
+                        points.floor = [0, 1, 2].map(|n| points.floor[n].max(asked[n]));
+                    }
+                }
+                Some(points)
             } else {
                 None
             },

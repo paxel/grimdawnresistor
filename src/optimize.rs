@@ -938,13 +938,23 @@ impl<'a> Problem<'a> {
         found.complete.then_some(found)
     }
 
-    /// The goals of a set of items with the best components in its sockets:
-    /// a new item with a free socket may be the better one for that alone.
-    /// `None` when the character cannot wear the set.
-    fn socketed_score(&self, slots: &BTreeMap<Slot, usize>, without: &Without) -> Option<Score> {
+    /// The goals of a set of items with the best components in its
+    /// sockets, and the attribute points it asks to move: a new item with a
+    /// free socket may be the better one for that alone. `None` when the
+    /// character cannot wear the set.
+    fn socketed_score(&self, slots: &BTreeMap<Slot, usize>, without: &Without) -> Option<(Score, u32)> {
         let assigned = self.assign(slots, without)?;
         let chosen: Vec<usize> = slots.values().copied().collect();
-        Some(self.ordered(&self.rate(&chosen, &self.socketed(slots, &assigned.components))))
+        let socketed = self.socketed(slots, &assigned.components);
+        let moved = match &self.wearer.points {
+            Some(points) => {
+                let (bonus, needs) = self.attributes_of(&chosen, &socketed);
+                let needed = points.needed(&bonus, &needs);
+                (0..3).map(|n| needed[n].saturating_sub(points.spent[n])).sum()
+            }
+            None => 0,
+        };
+        Some((self.ordered(&self.rate(&chosen, &socketed)), moved))
     }
 
     /// Leaves out every component that brings no goal forward: putting it
@@ -993,7 +1003,8 @@ impl Problem<'_> {
                 };
                 let mut with = slots.clone();
                 with.insert(*slot, *index);
-                if score(&with).is_some_and(|s| no_worse(s, now)) {
+                // Not when it takes more attribute points to move.
+                if score(&with).is_some_and(|s| no_worse(s.0, now.0) && s.1 <= now.1) {
                     *slots = with;
                     changed = true;
                 }
@@ -1035,7 +1046,7 @@ impl Problem<'_> {
                 with.insert(slot, other);
                 if self
                     .socketed_score(&with, without)
-                    .is_some_and(|s| no_worse(s, now))
+                    .is_some_and(|s| no_worse(s.0, now.0) && s.1 <= now.1)
                 {
                     *slots = with;
                     break;

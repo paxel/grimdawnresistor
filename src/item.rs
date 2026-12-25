@@ -350,6 +350,9 @@ pub struct Points {
     pub spent: [u32; 3],
     /// The points that are not spent yet.
     pub unspent: u32,
+    /// What items outside the set ask of each attribute, such as the
+    /// second weapon set: no point is taken away that they need.
+    pub floor: Attributes,
 }
 
 impl Points {
@@ -357,6 +360,13 @@ impl Points {
     /// `bonus` is everything that adds to the attributes, the points as
     /// they are spent now included.
     pub fn needed(&self, bonus: &AttributeBonus, needs: &Attributes) -> [u32; 3] {
+        let set = self.points_for(bonus, needs);
+        let kept = self.points_for(bonus, &self.floor);
+        // What the items outside the set do not get now, they need not get.
+        [0, 1, 2].map(|n| set[n].max(kept[n].min(self.spent[n])))
+    }
+
+    fn points_for(&self, bonus: &AttributeBonus, needs: &Attributes) -> [u32; 3] {
         [0, 1, 2].map(|n| {
             let factor = 1.0 + bonus.percent[n] / 100.0;
             if factor <= 0.0 || self.step[n] <= 0.0 {
@@ -619,6 +629,7 @@ impl GameData {
             step: [0.0; 3],
             spent: [0; 3],
             unspent: character.attribute_points,
+            floor: [0.0; 3],
         };
         for (n, part) in ATTRIBUTE_FIELDS.iter().enumerate() {
             let step = levels.number(&format!("{}Increment", part.to_lowercase()));
