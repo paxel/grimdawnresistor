@@ -21,6 +21,7 @@ pub fn make(name: &str, kind: ItemKind, values: &[(&str, f32)]) -> Item {
     }
     Item {
         name: name.to_string(),
+        rarity: Default::default(),
         kind,
         stats,
         requirements: Requirements::default(),

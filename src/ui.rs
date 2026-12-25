@@ -7,8 +7,9 @@ use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Color32, PopupCloseBehavior, RichText};
 
 use crate::form::{Field, Kind};
+use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
-use crate::report::{Part, Proposal};
+use crate::report::{Paint, Part, Proposal};
 use crate::session::{Entry, Session};
 
 /// What a row of the proposal was asked to do.
@@ -275,6 +276,17 @@ fn proposal(session: &mut Session, ui: &mut egui::Ui) {
     }
 }
 
+/// The colour of a piece of a row; `None` for the colour of plain text.
+fn colour_of(paint: Paint) -> Option<Color32> {
+    match paint {
+        Paint::Plain | Paint::Name(Rarity::Common) => None,
+        Paint::Name(Rarity::Magical) => Some(Color32::from_rgb(0xE6, 0xC8, 0x3C)),
+        Paint::Name(Rarity::Rare) => Some(Color32::from_rgb(0x40, 0xC0, 0x40)),
+        Paint::Name(Rarity::Epic) => Some(Color32::from_rgb(0x50, 0x90, 0xFF)),
+        Paint::Name(Rarity::Legendary) => Some(Color32::from_rgb(0xB0, 0x60, 0xE0)),
+    }
+}
+
 /// One part of the proposal. `locked` is given for the main set only: a
 /// lock on a row of the second set would lock the hand of the main set.
 fn part(
@@ -290,7 +302,14 @@ fn part(
         for row in &part.rows {
             ui.label(row.slot.name());
             ui.label(&row.action);
-            ui.label(&row.item);
+            // One label in several colours: it reads as one text.
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let mut job = egui::text::LayoutJob::default();
+            for (text, paint) in row.item_pieces() {
+                let colour = colour_of(paint).unwrap_or_else(|| ui.visuals().text_color());
+                job.append(&text, 0.0, egui::TextFormat::simple(font.clone(), colour));
+            }
+            ui.label(job);
             ui.label(&row.place);
             match locked {
                 Some(locked) => {

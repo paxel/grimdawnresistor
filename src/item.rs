@@ -168,6 +168,36 @@ impl ItemKind {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stats(BTreeMap<String, f32>);
 
+/// How rare an item is; the game shows it as the colour of the name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rarity {
+    /// White.
+    #[default]
+    Common,
+    /// Yellow.
+    Magical,
+    /// Green.
+    Rare,
+    /// Blue.
+    Epic,
+    /// Purple.
+    Legendary,
+}
+
+impl Rarity {
+    /// The rarity a record names in `itemClassification`; common when it
+    /// names none of the others.
+    fn of(record: &Record) -> Self {
+        match record.text("itemClassification") {
+            Some("Magical") => Rarity::Magical,
+            Some("Rare") => Rarity::Rare,
+            Some("Epic") => Rarity::Epic,
+            Some("Legendary") => Rarity::Legendary,
+            _ => Rarity::Common,
+        }
+    }
+}
+
 /// A complete component that is not attached to an item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Component {
@@ -421,6 +451,8 @@ impl Points {
 pub struct Item {
     /// The full display name, affixes included.
     pub name: String,
+    /// The rarest of base item and affixes: a rare affix makes the item rare.
+    pub rarity: Rarity,
     pub kind: ItemKind,
     /// Base item, affixes, inserted component and augment, summed.
     pub stats: Stats,
@@ -514,8 +546,15 @@ impl GameData {
             level: level_requirement,
             attributes: self.attribute_requirements(&base)?,
         };
+        let rarity = [Some(&base), prefix.as_ref(), suffix.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(Rarity::of)
+            .max()
+            .unwrap_or_default();
         Ok(Some(Item {
             name,
+            rarity,
             kind,
             stats,
             requirements,

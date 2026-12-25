@@ -9,6 +9,7 @@ use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
 use grimdawnresistor::report;
 use grimdawnresistor::{Error, Result, tui, ui};
+use std::io::IsTerminal;
 
 /// Picks the best equipment for a Grim Dawn character from everything the
 /// characters and stashes hold.
@@ -171,7 +172,12 @@ fn run(cli: &Cli) -> Result<String> {
     };
     let paths = GamePaths::locate(&settings, &env)?;
     let options = form.options(&character)?;
-    report::run(&paths, &options)
+    // Colours only where somebody looks at them: a file or a pipe gets plain text.
+    if std::io::stdout().is_terminal() {
+        report::run_painted(&paths, &options)
+    } else {
+        report::run(&paths, &options)
+    }
 }
 
 fn main() -> ExitCode {

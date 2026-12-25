@@ -16,8 +16,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use crate::form::{Field, FieldId, Kind};
+use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
-use crate::report::{Part, Row};
+use crate::report::{Paint, Part, Row};
 use crate::session::{Entry, Session};
 
 /// The longest wait for a key: a finished search shows at least this often.
@@ -586,15 +587,18 @@ impl Tui {
                     };
                     let rule_out = if row.proposed.is_some() { "[o]" } else { "   " };
                     drawn.push(lines.len() as u16);
-                    let text = format!(
-                        "{lock} {rule_out} {:<9}  {:<action$}  {:<item$}  {}",
+                    let mut spans = vec![Span::raw(format!(
+                        "{lock} {rule_out} {:<9}  {:<action$}  ",
                         row.slot.name(),
                         row.action,
-                        row.item,
-                        row.place
-                    );
+                    ))];
+                    for (text, paint) in row.item_pieces() {
+                        spans.push(Span::styled(text, style_of(paint)));
+                    }
+                    let filled = row.item.chars().count();
+                    spans.push(Span::raw(format!("{:<1$}  {2}", "", item - filled, row.place)));
                     let chosen = number == self.row && self.pane == Pane::Proposal;
-                    let line = Line::from(text);
+                    let line = Line::from(spans);
                     lines.push(if chosen { line.reversed() } else { line });
                     number += 1;
                 }
@@ -656,6 +660,17 @@ impl Tui {
             Span::raw(format!("{text}|  ")),
             Span::styled(pane, Style::new()),
         ])
+    }
+}
+
+/// How a piece of a row looks in the terminal.
+fn style_of(paint: Paint) -> Style {
+    match paint {
+        Paint::Plain | Paint::Name(Rarity::Common) => Style::new(),
+        Paint::Name(Rarity::Magical) => Style::new().fg(Color::Yellow),
+        Paint::Name(Rarity::Rare) => Style::new().fg(Color::Green),
+        Paint::Name(Rarity::Epic) => Style::new().fg(Color::LightBlue),
+        Paint::Name(Rarity::Legendary) => Style::new().fg(Color::Magenta),
     }
 }
 

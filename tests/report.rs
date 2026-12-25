@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use common::{character, game, int, item, num, text};
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
-use grimdawnresistor::item::Slot;
+use grimdawnresistor::item::{Rarity, Slot};
 use grimdawnresistor::optimize::Mode;
 use grimdawnresistor::paths::GamePaths;
 use grimdawnresistor::pool::Mules;
@@ -141,6 +141,54 @@ fn the_report_says_what_to_move_from_where_and_what_it_brings() {
     assert!(text.contains("No better set exists among these items."));
     // The hardcore character's helm is out of reach: only one Fire Helm exists.
     assert!(text.starts_with("Hero") && text.contains("Chosen from 4 items and 1 loose components."));
+}
+
+#[test]
+fn item_names_carry_the_colour_of_their_rarity() {
+    let mut g = game("report-rarity");
+    let old = g.gear(
+        "bluehelm",
+        "ArmorProtective_Head",
+        "Old Helm",
+        &[("defensiveFire", num(5.0)), ("itemClassification", text("Epic"))],
+    );
+    let plain = g.gear(
+        "plainhelm",
+        "ArmorProtective_Head",
+        "Helm",
+        &[("defensiveFire", num(20.0))],
+    );
+    // A rare affix makes a common item rare.
+    let fiery = g.affix(
+        "fiery",
+        "Fiery",
+        &[("defensiveFire", num(20.0)), ("itemClassification", text("Rare"))],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.level = 30;
+    hero.gear[0] = item(&old);
+    hero.write(&g.save_dir());
+    common::write_shared_stash(&g.save_dir(), &[vec![item(&plain).prefix(&fiery)]]);
+    let paths = GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    };
+
+    let proposal = report::propose(&paths, &options("hero"), None).unwrap();
+    let head = &proposal.main.rows[0];
+    assert_eq!(head.named, Some(("Fiery Helm".to_string(), Rarity::Rare)));
+    assert_eq!(head.replaced, Some(("Old Helm".to_string(), Rarity::Epic)));
+    let amulet = proposal.main.rows.iter().find(|row| row.action == "-").unwrap();
+    assert_eq!(amulet.named, None);
+
+    let painted = proposal.painted();
+    assert!(painted.contains("\x1b[32mFiery Helm\x1b[0m (instead of \x1b[94mOld Helm\x1b[0m)"));
+    // The colours are all that the painted report adds.
+    let stripped = ["\x1b[32m", "\x1b[94m", "\x1b[0m"]
+        .iter()
+        .fold(painted, |text, code| text.replace(code, ""));
+    assert_eq!(stripped, proposal.text());
 }
 
 #[test]

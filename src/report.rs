@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::character::Character;
 use crate::damage::DamageGoal;
 use crate::game::GameData;
-use crate::item::{ATTRIBUTE_NAMES, Points, Slot};
+use crate::item::{ATTRIBUTE_NAMES, Points, Rarity, Slot};
 use crate::optimize::{Evaluation, Hands, Mode, Problem, SecondSet, Solution, WeaponSetup, Wearer};
 use crate::paths::GamePaths;
 use crate::pool::{Mules, Pool};
@@ -73,6 +73,64 @@ pub struct Row {
     pub place: String,
     /// The item the proposal puts into the slot, if any: its name and key.
     pub proposed: Option<(String, ItemKey)>,
+    /// The item `item` names first, with its rarity; `None` in an empty slot.
+    pub named: Option<(String, Rarity)>,
+    /// The item that makes way for it.
+    pub replaced: Option<(String, Rarity)>,
+}
+
+/// How a piece of a row is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    Plain,
+    /// The name of an item, in the colour the game gives its rarity.
+    Name(Rarity),
+}
+
+impl Row {
+    /// The text of `item` in pieces, the names apart from the words around them.
+    pub fn item_pieces(&self) -> Vec<(String, Paint)> {
+        let Some((name, rarity)) = &self.named else {
+            return vec![(self.item.clone(), Paint::Plain)];
+        };
+        let mut pieces = vec![(name.clone(), Paint::Name(*rarity))];
+        if let Some((old, rarity)) = &self.replaced {
+            pieces.push((" (instead of ".to_string(), Paint::Plain));
+            pieces.push((old.clone(), Paint::Name(*rarity)));
+            pieces.push((")".to_string(), Paint::Plain));
+        }
+        pieces
+    }
+}
+
+impl Paint {
+    /// The escape sequence that switches a terminal to this paint; empty
+    /// for plain text.
+    fn ansi(self) -> &'static str {
+        match self {
+            Paint::Plain | Paint::Name(Rarity::Common) => "",
+            Paint::Name(Rarity::Magical) => "\x1b[33m",
+            Paint::Name(Rarity::Rare) => "\x1b[32m",
+            Paint::Name(Rarity::Epic) => "\x1b[94m",
+            Paint::Name(Rarity::Legendary) => "\x1b[35m",
+        }
+    }
+}
+
+/// Text in the colours of `pieces`, for a terminal.
+fn painted(pieces: &[(String, Paint)]) -> String {
+    let mut out = String::new();
+    for (text, paint) in pieces {
+        match paint.ansi() {
+            "" => out.push_str(text),
+            on => {
+                out.push_str(on);
+                out.push_str(text);
+                out.push_str("\x1b[0m");
+            }
+        }
+    }
+    out
 }
 
 /// The slot rows of a set with the text that belongs to them.
@@ -151,6 +209,21 @@ impl Part {
         }
         format!("{}\n{}{}", self.header, table(&rows), self.details)
     }
+
+    /// The text with the item names in colour, for a terminal.
+    fn painted(&self) -> String {
+        let plain = self.text();
+        let mut out = String::new();
+        // The rows follow the header and the line with the column titles.
+        let first = format!("{}\n", self.header).split_inclusive('\n').count() + 1;
+        for (number, line) in plain.split_inclusive('\n').enumerate() {
+            match number.checked_sub(first).and_then(|row| self.rows.get(row)) {
+                Some(row) => out.push_str(&line.replacen(&row.item, &painted(&row.item_pieces()), 1)),
+                None => out.push_str(line),
+            }
+        }
+        out
+    }
 }
 
 impl Proposal {
@@ -175,11 +248,25 @@ impl Proposal {
         }
         text
     }
+
+    /// The report with colours, as the command line prints it on a terminal.
+    pub fn painted(&self) -> String {
+        let mut text = self.main.painted();
+        if let Some(second) = &self.second {
+            text.push_str(&second.painted());
+        }
+        text
+    }
 }
 
 /// Reads game and savegames, searches the best set and describes it.
 pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     propose(paths, options, None).map(|proposal| proposal.text())
+}
+
+/// Like [`run`], with colours for a terminal.
+pub fn run_painted(paths: &GamePaths, options: &Options) -> Result<String> {
+    propose(paths, options, None).map(|proposal| proposal.painted())
 }
 
 /// Reads game and savegames and searches the best set. `stop` ends the
@@ -519,6 +606,10 @@ fn slot_rows(
     locked: &[Slot],
 ) -> (Vec<Row>, usize, usize) {
     let name = |index: &usize| pool.items[*index].item.name.clone();
+    let named = |index: &usize| {
+        let item = &pool.items[*index].item;
+        (item.name.clone(), item.rarity)
+    };
     let mut rows = Vec::new();
     let mut swaps = 0;
     let mut crafts = 0;
@@ -546,11 +637,18 @@ fn slot_rows(
         if action == "swap" || action == "craft" || action == "take off" {
             swaps += 1;
         }
+        let (shown, replaced) = match (now.get(slot), solution.slots.get(slot)) {
+            (old, Some(new)) => (Some(named(new)), old.filter(|old| *old != new).map(named)),
+            (Some(old), None) => (Some(named(old)), None),
+            (None, None) => (None, None),
+        };
         rows.push(Row {
             slot: *slot,
             action,
             item,
             place,
+            named: shown,
+            replaced,
             proposed: solution.slots.get(slot).map(|index| {
                 let item = &pool.items[*index].item;
                 (item.name.clone(), item.saved.key())
