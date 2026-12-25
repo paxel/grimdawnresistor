@@ -68,8 +68,9 @@ as part of it.
 |------------------------|------------------------------------------------------------------------------|------------------------------|
 | `--mode damage`        | Resistances first, then damage, then the levels of the character's skills    | yes                          |
 | `--mode skills`        | Resistances first, then the levels of the character's skills, then damage    |                              |
+| `--mode tank`          | Resistances first, then toughness, then damage; skills are not rated         |                              |
 | `--damage fire,burn`   | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile             |
-| `--profile FILE`       | A profile file with damage types and weights                                 | built-in weights             |
+| `--profile FILE`       | A profile file with damage types and the weights of damage and toughness     | built-in weights             |
 | `--print-profile`      | Print the built-in profile as a starting point for a profile file            |                              |
 | `--difficulty NAME`    | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                   |
 | `--base-resist LIST`   | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                         |
@@ -123,6 +124,19 @@ ability, with the same weights. `pets` stands alone; it cannot be combined with 
 
 ```sh
 gdr Hero --damage pets --mode skills
+```
+
+### The tank mode
+
+`--mode tank` puts toughness second, after the resistances, and damage third; skills are not
+rated. Toughness is a weighted sum of what the items give to health, armor, defensive ability
+and shield block. The weights live in the `[toughness]` section of the profile file. Built in,
+a point of health counts 0.05 and 1 % health 3, a point of armor 0.02 and 1 % armor 1, a point
+of defensive ability 0.2 and 1 % of it 3, a point of blocked damage 0.01 and 1 % chance to
+block 1.
+
+```sh
+gdr Hero --damage fire --mode tank
 ```
 
 ### The skills mode

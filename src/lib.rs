@@ -19,6 +19,7 @@ pub mod resist;
 pub mod save;
 pub mod skills;
 pub mod stash;
+pub mod tough;
 
 pub use error::Error;
 

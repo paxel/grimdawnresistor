@@ -8,6 +8,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::tough::Toughness;
+
 use crate::item::Stats;
 use crate::{Error, Result};
 
@@ -227,6 +229,8 @@ pub struct Profile {
     /// Names of the damage types the build deals.
     pub damage_types: Vec<String>,
     pub weights: Weights,
+    /// The weights of the toughness sum, for the tank mode.
+    pub toughness: Toughness,
 }
 
 impl Profile {

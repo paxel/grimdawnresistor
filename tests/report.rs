@@ -26,6 +26,7 @@ fn options(character: &str) -> Options {
             types: vec![DamageType::Fire],
             weights: Weights::default(),
         },
+        toughness: grimdawnresistor::tough::Toughness::default(),
         weapons: None,
         locked: Vec::new(),
         replace_components: false,
@@ -501,4 +502,27 @@ fn respec_refuses_attributes_that_are_no_whole_points() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("physique"), "{error}");
+}
+
+#[test]
+fn the_tank_mode_shows_in_the_report() {
+    let paths = installation("report-tank");
+    let text = report::run(
+        &paths,
+        &Options {
+            mode: Mode::Tank,
+            ..options("hero")
+        },
+    )
+    .unwrap();
+    assert!(
+        text.starts_with(
+            "Hero, level 30: resistances first, toughness second, damage third; difficulty normal\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Toughness score: 0 before, 0 after"), "{text}");
+    // The other modes do not show the line.
+    let text = report::run(&paths, &options("hero")).unwrap();
+    assert!(!text.contains("Toughness score"), "{text}");
 }

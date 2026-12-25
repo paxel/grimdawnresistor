@@ -20,8 +20,8 @@ struct Cli {
     /// The character to equip; without it the characters found are listed
     character: Option<String>,
 
-    /// What comes after the resistances: damage (then skills) or skills (levels of the
-    /// character's skills, then damage)
+    /// What comes after the resistances: damage (then skills), skills (levels of the
+    /// character's skills, then damage) or tank (toughness, then damage)
     #[arg(long, default_value = "damage")]
     mode: String,
 
@@ -29,7 +29,7 @@ struct Cli {
     #[arg(long)]
     damage: Option<String>,
 
-    /// A profile file with damage types and weights
+    /// A profile file with damage types and the weights of the damage and toughness sums
     #[arg(long)]
     profile: Option<PathBuf>,
 
@@ -135,6 +135,7 @@ fn run(cli: &Cli) -> Result<String> {
         mode: Mode::parse(&cli.mode)?,
         resist,
         damage: profile.goal()?,
+        toughness: profile.toughness,
         weapons: cli.weapons.as_deref().map(WeaponSetup::parse).transpose()?,
         locked: cli
             .lock

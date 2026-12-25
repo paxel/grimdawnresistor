@@ -14,6 +14,7 @@ use crate::recipes::Recipes;
 use crate::resist::ResistGoal;
 use crate::skills::SkillGoal;
 use crate::stash::{Materials, SharedStash};
+use crate::tough::Toughness;
 use crate::{Error, Result};
 
 /// The time the search may take when nothing else is asked for.
@@ -27,6 +28,8 @@ pub struct Options {
     pub mode: Mode,
     pub resist: ResistGoal,
     pub damage: DamageGoal,
+    /// The weights of the toughness sum, for the tank mode.
+    pub toughness: Toughness,
     /// The weapon setup; `None` keeps the one the character holds.
     pub weapons: Option<WeaponSetup>,
     /// Slots that stay as they are.
@@ -100,6 +103,7 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         pool: &pool,
         resist: &options.resist,
         damage: &options.damage,
+        toughness: options.toughness,
         skills: &skills,
         wearer: Wearer {
             level: hero.level,
@@ -184,6 +188,7 @@ fn render(
     let mode = match options.mode {
         Mode::Damage => "resistances first, damage second, skills third",
         Mode::Skills => "resistances first, skills second, damage third",
+        Mode::Tank => "resistances first, toughness second, damage third",
     };
     out.push_str(&format!(
         "{}, level {}: {mode}; difficulty {}\n",
@@ -339,6 +344,13 @@ fn render(
         number(before.missing),
         number(solution.evaluation.missing)
     ));
+    if options.mode == Mode::Tank {
+        out.push_str(&format!(
+            "Toughness score: {} before, {} after\n",
+            number(before.toughness),
+            number(solution.evaluation.toughness)
+        ));
+    }
     out.push_str(&format!(
         "Damage score: {} before, {} after\n",
         number(before.damage),

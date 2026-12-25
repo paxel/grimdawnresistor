@@ -2,7 +2,7 @@
 //!
 //! Every slot gets one item of the pool or stays empty. The goals are
 //! compared lexicographically: the resistances always come first, and the
-//! mode says which of damage and skills comes second. An item with a loose
+//! mode says which of damage, skills and toughness comes second. An item with a loose
 //! component in its socket is a choice of its own, so items and components
 //! are found together. The search
 //! is a depth-first branch and bound: a branch is cut as soon as even the
@@ -16,10 +16,11 @@ use crate::item::{AttributeBonus, Attributes, ItemKind, Points, Slot, Stats};
 use crate::pool::{Location, Pool};
 use crate::resist::{ResistGoal, ResistValue};
 use crate::skills::SkillGoal;
+use crate::tough::Toughness;
 use crate::{Error, Result};
 
-/// Which goal comes second. The resistances always come first; what is
-/// left of damage and skills comes third.
+/// Which goal comes second. The resistances always come first; the mode
+/// also says which goal comes third.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     /// Resistances, then damage, then the levels of the character's skills.
@@ -27,19 +28,22 @@ pub enum Mode {
     Damage,
     /// Resistances, then the levels of the character's skills, then damage.
     Skills,
+    /// Resistances, then toughness, then damage. Skills are not rated.
+    Tank,
 }
 
 impl Mode {
-    /// `damage` or `skills`.
+    /// `damage`, `skills` or `tank`.
     pub fn parse(name: &str) -> Result<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "damage" | "dps" => Ok(Self::Damage),
             "skills" | "skill" => Ok(Self::Skills),
+            "tank" => Ok(Self::Tank),
             "resist" | "resistances" => Err(Error::Input(format!(
-                "the mode {name} is gone: resistances come first in every mode; known: damage, skills"
+                "the mode {name} is gone: resistances come first in every mode; known: damage, skills, tank"
             ))),
             _ => Err(Error::Input(format!(
-                "unknown mode {name}; known: damage, skills"
+                "unknown mode {name}; known: damage, skills, tank"
             ))),
         }
     }
@@ -199,6 +203,8 @@ pub struct Evaluation {
     pub skill_levels: Vec<f32>,
     /// The weighted sum of the bonus levels that count.
     pub skills: f32,
+    /// The weighted toughness sum.
+    pub toughness: f32,
 }
 
 /// The character the set is for, without any item.
@@ -247,6 +253,8 @@ pub struct Problem<'a> {
     pub pool: &'a Pool,
     pub resist: &'a ResistGoal,
     pub damage: &'a DamageGoal,
+    /// The weights of the toughness sum, for the tank mode.
+    pub toughness: Toughness,
     /// The skills whose levels count.
     pub skills: &'a SkillGoal,
     /// Who has to be able to wear the set.
@@ -344,7 +352,10 @@ struct Candidate {
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
-    /// The bonus levels to each skill of the skill goal.
+    /// The toughness of the choice in tank mode, 0 in the other modes:
+    /// there it must not keep one choice from standing in for another.
+    tough: f32,
+    /// The bonus levels to each skill of the skill goal; none in tank mode.
     skill: Vec<f32>,
     /// The attributes the item asks for.
     needs: Attributes,
@@ -465,6 +476,7 @@ impl<'a> Problem<'a> {
 
     /// Summed item values in the dimensions of the search.
     fn values(&self, stats: &Stats) -> Candidate {
+        let tank = self.mode == Mode::Tank;
         Candidate {
             index: usize::MAX,
             component: None,
@@ -483,7 +495,12 @@ impl<'a> Problem<'a> {
                 .map(|r| self.resist.cap_gain(*r, stats))
                 .collect(),
             damage: self.damage.score(stats),
-            skill: self.skills.levels(stats),
+            tough: if tank { self.toughness.score(stats) } else { 0.0 },
+            skill: if tank {
+                vec![0.0; self.skills.skills.len()]
+            } else {
+                self.skills.levels(stats)
+            },
             needs: [0.0; 3],
             bonus: AttributeBonus::of(stats),
             piece: None,
@@ -635,6 +652,7 @@ impl<'a> Problem<'a> {
             missing: resistances.iter().map(|v| (limit(v) - v.value).max(0.0)).sum(),
             counted: resistances.iter().map(|v| v.value.min(limit(v))).sum(),
             damage: items.iter().map(|i| self.damage.score(i)).sum(),
+            toughness: items.iter().map(|i| self.toughness.score(i)).sum(),
             skills: self.skills.score(&skill_levels),
             skill_levels,
             resistances,
@@ -643,13 +661,19 @@ impl<'a> Problem<'a> {
 
     /// The scores of a set by goal, the first goal of the mode first.
     fn ordered(&self, evaluation: &Evaluation) -> Score {
-        self.order(evaluation.counted, evaluation.damage, evaluation.skills)
+        self.order(
+            evaluation.counted,
+            evaluation.damage,
+            evaluation.skills,
+            evaluation.toughness,
+        )
     }
 
-    fn order(&self, counted: f32, damage: f32, skills: f32) -> Score {
+    fn order(&self, counted: f32, damage: f32, skills: f32, tough: f32) -> Score {
         match self.mode {
             Mode::Damage => [counted, damage, skills],
             Mode::Skills => [counted, skills, damage],
+            Mode::Tank => [counted, tough, damage],
         }
     }
 
@@ -659,6 +683,7 @@ impl<'a> Problem<'a> {
         match self.mode {
             Mode::Damage => candidate.damage,
             Mode::Skills => self.weighted_levels(&candidate.skill),
+            Mode::Tank => candidate.tough,
         }
     }
 
@@ -1132,7 +1157,7 @@ fn no_worse(a: Score, b: Score) -> bool {
 /// another copy of the same piece.
 fn at_least(a: &Candidate, b: &Candidate, first_only: bool) -> bool {
     (b.piece.is_none() || a.piece == b.piece)
-        && (first_only || a.damage >= b.damage)
+        && (first_only || (a.damage >= b.damage && a.tough >= b.tough))
         && (0..3).all(|n| {
             a.needs[n] <= b.needs[n]
                 && a.bonus.flat[n] >= b.bonus.flat[n]
@@ -1160,7 +1185,7 @@ fn idle(c: &Candidate, first_only: bool) -> bool {
     c.piece.is_none()
         && c.gain.iter().chain(&c.cap_gain).all(|v| *v <= 0.0)
         && c.bonus.flat.iter().chain(&c.bonus.percent).all(|v| *v <= 0.0)
-        && (first_only || (c.damage <= 0.0 && c.skill.iter().all(|v| *v <= 0.0)))
+        && (first_only || (c.damage <= 0.0 && c.tough <= 0.0 && c.skill.iter().all(|v| *v <= 0.0)))
 }
 
 /// Removes choices that are never needed: one that another choice of the
@@ -1243,6 +1268,7 @@ struct Rest {
     gain: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
+    tough: f32,
     skill: Vec<f32>,
     bonus: AttributeBonus,
 }
@@ -1456,6 +1482,7 @@ fn rest_of(steps: &[Step], dims: usize, skills: usize) -> Vec<Rest> {
             gain: vec![0.0; dims],
             cap_gain: vec![0.0; dims],
             damage: 0.0,
+            tough: 0.0,
             skill: vec![0.0; skills],
             bonus: AttributeBonus::default(),
         };
@@ -1470,6 +1497,7 @@ fn rest_of(steps: &[Step], dims: usize, skills: usize) -> Vec<Rest> {
             here.cap_gain[r] += best(&|c| c.cap_gain[r]);
         }
         here.damage += best(&|c| c.damage);
+        here.tough += best(&|c| c.tough);
         for s in 0..skills {
             here.skill[s] += best(&|c| c.skill[s]);
         }
@@ -1492,6 +1520,7 @@ struct Search<'a> {
     value: Vec<f32>,
     cap: Vec<f32>,
     damage: f32,
+    tough: f32,
     /// The bonus levels of the picked items to each skill of the skill goal.
     skill: Vec<f32>,
     /// The attributes of the wearer with the picked items.
@@ -1549,6 +1578,7 @@ impl<'a> Search<'a> {
         let mut value: Vec<f32> = resist.resistances.iter().map(|r| resist.start(*r)).collect();
         let mut cap = vec![crate::resist::BASE_CAP + resist.overcap; dims];
         let mut damage = 0.0;
+        let mut tough = 0.0;
         let mut skill = vec![0.0; skills];
         let mut bonus = problem.wearer.attributes;
         let mut needs: Attributes = [0.0; 3];
@@ -1576,6 +1606,7 @@ impl<'a> Search<'a> {
                 cap[r] += fixed.cap_gain[r];
             }
             damage += fixed.damage;
+            tough += fixed.tough;
             for s in 0..skills {
                 skill[s] += fixed.skill[s];
             }
@@ -1608,6 +1639,7 @@ impl<'a> Search<'a> {
             value,
             cap,
             damage,
+            tough,
             skill,
             bonus,
             needs,
@@ -1774,6 +1806,7 @@ impl<'a> Search<'a> {
             gain: vec![0.0; dims],
             cap_gain: vec![0.0; dims],
             damage: 0.0,
+            tough: 0.0,
             skill: vec![0.0; skills],
             bonus: AttributeBonus::default(),
         };
@@ -1792,6 +1825,7 @@ impl<'a> Search<'a> {
                 extra.cap_gain[r] += best(&|c| c.cap_gain[r]);
             }
             extra.damage += best(&|c| c.damage);
+            extra.tough += best(&|c| c.tough);
             for s in 0..skills {
                 extra.skill[s] += best(&|c| c.skill[s]);
             }
@@ -1807,6 +1841,7 @@ impl<'a> Search<'a> {
     /// The best scores still reachable from `depth` with the current picks.
     fn bound(&self, depth: usize, sets: &Rest) -> Score {
         let damage = self.damage + self.rest[depth].damage + sets.damage;
+        let tough = self.tough + self.rest[depth].tough + sets.tough;
         let (rest, weightings) = (&self.rest[depth], &self.weightings);
         // A resistance counts up to its cap, or to a lower target.
         let target = self.problem.resist.target.unwrap_or(f32::INFINITY);
@@ -1858,11 +1893,12 @@ impl<'a> Search<'a> {
             .collect();
         let mut bound = self
             .problem
-            .order(counted, damage, self.problem.skills.score(&levels));
+            .order(counted, damage, self.problem.skills.score(&levels), tough);
         // With nothing left to add the bound is the score of the set itself.
         if depth < self.steps.len() {
             let now = match self.problem.mode {
                 Mode::Damage => self.damage + sets.damage,
+                Mode::Tank => self.tough + sets.tough,
                 Mode::Skills => {
                     self.problem.weighted_levels(&self.skill) + self.problem.weighted_levels(&sets.skill)
                 }
@@ -1975,6 +2011,7 @@ impl<'a> Search<'a> {
             self.cap[r] += sign * candidate.cap_gain[r];
         }
         self.damage += sign * candidate.damage;
+        self.tough += sign * candidate.tough;
         for s in 0..self.skill.len() {
             self.skill[s] += sign * candidate.skill[s];
         }
