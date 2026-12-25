@@ -1,0 +1,333 @@
+//! What the window and the terminal front end have in common: the
+//! characters, the form of the chosen one, the search running in the
+//! background and its proposal. The front ends only draw this and pass
+//! on what the user does.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::form::{Form, RuledOut};
+use crate::item::Slot;
+use crate::paths::{Environment, GamePaths, PathSettings};
+use crate::report::{self, Proposal};
+use crate::save::ItemKey;
+use crate::settings::Settings;
+use crate::{Error, Result};
+
+/// How often the savegames are looked at for changes.
+const SAVE_CHECK: Duration = Duration::from_secs(2);
+
+/// A search that runs in the background.
+struct Job {
+    result: Receiver<Result<Proposal>>,
+    stop: Arc<AtomicBool>,
+    started: Instant,
+}
+
+/// One front end session.
+pub struct Session {
+    env: Environment,
+    /// The folders given on the command line; they win over the configuration file.
+    given: PathSettings,
+    /// The game installation as the form shows it; empty is "find it".
+    pub game_dir: String,
+    /// The savegame folder as the form shows it; empty is "find it".
+    pub save_dir: String,
+    paths: Option<GamePaths>,
+    /// The names of the characters found.
+    pub characters: Vec<String>,
+    /// The chosen character, as a number in `characters`.
+    pub selected: Option<usize>,
+    /// The options of the chosen character.
+    pub form: Form,
+    settings: Settings,
+    /// The result of the last search.
+    pub proposal: Option<Proposal>,
+    /// What went wrong last, for the user to read.
+    pub message: Option<String>,
+    job: Option<Job>,
+    /// When the savegames the last search read were written.
+    searched_at: Option<SystemTime>,
+    /// True when the savegames were written after the last search read them.
+    pub saves_changed: bool,
+    last_check: Instant,
+}
+
+impl Session {
+    /// Starts a session on this machine. `given` holds the folders of the
+    /// command line.
+    pub fn start(env: Environment, given: PathSettings) -> Self {
+        let mut session = Self {
+            env,
+            given,
+            game_dir: String::new(),
+            save_dir: String::new(),
+            paths: None,
+            characters: Vec::new(),
+            selected: None,
+            form: Form::default(),
+            settings: Settings::default(),
+            proposal: None,
+            message: None,
+            job: None,
+            searched_at: None,
+            saves_changed: false,
+            last_check: Instant::now(),
+        };
+        let stored = match session.env.config_file().map(|file| PathSettings::load(&file)) {
+            Some(Ok(stored)) => stored,
+            Some(Err(error)) => {
+                session.message = Some(error.to_string());
+                PathSettings::default()
+            }
+            None => PathSettings::default(),
+        };
+        let folders = session.given.clone().or(stored);
+        let text = |dir: &Option<PathBuf>| dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
+        session.game_dir = text(&folders.game_dir);
+        session.save_dir = text(&folders.save_dir);
+        match session.env.characters_file().map(|file| Settings::load(&file)) {
+            Some(Ok(settings)) => session.settings = settings,
+            Some(Err(error)) => session.message = Some(error.to_string()),
+            None => {}
+        }
+        session.read_characters();
+        session
+    }
+
+    /// The folders as the form gives them.
+    fn folders(&self) -> PathSettings {
+        let dir = |text: &str| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| PathBuf::from(text))
+        };
+        PathSettings {
+            game_dir: dir(&self.game_dir),
+            save_dir: dir(&self.save_dir),
+        }
+    }
+
+    /// Finds the game and lists the characters; keeps the chosen one when
+    /// it is still there.
+    fn read_characters(&mut self) {
+        let chosen = self.character().map(str::to_string);
+        self.paths = None;
+        self.characters.clear();
+        self.selected = None;
+        let found = GamePaths::locate(&self.folders(), &self.env).and_then(|paths| {
+            let names = report::character_names(&paths)?;
+            Ok((paths, names))
+        });
+        match found {
+            Ok((paths, names)) => {
+                self.paths = Some(paths);
+                self.characters = names;
+                let index = chosen
+                    .and_then(|name| self.characters.iter().position(|c| *c == name))
+                    .or((!self.characters.is_empty()).then_some(0));
+                if let Some(index) = index {
+                    self.selected = Some(index);
+                    self.form = self.settings.form(&self.characters[index]);
+                }
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    /// Takes the two folders of the form into use and keeps them in the
+    /// configuration file.
+    pub fn apply_folders(&mut self) {
+        self.message = None;
+        self.proposal = None;
+        self.read_characters();
+        if self.paths.is_none() {
+            return;
+        }
+        if let Some(file) = self.env.config_file()
+            && let Err(error) = self.folders().save(&file)
+        {
+            self.message = Some(error.to_string());
+        }
+    }
+
+    /// The name of the chosen character.
+    pub fn character(&self) -> Option<&str> {
+        self.selected
+            .and_then(|index| self.characters.get(index))
+            .map(String::as_str)
+    }
+
+    /// Chooses another character: its own form comes up, and the form of
+    /// the one before is kept.
+    pub fn select(&mut self, index: usize) {
+        if index >= self.characters.len() || self.selected == Some(index) || self.searching().is_some() {
+            return;
+        }
+        self.remember();
+        self.selected = Some(index);
+        self.form = self.settings.form(&self.characters[index]);
+        self.proposal = None;
+        self.saves_changed = false;
+        self.searched_at = None;
+    }
+
+    /// Keeps the form of the chosen character for the next start.
+    pub fn remember(&mut self) {
+        let Some(name) = self.character().map(str::to_string) else {
+            return;
+        };
+        if self.settings.characters.get(&name) == Some(&self.form) {
+            return;
+        }
+        self.settings.characters.insert(name, self.form.clone());
+        if let Some(file) = self.env.characters_file()
+            && let Err(error) = self.settings.save(&file)
+        {
+            self.message = Some(error.to_string());
+        }
+    }
+
+    /// Starts the search for the chosen character with the form as it is.
+    pub fn search(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        self.message = None;
+        let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
+            self.message = Some("no character to equip".to_string());
+            return;
+        };
+        let options = match self.form.options(&name) {
+            Ok(options) => options,
+            Err(error) => {
+                self.message = Some(error.to_string());
+                return;
+            }
+        };
+        self.remember();
+        self.searched_at = paths.saves_changed_at();
+        self.saves_changed = false;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (sender, result) = mpsc::channel();
+        let flag = Arc::clone(&stop);
+        let spawned = std::thread::Builder::new()
+            .name("gdr-search".to_string())
+            .spawn(move || {
+                // Nobody listens when the front end is gone by then.
+                let _ = sender.send(report::propose(&paths, &options, Some(&flag)));
+            });
+        match spawned {
+            Ok(_) => {
+                self.job = Some(Job {
+                    result,
+                    stop,
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => self.message = Some(format!("cannot start the search: {error}")),
+        }
+    }
+
+    /// How long the running search has been at it; `None` when none runs.
+    pub fn searching(&self) -> Option<Duration> {
+        self.job.as_ref().map(|job| job.started.elapsed())
+    }
+
+    /// Ends the running search early: its best set so far becomes the proposal.
+    pub fn stop(&self) {
+        if let Some(job) = &self.job {
+            job.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Takes in what happened in the background: a finished search, and
+    /// now and then whether the savegames changed. True when something
+    /// changed that a front end shows.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        let finished = match &self.job {
+            Some(job) => match job.result.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err(Error::Input("the search ended without a result".to_string())))
+                }
+            },
+            None => None,
+        };
+        if let Some(result) = finished {
+            self.job = None;
+            match result {
+                Ok(proposal) => self.proposal = Some(proposal),
+                Err(error) => self.message = Some(error.to_string()),
+            }
+            changed = true;
+        }
+        if self.last_check.elapsed() >= SAVE_CHECK {
+            changed |= self.check_saves();
+        }
+        changed
+    }
+
+    /// Looks whether the savegames were written since the last search read
+    /// them. True when that is news.
+    pub fn check_saves(&mut self) -> bool {
+        self.last_check = Instant::now();
+        let (Some(paths), Some(read)) = (&self.paths, self.searched_at) else {
+            return false;
+        };
+        let newer = paths.saves_changed_at().is_some_and(|now| now > read);
+        let news = newer && !self.saves_changed;
+        self.saves_changed = newer;
+        news
+    }
+
+    /// The slots the form locks; names it does not know are left out.
+    pub fn locked(&self) -> Vec<Slot> {
+        self.form
+            .lock
+            .split(',')
+            .filter_map(|name| Slot::parse(name.trim()))
+            .collect()
+    }
+
+    /// Locks `slot`, or frees it when it is locked.
+    pub fn toggle_lock(&mut self, slot: Slot) {
+        let mut locked = self.locked();
+        match locked.iter().position(|s| *s == slot) {
+            Some(index) => {
+                locked.remove(index);
+            }
+            None => locked.push(slot),
+        }
+        let names: Vec<&str> = locked.iter().map(|s| s.name()).collect();
+        self.form.lock = names.join(",");
+    }
+
+    /// Rules out an item: no later search chooses it.
+    pub fn rule_out(&mut self, name: &str, key: &ItemKey) {
+        if !self.form.ruled_out.iter().any(|r| r.key == *key) {
+            self.form.ruled_out.push(RuledOut {
+                name: name.to_string(),
+                key: key.clone(),
+            });
+        }
+    }
+
+    /// Takes the ruled-out item with that number off the list again.
+    pub fn restore(&mut self, index: usize) {
+        if index < self.form.ruled_out.len() {
+            self.form.ruled_out.remove(index);
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop();
+        self.remember();
+    }
+}

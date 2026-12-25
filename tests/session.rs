@@ -1,0 +1,278 @@
+mod common;
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use common::{character, game, item, num};
+use grimdawnresistor::form::Form;
+use grimdawnresistor::item::Slot;
+use grimdawnresistor::paths::{Environment, Os, PathSettings};
+use grimdawnresistor::session::Session;
+use grimdawnresistor::settings::Settings;
+
+/// A game with a hero that wears an old helm, a second character, and two
+/// better helms in the shared stash. Returns the folders and a
+/// configuration folder of its own.
+fn machine(name: &str) -> (PathSettings, Environment) {
+    let mut g = game(name);
+    let old = g.gear(
+        "oldhelm",
+        "ArmorProtective_Head",
+        "Old Helm",
+        &[("defensiveFire", num(5.0))],
+    );
+    let fire = g.gear(
+        "firehelm",
+        "ArmorProtective_Head",
+        "Fire Helm",
+        &[("defensiveFire", num(40.0))],
+    );
+    let warm = g.gear(
+        "warmhelm",
+        "ArmorProtective_Head",
+        "Warm Helm",
+        &[("defensiveFire", num(20.0))],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.level = 30;
+    hero.gear[0] = item(&old);
+    hero.write(&g.save_dir());
+    character("Second Hero").write(&g.save_dir());
+    common::write_shared_stash(&g.save_dir(), &[vec![item(&fire), item(&warm).at(3, 0)]]);
+    let folders = PathSettings {
+        game_dir: Some(g.game_dir()),
+        save_dir: Some(g.save_dir()),
+    };
+    let env = Environment {
+        os: Os::Linux,
+        home: None,
+        config_dir: Some(common::temp_dir(&format!("{name}-config"))),
+        program_dirs: Vec::new(),
+    };
+    (folders, env)
+}
+
+/// Waits for the running search and takes its result in.
+fn finish(session: &mut Session) {
+    let started = Instant::now();
+    while session.searching().is_some() {
+        session.poll();
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the search does not end"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn head(session: &Session) -> String {
+    let proposal = session.proposal.as_ref().expect("a proposal");
+    let row = proposal
+        .main
+        .rows
+        .iter()
+        .find(|row| row.slot == Slot::Head)
+        .expect("a row for the head");
+    format!("{} {}", row.action, row.item)
+}
+
+#[test]
+fn a_session_lists_the_characters_and_searches_in_the_background() {
+    let (folders, env) = machine("session-search");
+    let mut session = Session::start(env, folders);
+    assert_eq!(session.message, None);
+    assert_eq!(session.characters, vec!["Hero", "Second Hero"]);
+    assert_eq!(session.character(), Some("Hero"));
+    assert_eq!(session.form, Form::default());
+    assert!(session.proposal.is_none());
+
+    session.form.resistances = "fire".to_string();
+    session.form.damage = "fire".to_string();
+    session.search();
+    assert!(session.searching().is_some());
+    // A second search does not start while one runs.
+    session.search();
+    finish(&mut session);
+    assert_eq!(session.message, None);
+    assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
+    let proposal = session.proposal.clone().expect("a proposal");
+    assert!(proposal.proven);
+    assert!(
+        proposal.text().starts_with("Hero, level 30: "),
+        "{}",
+        proposal.text()
+    );
+}
+
+#[test]
+fn a_form_that_makes_no_sense_gives_a_message_and_no_search() {
+    let (folders, env) = machine("session-invalid");
+    let mut session = Session::start(env, folders);
+    session.form.damage = "fire".to_string();
+    session.form.mode = "fast".to_string();
+    session.search();
+    assert!(session.searching().is_none());
+    assert_eq!(
+        session.message.as_deref(),
+        Some("unknown mode fast; known: damage, skills, tank")
+    );
+    // The next good search clears the message.
+    session.form.mode = "tank".to_string();
+    session.search();
+    finish(&mut session);
+    assert_eq!(session.message, None);
+}
+
+#[test]
+fn rows_can_be_ruled_out_and_locked_for_the_next_search() {
+    let (folders, env) = machine("session-rows");
+    let mut session = Session::start(env, folders);
+    session.form.resistances = "fire".to_string();
+    session.form.damage = "fire".to_string();
+    session.search();
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
+
+    // Rule out the proposed helm: the next best one comes.
+    let (name, key) = session.proposal.as_ref().unwrap().main.rows[0]
+        .proposed
+        .clone()
+        .expect("an item for the head");
+    assert_eq!(name, "Fire Helm");
+    session.rule_out(&name, &key);
+    session.rule_out(&name, &key);
+    assert_eq!(session.form.ruled_out.len(), 1);
+    session.search();
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Warm Helm (instead of Old Helm)");
+
+    // Lock the slot: the worn helm stays.
+    session.toggle_lock(Slot::Head);
+    assert_eq!(session.form.lock, "head");
+    assert_eq!(session.locked(), vec![Slot::Head]);
+    session.search();
+    finish(&mut session);
+    assert_eq!(head(&session), "keep (locked) Old Helm");
+
+    // Free the slot and take the helm off the list: back to the start.
+    session.toggle_lock(Slot::Head);
+    assert_eq!(session.form.lock, "");
+    session.restore(0);
+    session.restore(0);
+    assert!(session.form.ruled_out.is_empty());
+    session.search();
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
+}
+
+#[test]
+fn each_character_keeps_its_own_form_across_sessions() {
+    let (folders, env) = machine("session-remember");
+    {
+        let mut session = Session::start(env.clone(), folders.clone());
+        session.form.resistances = "fire".to_string();
+        session.form.damage = "fire".to_string();
+        session.form.replace_components = true;
+        session.search();
+        finish(&mut session);
+        let (name, key) = session.proposal.as_ref().unwrap().main.rows[0]
+            .proposed
+            .clone()
+            .unwrap();
+        session.rule_out(&name, &key);
+        // The other character starts with the defaults and gets its own.
+        session.select(1);
+        assert_eq!(session.character(), Some("Second Hero"));
+        assert_eq!(session.form, Form::default());
+        assert!(session.proposal.is_none());
+        session.form.mode = "tank".to_string();
+    }
+    let file = env.characters_file().unwrap();
+    let stored = Settings::load(&file).unwrap();
+    assert_eq!(stored.characters.len(), 2);
+
+    let mut session = Session::start(env, folders);
+    assert_eq!(session.character(), Some("Hero"));
+    assert_eq!(session.form.resistances, "fire");
+    assert!(session.form.replace_components);
+    assert_eq!(session.form.ruled_out.len(), 1);
+    assert_eq!(session.form.ruled_out[0].name, "Fire Helm");
+    session.select(1);
+    assert_eq!(session.form.mode, "tank");
+    assert!(session.form.ruled_out.is_empty());
+    // A ruled-out item stays ruled out in the next session.
+    session.select(0);
+    session.search();
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Warm Helm (instead of Old Helm)");
+}
+
+#[test]
+fn a_changed_savegame_is_noted_and_starts_no_search() {
+    let (folders, env) = machine("session-saves");
+    let save_dir = folders.save_dir.clone().unwrap();
+    let mut session = Session::start(env, folders);
+    // Nothing to compare with before the first search.
+    assert!(!session.check_saves());
+    session.form.resistances = "fire".to_string();
+    session.form.damage = "fire".to_string();
+    session.search();
+    finish(&mut session);
+    assert!(!session.check_saves());
+    assert!(!session.saves_changed);
+
+    // The game writes a savegame.
+    let later = SystemTime::now() + Duration::from_secs(60);
+    let file: PathBuf = grimdawnresistor::paths::GamePaths {
+        game_dir: PathBuf::new(),
+        save_dir: save_dir.clone(),
+    }
+    .character_files()
+    .remove(0);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert!(session.check_saves());
+    assert!(session.saves_changed);
+    // It is news only once, and no search starts by itself.
+    assert!(!session.check_saves());
+    assert!(session.searching().is_none());
+    // The next search reads the new saves.
+    session.search();
+    finish(&mut session);
+    assert!(!session.saves_changed);
+    assert!(!session.check_saves());
+}
+
+#[test]
+fn folders_that_are_wrong_give_a_message_and_right_ones_are_kept() {
+    let (folders, env) = machine("session-folders");
+    let wrong = PathSettings {
+        game_dir: Some(PathBuf::from("/nowhere/at/all")),
+        save_dir: folders.save_dir.clone(),
+    };
+    let mut session = Session::start(env.clone(), wrong);
+    assert!(session.characters.is_empty());
+    assert_eq!(
+        session.message.as_deref(),
+        Some("/nowhere/at/all is not a Grim Dawn installation (no database/database.arz)")
+    );
+    session.search();
+    assert_eq!(session.message.as_deref(), Some("no character to equip"));
+
+    session.game_dir = folders.game_dir.clone().unwrap().display().to_string();
+    session.apply_folders();
+    assert_eq!(session.message, None);
+    assert_eq!(session.characters.len(), 2);
+    drop(session);
+    // The next start finds them in the configuration file.
+    let stored = PathSettings::load(&env.config_file().unwrap()).unwrap();
+    assert_eq!(stored, folders);
+    let session = Session::start(env, PathSettings::default());
+    assert_eq!(session.characters.len(), 2);
+    assert_eq!(session.game_dir, folders.game_dir.unwrap().display().to_string());
+}
