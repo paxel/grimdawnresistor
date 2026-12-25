@@ -9,6 +9,7 @@
 //! best items still to come cannot beat the best set found so far.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::damage::DamageGoal;
@@ -263,6 +264,12 @@ pub struct Problem<'a> {
     pub hands: Hands,
     /// Slots the search must leave as they are.
     pub locked: Vec<Slot>,
+    /// Items the search must not choose, by their numbers in the pool. An
+    /// item in a locked slot stays all the same.
+    pub excluded: Vec<usize>,
+    /// Set from outside to end the search early: it then returns the best
+    /// set found so far, like at the time limit.
+    pub stop: Option<&'a AtomicBool>,
     pub mode: Mode,
     /// Whether a loose component may take the place of an inserted one.
     pub replace_components: bool,
@@ -722,7 +729,7 @@ impl<'a> Problem<'a> {
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
         if self.wearer.points.is_none() {
-            return self.solve_from(None, &[]);
+            return self.solve_from(None, &self.excluded);
         }
         // First the best set with the attribute points where they are: a
         // set that asks to move points must beat it.
@@ -733,8 +740,8 @@ impl<'a> Problem<'a> {
             },
             ..self.clone()
         }
-        .solve_from(None, &[]);
-        self.solve_from(Some(&settled), &[])
+        .solve_from(None, &self.excluded);
+        self.solve_from(Some(&settled), &self.excluded)
     }
 
     /// Searches the best hands for the weapon set that is not in use, by
@@ -747,7 +754,8 @@ impl<'a> Problem<'a> {
         // Any place that is neither worn nor made: only the search reads it.
         let aside = Location::SharedStash { tab: 0, x: 0, y: 0 };
         let mut pool = self.pool.clone();
-        let mut in_main_hands = Vec::new();
+        // Gone for the second set: what is ruled out, and the main set's hands.
+        let mut in_main_hands = self.excluded.clone();
         for (index, entry) in pool.items.iter_mut().enumerate() {
             let slot = main
                 .slots
@@ -924,6 +932,7 @@ impl<'a> Problem<'a> {
                 if let Location::Equipped(slot) = self.pool.items[candidate.index].location
                     && group.slots.contains(&slot)
                     && !worn.contains(&(slot, candidate.index))
+                    && !without.items.contains(&candidate.index)
                 {
                     worn.push((slot, candidate.index));
                 }
@@ -2021,7 +2030,8 @@ impl<'a> Search<'a> {
             return;
         }
         self.nodes += 1;
-        if self.nodes.is_multiple_of(4096) && self.started.elapsed() >= self.limit {
+        let stopped = || self.problem.stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+        if self.nodes.is_multiple_of(4096) && (self.started.elapsed() >= self.limit || stopped()) {
             self.timed_out = true;
             return;
         }

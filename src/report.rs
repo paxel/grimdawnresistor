@@ -1,6 +1,7 @@
 //! One run of the tool: read everything, search, and say what to move.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::character::Character;
@@ -12,6 +13,7 @@ use crate::paths::GamePaths;
 use crate::pool::{Mules, Pool};
 use crate::recipes::Recipes;
 use crate::resist::ResistGoal;
+use crate::save::ItemKey;
 use crate::skills::SkillGoal;
 use crate::stash::{Materials, SharedStash};
 use crate::tough::Toughness;
@@ -40,6 +42,8 @@ pub struct Options {
     pub respec: bool,
     /// The other characters whose worn items may be taken.
     pub mules: Mules,
+    /// Items that must not be chosen. An item in a locked slot stays.
+    pub excluded: Vec<ItemKey>,
     /// The mode by which the hands of the second weapon set are chosen;
     /// `None` leaves that set alone.
     pub second_set: Option<Mode>,
@@ -57,8 +61,79 @@ pub fn character_names(paths: &GamePaths) -> Result<Vec<String>> {
         .collect()
 }
 
+/// One row of a proposal: what to do in a slot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub slot: Slot,
+    /// `keep`, `swap`, `craft`, `take off` or `-`.
+    pub action: String,
+    /// The name of the item, with the one it replaces.
+    pub item: String,
+    /// Where the item to put on lies; empty when nothing moves.
+    pub place: String,
+    /// The item the proposal puts into the slot, if any.
+    pub key: Option<ItemKey>,
+}
+
+/// The slot rows of a set with the text that belongs to them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// The lines above the rows.
+    pub header: String,
+    pub rows: Vec<Row>,
+    /// Everything below the rows: components, resistances, scores.
+    pub details: String,
+}
+
+/// What a run proposes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub main: Part,
+    /// The hands of the second weapon set, when asked for.
+    pub second: Option<Part>,
+    /// False when a search ended before its result was proven.
+    pub proven: bool,
+}
+
+impl Part {
+    fn text(&self) -> String {
+        let mut rows = vec![vec![
+            "Slot".to_string(),
+            "Do".to_string(),
+            "Item".to_string(),
+            "Where".to_string(),
+        ]];
+        for row in &self.rows {
+            rows.push(vec![
+                row.slot.to_string(),
+                row.action.clone(),
+                row.item.clone(),
+                row.place.clone(),
+            ]);
+        }
+        format!("{}\n{}{}", self.header, table(&rows), self.details)
+    }
+}
+
+impl Proposal {
+    /// The report as the command line prints it.
+    pub fn text(&self) -> String {
+        let mut text = self.main.text();
+        if let Some(second) = &self.second {
+            text.push_str(&second.text());
+        }
+        text
+    }
+}
+
 /// Reads game and savegames, searches the best set and describes it.
 pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
+    propose(paths, options, None).map(|proposal| proposal.text())
+}
+
+/// Reads game and savegames and searches the best set. `stop` ends the
+/// search early when it is set; the proposal is then the best set so far.
+pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) -> Result<Proposal> {
     let data = GameData::open(paths)?;
     let mut characters = Vec::new();
     for file in paths.character_files() {
@@ -132,6 +207,14 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         },
         hands: Hands::of(options.weapons, &pool),
         locked: options.locked.clone(),
+        excluded: pool
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| options.excluded.contains(&entry.item.saved.key()))
+            .map(|(index, _)| index)
+            .collect(),
+        stop,
         replace_components: options.replace_components,
         mode: options.mode,
         time_limit: options.time_limit,
@@ -141,7 +224,7 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     let second = options
         .second_set
         .map(|mode| problem.second_set(&solution, mode, options.second_weapons));
-    let mut text = render(
+    let main = render(
         &hero,
         options,
         &pool,
@@ -150,10 +233,12 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         &before,
         &solution,
     );
-    if let (Some(second), Some(mode)) = (&second, options.second_set) {
-        text.push_str(&second_report(options, mode, &pool, second));
-    }
-    Ok(text)
+    let proven = solution.proven_optimal && second.as_ref().is_none_or(|s| s.solution.proven_optimal);
+    let second = match (&second, options.second_set) {
+        (Some(second), Some(mode)) => Some(second_report(options, mode, &pool, second)),
+        _ => None,
+    };
+    Ok(Proposal { main, second, proven })
 }
 
 /// A table with left-aligned columns, two spaces apart.
@@ -198,7 +283,7 @@ fn render(
     points: Option<Points>,
     before: &Evaluation,
     solution: &Solution,
-) -> String {
+) -> Part {
     let mut out = String::new();
     let mode = mode_text(options.mode);
     out.push_str(&format!(
@@ -229,9 +314,8 @@ fn render(
             Some((*slot, index))
         })
         .collect();
-    let (rows, swaps, crafts) = slot_rows(pool, &now, solution, &Slot::ALL, &options.locked);
-    out.push('\n');
-    out.push_str(&table(&rows));
+    let (set_rows, swaps, crafts) = slot_rows(pool, &now, solution, &Slot::ALL, &options.locked);
+    let header = std::mem::take(&mut out);
     out.push_str(&component_rows(pool, solution, &Slot::ALL));
 
     if let Some(now) = points {
@@ -326,7 +410,11 @@ fn render(
             options.time_limit.as_secs()
         ));
     }
-    out
+    Part {
+        header,
+        rows: set_rows,
+        details: out,
+    }
 }
 
 /// What the resistances count up to, in words.
@@ -356,14 +444,9 @@ fn slot_rows(
     solution: &Solution,
     slots: &[Slot],
     locked: &[Slot],
-) -> (Vec<Vec<String>>, usize, usize) {
+) -> (Vec<Row>, usize, usize) {
     let name = |index: &usize| pool.items[*index].item.name.clone();
-    let mut rows = vec![vec![
-        "Slot".to_string(),
-        "Do".to_string(),
-        "Item".to_string(),
-        "Where".to_string(),
-    ]];
+    let mut rows = Vec::new();
     let mut swaps = 0;
     let mut crafts = 0;
     for slot in slots {
@@ -390,7 +473,16 @@ fn slot_rows(
         if action == "swap" || action == "craft" || action == "take off" {
             swaps += 1;
         }
-        rows.push(vec![slot.to_string(), action, item, place]);
+        rows.push(Row {
+            slot: *slot,
+            action,
+            item,
+            place,
+            key: solution
+                .slots
+                .get(slot)
+                .map(|index| pool.items[*index].item.saved.key()),
+        });
     }
     (rows, swaps, crafts)
 }
@@ -426,7 +518,7 @@ fn component_rows(pool: &Pool, solution: &Solution, slots: &[Slot]) -> String {
 }
 
 /// What to put into the hands of the weapon set that is not in use.
-fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet) -> String {
+fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet) -> Part {
     let target = limit_text(options);
     const HANDS: [Slot; 2] = [Slot::MainHand, Slot::OffHand];
     let now: BTreeMap<Slot, usize> = pool
@@ -440,9 +532,8 @@ fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet)
         .collect();
     let solution = &second.solution;
     let (rows, _, _) = slot_rows(pool, &now, solution, &HANDS, &[]);
-    let mut out = format!("\nSecond weapon set: {}\n\n", mode_text(mode));
-    out.push_str(&table(&rows));
-    out.push_str(&component_rows(pool, solution, &HANDS));
+    let header = format!("\nSecond weapon set: {}\n", mode_text(mode));
+    let mut out = component_rows(pool, solution, &HANDS);
     out.push_str(&format!(
         "\nWith the second set in hand, resistance points missing to {target}: {} before, {} after\n",
         number(second.before.missing),
@@ -468,7 +559,11 @@ fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet)
             options.time_limit.as_secs()
         ));
     }
-    out
+    Part {
+        header,
+        rows,
+        details: out,
+    }
 }
 
 /// The bonus levels to the skills of the character, and the skills that

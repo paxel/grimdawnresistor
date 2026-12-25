@@ -33,6 +33,7 @@ fn options(character: &str) -> Options {
         replace_components: false,
         respec: false,
         mules: Default::default(),
+        excluded: Vec::new(),
         second_set: None,
         second_weapons: None,
         time_limit: Duration::from_secs(10),

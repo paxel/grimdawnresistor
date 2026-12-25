@@ -6,6 +6,35 @@ use crate::{Error, Result};
 /// Container version 5 stores the short item layout, version 11 the extended one.
 const LAST_SHORT_ITEM_VERSION: u32 = 5;
 
+/// What tells one stored item from every other: its records and its seed.
+/// It stays the same when the item moves to another bag or stash.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemKey {
+    pub base: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prefix: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub suffix: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub modifier: String,
+    #[serde(default)]
+    pub seed: u32,
+}
+
+impl SavedItem {
+    /// The key of this item.
+    pub fn key(&self) -> ItemKey {
+        ItemKey {
+            base: self.base.clone(),
+            prefix: self.prefix.clone(),
+            suffix: self.suffix.clone(),
+            modifier: self.modifier.clone(),
+            seed: self.seed,
+        }
+    }
+}
+
 /// An item as a savegame stores it: database record names plus seeds.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedItem {

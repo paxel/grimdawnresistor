@@ -171,6 +171,7 @@ fn run(cli: &Cli) -> Result<String> {
             None if cli.mules_all => Mules::All,
             None => Mules::None,
         },
+        excluded: Vec::new(),
         replace_components: cli.replace_components,
         respec: cli.respec,
         second_set: cli.second_set.as_deref().map(Mode::parse).transpose()?,

@@ -144,6 +144,8 @@ fn resistances_come_first_and_damage_breaks_ties() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -192,6 +194,8 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -231,6 +235,8 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -277,6 +283,8 @@ fn best_hands(
         wearer: Wearer::unrestricted(),
         hands: Hands::of(setup, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -402,6 +410,8 @@ fn a_raised_cap_counts_when_it_is_filled() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -658,6 +668,8 @@ fn the_search_finds_what_trying_everything_finds() {
                 },
                 hands: Hands::of(wide.then_some(WeaponSetup::Dual), &pool),
                 locked: locked.clone(),
+                excluded: Vec::new(),
+                stop: None,
                 mode,
                 replace_components: false,
                 time_limit: Duration::from_secs(30),
@@ -723,6 +735,8 @@ fn a_search_that_runs_out_of_time_says_so() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::ZERO,
@@ -766,6 +780,8 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
         },
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -812,6 +828,8 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         wearer: wearer(310.0),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -866,6 +884,8 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: parse_slots("ring1, Head, legs").unwrap(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -916,6 +936,8 @@ fn a_locked_hand_keeps_its_weapon() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::OffHand],
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -994,6 +1016,8 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1042,6 +1066,8 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Head],
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1122,6 +1148,8 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
         },
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Hands],
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1176,6 +1204,8 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1221,6 +1251,8 @@ fn a_worn_item_stays_when_nothing_is_better() {
             },
             hands: Hands::of(None, &pool),
             locked: Vec::new(),
+            excluded: Vec::new(),
+            stop: None,
             mode,
             replace_components: false,
             time_limit: Duration::from_secs(10),
@@ -1275,6 +1307,8 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: vec![Slot::Feet],
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1326,6 +1360,8 @@ fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1367,6 +1403,8 @@ fn craft_problem<'a>(pool: &'a Pool, resist: &'a ResistGoal, damage: &'a DamageG
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1576,6 +1614,8 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
                 wearer: Wearer::unrestricted(),
                 hands: Hands::of(None, pool),
                 locked: Vec::new(),
+                excluded: Vec::new(),
+                stop: None,
                 mode,
                 replace_components: round % 2 == 0,
                 time_limit: Duration::from_secs(10),
@@ -1660,6 +1700,8 @@ fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Skills,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1707,6 +1749,8 @@ fn a_target_below_the_cap_leaves_slots_to_the_second_goal() {
             wearer: Wearer::unrestricted(),
             hands: Hands::of(None, &pool),
             locked: Vec::new(),
+            excluded: Vec::new(),
+            stop: None,
             mode: Mode::Damage,
             replace_components: false,
             time_limit: Duration::from_secs(10),
@@ -1758,6 +1802,8 @@ fn the_components_count_when_the_items_are_chosen() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -1948,6 +1994,8 @@ fn the_search_finds_what_trying_every_item_and_component_finds() {
                 wearer: Wearer::unrestricted(),
                 hands: Hands::of(None, &pool),
                 locked: Vec::new(),
+                excluded: Vec::new(),
+                stop: None,
                 mode,
                 replace_components: round % 2 == 0,
                 time_limit: Duration::from_secs(30),
@@ -1994,6 +2042,8 @@ fn a_component_that_can_run_out_does_not_push_other_items_aside() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -2043,6 +2093,8 @@ fn respec_problem<'a>(
         wearer,
         hands: Hands::of(None, pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -2295,6 +2347,8 @@ fn the_tank_mode_rates_toughness_before_damage_and_leaves_skills_out() {
         wearer: Wearer::unrestricted(),
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
         mode: Mode::Tank,
         replace_components: false,
         time_limit: Duration::from_secs(10),
@@ -2504,4 +2558,127 @@ fn the_second_set_is_worn_with_the_points_as_the_main_set_moves_them() {
     );
     // The second set moves no points of its own.
     assert_eq!(second.solution.points, None);
+}
+
+#[test]
+fn a_ruled_out_item_is_not_chosen_unless_its_slot_is_locked() {
+    let pool = Pool {
+        items: vec![
+            worn(
+                make("Worn Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+                Slot::Head,
+            ),
+            spare(make("Good Helm", ItemKind::Head, &[("defensiveFire", 20.0)]), 0),
+            spare(make("Weak Helm", ItemKind::Head, &[("defensiveFire", 10.0)]), 1),
+            spare(make("Boots", ItemKind::Feet, &[("defensiveFire", 10.0)]), 2),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = |excluded: Vec<usize>, locked: Vec<Slot>| Problem {
+        excluded,
+        locked,
+        ..respec_problem(&pool, &resist, &damage, Wearer::unrestricted())
+    };
+    let head = |solution: &grimdawnresistor::optimize::Solution| held(&pool, &solution.slots, Slot::Head);
+
+    assert_eq!(
+        head(&problem(vec![], vec![]).solve()).as_deref(),
+        Some("Worn Helm")
+    );
+    // The worn helm ruled out: the next best takes its place.
+    let solution = problem(vec![0], vec![]).solve();
+    assert_eq!(head(&solution).as_deref(), Some("Good Helm"));
+    assert!(solution.proven_optimal);
+    // Everything for the head ruled out: the slot stays empty.
+    let solution = problem(vec![0, 1, 2], vec![]).solve();
+    assert_eq!(head(&solution), None);
+    assert_eq!(held(&pool, &solution.slots, Slot::Feet).as_deref(), Some("Boots"));
+    // A locked slot keeps its item all the same.
+    let solution = problem(vec![0], vec![Slot::Head]).solve();
+    assert_eq!(head(&solution).as_deref(), Some("Worn Helm"));
+}
+
+#[test]
+fn a_stopped_search_gives_a_set_that_can_be_worn_and_is_not_proven() {
+    // Too many nearly equal items to finish before the stop is seen.
+    let mut seed = 7u32;
+    let mut next = |range: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % range
+    };
+    let fields = [
+        "defensiveFire",
+        "defensiveCold",
+        "defensiveLightning",
+        "defensivePoison",
+        "defensivePierce",
+    ];
+    let kinds = [
+        ItemKind::Head,
+        ItemKind::Chest,
+        ItemKind::Legs,
+        ItemKind::Feet,
+        ItemKind::Hands,
+        ItemKind::Waist,
+        ItemKind::Shoulders,
+        ItemKind::Ring,
+        ItemKind::Amulet,
+        ItemKind::Medal,
+    ];
+    let mut items = Vec::new();
+    for kind in kinds {
+        for n in 0..30 {
+            let mut values: Vec<(&str, f32)> = fields.iter().map(|f| (*f, next(14) as f32)).collect();
+            values.push(("offensiveFireModifier", next(50) as f32));
+            items.push(spare(
+                make(&format!("{kind:?} {n}"), kind, &values),
+                items.len() as u32,
+            ));
+        }
+    }
+    let pool = Pool {
+        items,
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[
+        Resistance::Fire,
+        Resistance::Cold,
+        Resistance::Lightning,
+        Resistance::Poison,
+        Resistance::Pierce,
+    ]);
+    let damage = fire_goal();
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let problem = Problem {
+        stop: Some(&stop),
+        time_limit: Duration::from_secs(60),
+        ..respec_problem(&pool, &resist, &damage, Wearer::unrestricted())
+    };
+    let started = std::time::Instant::now();
+    let solution = problem.solve();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!solution.proven_optimal);
+    assert!(solution.slots.len() >= 10, "{:?}", solution.slots);
+    let chosen: Vec<usize> = solution.slots.values().copied().collect();
+    assert!(problem.wearable(&chosen));
+    // The second set honours the stop as well.
+    let second = problem.second_set(&solution, Mode::Tank, Some(WeaponSetup::Shield));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(second.solution.slots.len() >= 10);
 }
