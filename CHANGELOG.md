@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.4.0]
 
+### Added
+- A window with a form for the character and every option, and the proposal next to it ([gdr-1031](https://github.com/paxel/grimdawnresistor/issues/32)).
+- A terminal front end with the same form and proposal, `gdr --tui` ([gdr-1032](https://github.com/paxel/grimdawnresistor/issues/33)).
+- Rows of the proposal can lock their slot or rule out their item for the next search ([gdr-1033](https://github.com/paxel/grimdawnresistor/issues/34)).
+- The front ends remember the form of each character, ruled-out items included ([gdr-1034](https://github.com/paxel/grimdawnresistor/issues/35)).
+- The front ends say when the savegames changed since the search ([gdr-1035](https://github.com/paxel/grimdawnresistor/issues/36)).
+- A running search can be stopped in the front ends; the best set found so far is shown as not proven ([gdr-1036](https://github.com/paxel/grimdawnresistor/issues/37)).
+- The window writes its menu entry and icon on Linux ([gdr-1037](https://github.com/paxel/grimdawnresistor/issues/38)).
+- An auto mode in the front ends that searches when the savegames change and beeps at a new outfit ([gdr-1038](https://github.com/paxel/grimdawnresistor/issues/39)).
+
+### Changed
+- `gdr` without a character opens the window instead of listing the characters ([gdr-1031](https://github.com/paxel/grimdawnresistor/issues/32)).
+
 ---
 
 Historical changes have been moved to [OLDER_CHANGES.md](OLDER_CHANGES.md).

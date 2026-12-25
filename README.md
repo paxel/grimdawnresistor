@@ -19,10 +19,14 @@ cargo install --git https://github.com/paxel/grimdawnresistor
 ## Usage
 
 ```sh
-gdr                              # list the characters found
-gdr Hero --damage fire,burn      # best set for Hero: resistances first, fire damage second
+gdr                              # open the window
+gdr --tui                        # open the terminal front end
+gdr Hero --damage fire,burn      # print the best set for Hero: resistances first, fire damage second
 gdr Hero --damage fire --mode skills   # resistances first, Hero's own skills second
 ```
+
+Without a character `gdr` opens a front end; with one it prints its answer and ends. The
+[front ends](#the-front-ends) offer every option of the command line in a form.
 
 The answer names, per slot, whether to keep or swap the item and where the new one lies, the
 loose components to put into empty sockets, and the resistances and the damage score before and
@@ -174,6 +178,46 @@ of the chosen set.
 The tool does not know what skills and devotions add to the resistances. Give it by hand with
 `--base-resist`, otherwise the "before" and "after" values are those of the items alone, minus
 the penalty of the difficulty.
+
+### The front ends
+
+The window (`gdr`) and the terminal front end (`gdr --tui`) do the same, one character at a
+time: choose the character, set the options in the form, search. The form has a field for every
+option of the table above. The proposal then shows the same rows and details as the command
+line prints.
+
+- **Stop**: a running search can be stopped. The best set found so far is shown, marked as not
+  proven.
+- **Lock** a row to leave that slot as it is worn now, **rule out** a row's item to keep the
+  search from choosing it; then search again. A ruled-out item stays ruled out until it is taken
+  off the list in the form ("Restore").
+- **Changed savegames**: when the game writes the savegames after a search, the front end says
+  so; the search is run again when asked.
+- **Auto mode**: with this switch of the form on, a change of the savegames starts a search by
+  itself, and a beep sounds when that search proposes a new outfit. The beep is played with
+  `pw-play`, `paplay` or `aplay`, whichever is there; the terminal front end rings the terminal
+  bell as well.
+
+The form of each character is remembered in `characters.toml` next to the configuration file
+(`~/.config/gdr/characters.toml` on Linux), ruled-out items included. The game and save folder
+set in the form are written to the configuration file.
+
+| Key in `gdr --tui`      | Does                                               |
+|-------------------------|----------------------------------------------------|
+| `Tab`                   | switch between the form and the proposal           |
+| `Up`, `Down`            | move to another line or row                        |
+| `Enter`                 | edit a text; `Enter` again ends it                 |
+| `Left`, `Right`, space  | change a choice or a switch, or the character      |
+| `s`                     | search                                             |
+| `x`                     | stop the search                                    |
+| `l`                     | lock or unlock the slot of the row                 |
+| `o`                     | rule out the item of the row                       |
+| `Del`                   | take a ruled-out item off the list (in the form)   |
+| `PgUp`, `PgDn`          | scroll the proposal                                |
+| `q`                     | quit                                               |
+
+On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
+it can be started from the application menu wherever `gdr` was unpacked.
 
 ### Where the game is
 
