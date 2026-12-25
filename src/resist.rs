@@ -228,9 +228,41 @@ impl ResistValue {
     }
 }
 
+/// What comes first among the resistances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Prefer {
+    /// As many resistances at the cap as possible, then as few points
+    /// missing as possible.
+    #[default]
+    Capped,
+    /// As few points missing in total as possible.
+    Balanced,
+}
+
+impl Prefer {
+    pub fn parse(name: &str) -> Result<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "capped" => Ok(Self::Capped),
+            "balanced" => Ok(Self::Balanced),
+            other => Err(Error::Input(format!(
+                "unknown resistance goal {other}; known: capped, balanced"
+            ))),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Capped => "capped",
+            Self::Balanced => "balanced",
+        }
+    }
+}
+
 /// What "resistances max" means for one run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResistGoal {
+    /// What comes first: more resistances at the cap, or fewer points missing.
+    pub prefer: Prefer,
     /// The resistances that count.
     pub resistances: Vec<Resistance>,
     pub difficulty: Difficulty,
@@ -246,6 +278,7 @@ pub struct ResistGoal {
 impl Default for ResistGoal {
     fn default() -> Self {
         Self {
+            prefer: Prefer::default(),
             resistances: Resistance::DEFAULT.to_vec(),
             difficulty: Difficulty::default(),
             overcap: 0.0,
@@ -261,6 +294,14 @@ impl ResistGoal {
     pub fn limit(&self, cap: f32) -> f32 {
         let limit = cap + self.overcap;
         self.target.map_or(limit, |target| limit.min(target))
+    }
+
+    /// The value a resistance has to reach to count as capped: the cap
+    /// every character has, or the target when that is lower. A cap that
+    /// an item raised does not move it, so more resistance never loses a
+    /// capped one.
+    pub fn capped_at(&self) -> f32 {
+        self.target.map_or(BASE_CAP, |target| target.min(BASE_CAP))
     }
 
     /// The counted resistances of a set with the given summed item values.

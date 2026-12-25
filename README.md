@@ -78,6 +78,7 @@ as part of it.
 | `--profile FILE`         | A profile file with damage types and the weights of damage and toughness     | built-in weights            |
 | `--print-profile`        | Print the built-in profile as a starting point for a profile file            |                             |
 | `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                  |
+| `--resist-goal NAME`     | `capped`: as many resistances at the cap as possible; `balanced`: see below  | `capped`                    |
 | `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                        |
 | `--overcap N`            | Points above the cap that still count, against resistance reduction          | `0`                         |
 | `--target N`             | The value that is enough for every counted resistance, e.g. `70`             | the cap                     |
@@ -113,6 +114,20 @@ damage, attack and cast speed, offensive ability. The weights live in a profile 
 ```sh
 gdr --print-profile > fire.toml   # then edit damage_types and the weights
 gdr Hero --profile fire.toml
+```
+
+### Capped or balanced
+
+Among the resistances, as many as possible at the cap of 80 come first: a set with five capped
+resistances beats one with four, however many points the four have. Among sets with as many
+capped, the one with fewer points missing in total wins. A resistance counts as capped at 80,
+or at `--target` when that is lower.
+
+`--resist-goal balanced` looks at the missing points alone. It gives up a capped resistance when
+that fills a larger hole somewhere else:
+
+```sh
+gdr Hero --damage fire --resist-goal balanced
 ```
 
 ### Less than the cap

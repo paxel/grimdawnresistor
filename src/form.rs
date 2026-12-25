@@ -11,7 +11,7 @@ use crate::damage::{Profile, parse_types};
 use crate::optimize::{Mode, WeaponSetup, parse_slots};
 use crate::pool::Mules;
 use crate::report::{DEFAULT_TIME_LIMIT, Options};
-use crate::resist::{Difficulty, ResistGoal, parse_base, parse_list};
+use crate::resist::{Difficulty, Prefer, ResistGoal, parse_base, parse_list};
 use crate::save::ItemKey;
 use crate::{Error, Result};
 
@@ -35,6 +35,8 @@ pub struct Form {
     pub profile: String,
     /// `normal`, `elite` or `ultimate`.
     pub difficulty: String,
+    /// `capped` or `balanced`: what comes first among the resistances.
+    pub resist_goal: String,
     /// Resistances from skills and devotions, e.g. `fire=20,cold=15`.
     pub base_resist: String,
     /// Points above the cap that still count.
@@ -74,6 +76,7 @@ impl Default for Form {
             damage: String::new(),
             profile: String::new(),
             difficulty: "ultimate".to_string(),
+            resist_goal: Prefer::default().name().to_string(),
             base_resist: String::new(),
             overcap: "0".to_string(),
             target: String::new(),
@@ -123,6 +126,7 @@ impl Form {
             return Err(Error::Input("--overcap cannot be negative".to_string()));
         }
         let mut resist = ResistGoal {
+            prefer: Prefer::parse(&self.resist_goal)?,
             difficulty: Difficulty::parse(&self.difficulty)?,
             overcap,
             target: given(&self.target)
@@ -199,6 +203,7 @@ pub enum FieldId {
     Respec,
     TimeLimit,
     Auto,
+    ResistGoal,
 }
 
 /// How a field is filled in.
@@ -239,7 +244,9 @@ const SECOND_MODES: &[(&str, &str)] = &[
 ];
 
 /// Every field, in the order the front ends show them.
-pub const FIELDS: [Field; 18] = [
+const RESIST_GOALS: &[(&str, &str)] = &[("capped", "prefer more capped"), ("balanced", "balanced")];
+
+pub const FIELDS: [Field; 19] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
@@ -251,6 +258,12 @@ pub const FIELDS: [Field; 18] = [
         label: "Damage types",
         hint: "fire,burn or elemental or pets; empty: from the profile",
         kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::ResistGoal,
+        label: "Resistance goal",
+        hint: "as many resistances at the cap as possible, or as few points missing in total",
+        kind: Kind::Choice(RESIST_GOALS),
     },
     Field {
         id: FieldId::Difficulty,
@@ -358,6 +371,7 @@ impl Form {
             FieldId::Damage => &self.damage,
             FieldId::Profile => &self.profile,
             FieldId::Difficulty => &self.difficulty,
+            FieldId::ResistGoal => &self.resist_goal,
             FieldId::BaseResist => &self.base_resist,
             FieldId::Overcap => &self.overcap,
             FieldId::Target => &self.target,
@@ -379,6 +393,7 @@ impl Form {
             FieldId::Damage => &mut self.damage,
             FieldId::Profile => &mut self.profile,
             FieldId::Difficulty => &mut self.difficulty,
+            FieldId::ResistGoal => &mut self.resist_goal,
             FieldId::BaseResist => &mut self.base_resist,
             FieldId::Overcap => &mut self.overcap,
             FieldId::Target => &mut self.target,

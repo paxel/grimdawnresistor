@@ -18,6 +18,7 @@ fn options(character: &str) -> Options {
         mode: Mode::Damage,
         resist: ResistGoal {
             resistances: vec![Resistance::Fire, Resistance::Cold],
+            prefer: grimdawnresistor::resist::Prefer::Capped,
             difficulty: Difficulty::Normal,
             overcap: 0.0,
             target: None,
@@ -131,6 +132,7 @@ fn the_report_says_what_to_move_from_where_and_what_it_brings() {
     assert_eq!(line("  feet"), "feet Ember shared stash tab 2, column 1 row 1");
     assert_eq!(line("fire"), "fire 5 58 80");
     assert_eq!(line("cold"), "cold 30 30 80");
+    assert_eq!(line("Resistances at"), "Resistances at 80: 0 before, 0 after");
     assert_eq!(
         line("Resistance points"),
         "Resistance points missing to cap: 125 before, 72 after"

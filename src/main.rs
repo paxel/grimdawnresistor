@@ -43,6 +43,11 @@ struct Cli {
     #[arg(long, default_value = "ultimate")]
     difficulty: String,
 
+    /// What comes first among the resistances: capped (as many at the
+    /// cap as possible) or balanced (as few points missing as possible)
+    #[arg(long, default_value = "capped")]
+    resist_goal: String,
+
     /// Resistances from skills and devotions, e.g. fire=20,cold=15
     #[arg(long)]
     base_resist: Option<String>,
@@ -123,6 +128,7 @@ fn run(cli: &Cli) -> Result<String> {
             .map(|file| file.display().to_string())
             .unwrap_or_default(),
         difficulty: cli.difficulty.clone(),
+        resist_goal: cli.resist_goal.clone(),
         base_resist: text(&cli.base_resist),
         overcap: cli.overcap.to_string(),
         target: cli.target.map(|t| t.to_string()).unwrap_or_default(),

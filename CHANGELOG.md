@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An auto mode in the front ends that searches when the savegames change and beeps at a new outfit ([gdr-1038](https://github.com/paxel/grimdawnresistor/issues/39)).
 
 ### Changed
+- As many resistances at the cap as possible now come first; `--resist-goal balanced` brings back the fewest missing points in total ([gdr-1039](https://github.com/paxel/grimdawnresistor/issues/40)).
 - `gdr` without a character opens the window instead of listing the characters ([gdr-1031](https://github.com/paxel/grimdawnresistor/issues/32)).
 
 ---

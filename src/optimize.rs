@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::damage::DamageGoal;
 use crate::item::{AttributeBonus, Attributes, ItemKind, Points, Slot, Stats};
 use crate::pool::{Location, Pool};
-use crate::resist::{ResistGoal, ResistValue};
+use crate::resist::{Prefer, ResistGoal, ResistValue};
 use crate::skills::SkillGoal;
 use crate::tough::Toughness;
 use crate::{Error, Result};
@@ -192,6 +192,8 @@ const EPSILON: f32 = 1e-3;
 pub struct Evaluation {
     /// Every counted resistance with its value and cap.
     pub resistances: Vec<ResistValue>,
+    /// How many counted resistances are capped (see [`ResistGoal::capped_at`]).
+    pub capped: usize,
     /// Points missing up to the limit of the resistance goal, over all counted resistances.
     pub missing: f32,
     /// The resistance points that count: each value up to its limit.
@@ -305,8 +307,8 @@ struct Found {
     timed_out: bool,
     /// False when no set was found at all.
     complete: bool,
-    /// The first goal of the set.
-    first: f32,
+    /// The first goal of the set: capped resistances, then points.
+    first: [f32; 2],
 }
 
 /// How a search is to run.
@@ -316,8 +318,9 @@ struct Run<'a> {
     must_fill: bool,
     /// Only the first goal counts.
     first_only: bool,
-    /// The most the first goal can reach, when a search has proven it.
-    known_first: Option<f32>,
+    /// The most the first goal can reach, when a search has proven it:
+    /// the capped resistances, and the points of a set with that many.
+    known_first: Option<[f32; 2]>,
     limit: Duration,
     /// Sets to start from.
     start: Vec<&'a Found>,
@@ -665,7 +668,9 @@ impl<'a> Problem<'a> {
                 *sum += level;
             }
         }
+        let capped_at = self.resist.capped_at() - EPSILON;
         Evaluation {
+            capped: resistances.iter().filter(|v| v.value >= capped_at).count(),
             missing: resistances.iter().map(|v| (limit(v) - v.value).max(0.0)).sum(),
             counted: resistances.iter().map(|v| v.value.min(limit(v))).sum(),
             damage: items.iter().map(|i| self.damage.score(i)).sum(),
@@ -679,6 +684,7 @@ impl<'a> Problem<'a> {
     /// The scores of a set by goal, the first goal of the mode first.
     fn ordered(&self, evaluation: &Evaluation) -> Score {
         self.order(
+            evaluation.capped as f32,
             evaluation.counted,
             evaluation.damage,
             evaluation.skills,
@@ -686,11 +692,16 @@ impl<'a> Problem<'a> {
         )
     }
 
-    fn order(&self, counted: f32, damage: f32, skills: f32, tough: f32) -> Score {
+    fn order(&self, capped: f32, counted: f32, damage: f32, skills: f32, tough: f32) -> Score {
+        // The balanced way does not look at how many are capped.
+        let capped = match self.resist.prefer {
+            Prefer::Capped => capped,
+            Prefer::Balanced => 0.0,
+        };
         match self.mode {
-            Mode::Damage => [counted, damage, skills],
-            Mode::Skills => [counted, skills, damage],
-            Mode::Tank => [counted, tough, damage],
+            Mode::Damage => [capped, counted, damage, skills],
+            Mode::Skills => [capped, counted, skills, damage],
+            Mode::Tank => [capped, counted, tough, damage],
         }
     }
 
@@ -922,7 +933,7 @@ impl<'a> Problem<'a> {
             components: solution.components.clone(),
             timed_out: false,
             complete: true,
-            first: 0.0,
+            first: [0.0; 2],
         });
         let (mut groups, fixed, sets) = self.plan(without);
         // What is worn in a slot the search decides, before anything is dropped.
@@ -1033,7 +1044,7 @@ impl<'a> Problem<'a> {
             components: BTreeMap::new(),
             timed_out: search.timed_out,
             complete: search.best.is_some(),
-            first: search.best.map_or(0.0, |best| best[0]),
+            first: search.best.map_or([0.0; 2], |best| [best[0], best[1]]),
         };
         for item in fixed {
             if let Location::Equipped(slot) = self.pool.items[item.index].location {
@@ -1246,7 +1257,7 @@ fn key(candidate: &Candidate) -> f32 {
 }
 
 /// The scores of a set by goal, the first goal first, all to be maximised.
-type Score = [f32; 3];
+type Score = [f32; 4];
 
 /// True when the scores `a` are better than `b`: first goal first.
 fn better(a: Score, b: Score) -> bool {
@@ -1381,6 +1392,9 @@ struct Rest {
     /// the sum of `gain` when no single item is best everywhere.
     total: f32,
     gain: Vec<f32>,
+    /// The least each resistance can end up with from these steps: what
+    /// the worst choice takes away, 0 or less.
+    loss: Vec<f32>,
     cap_gain: Vec<f32>,
     damage: f32,
     tough: f32,
@@ -1595,6 +1609,7 @@ fn rest_of(steps: &[Step], dims: usize, skills: usize) -> Vec<Rest> {
         Rest {
             total: 0.0,
             gain: vec![0.0; dims],
+            loss: vec![0.0; dims],
             cap_gain: vec![0.0; dims],
             damage: 0.0,
             tough: 0.0,
@@ -1609,6 +1624,11 @@ fn rest_of(steps: &[Step], dims: usize, skills: usize) -> Vec<Rest> {
             |f: &dyn Fn(&Candidate) -> f32| ranked(steps[depth].candidates.iter().map(f), steps[depth].later);
         for r in 0..dims {
             here.gain[r] += best(&|c| c.gain[r]);
+            here.loss[r] += steps[depth]
+                .candidates
+                .iter()
+                .map(|c| c.gain[r])
+                .fold(0.0, f32::min);
             here.cap_gain[r] += best(&|c| c.cap_gain[r]);
         }
         here.damage += best(&|c| c.damage);
@@ -1663,7 +1683,7 @@ struct Search<'a> {
     /// True when no slot may stay empty.
     must_fill: bool,
     first_only: bool,
-    known_first: Option<f32>,
+    known_first: Option<[f32; 2]>,
     limit: Duration,
     /// True when every resistance value of the search is a whole number:
     /// then so is the first goal of every set, and a bound on it can be
@@ -1874,7 +1894,7 @@ impl<'a> Search<'a> {
             .problem
             .ordered(&self.problem.evaluate_with(chosen, components));
         if self.first_only {
-            [score[0], 0.0, 0.0]
+            [score[0], score[1], 0.0, 0.0]
         } else {
             score
         }
@@ -1919,6 +1939,7 @@ impl<'a> Search<'a> {
         let mut extra = Rest {
             total: 0.0,
             gain: vec![0.0; dims],
+            loss: vec![0.0; dims],
             cap_gain: vec![0.0; dims],
             damage: 0.0,
             tough: 0.0,
@@ -1937,6 +1958,7 @@ impl<'a> Search<'a> {
             let best = |f: &dyn Fn(&Candidate) -> f32| reachable.iter().map(f).fold(f32::MIN, f32::max);
             for r in 0..dims {
                 extra.gain[r] += best(&|c| c.gain[r]);
+                extra.loss[r] += reachable.iter().map(|c| c.gain[r]).fold(f32::MAX, f32::min);
                 extra.cap_gain[r] += best(&|c| c.cap_gain[r]);
             }
             extra.damage += best(&|c| c.damage);
@@ -1970,10 +1992,56 @@ impl<'a> Search<'a> {
         // Capping only takes away, so the plain sum of all points is a bound too.
         let uncapped = self.value.iter().sum::<f32>() + rest.total + sets.total;
         let mut counted = counted.min(uncapped);
+        // How many resistances can still get capped: each one that the
+        // best items to come lift over the line, taken alone.
+        let capped_at = self.problem.resist.capped_at() - EPSILON;
+        let within_reach: Vec<usize> = (0..self.value.len())
+            .filter(|r| self.value[*r] + rest.gain[*r] + sets.gain[*r] >= capped_at)
+            .collect();
+        let mut capped = within_reach.len() as f32;
+        // Together they cost more than each alone: the points that all
+        // resistances can still get, plain or by a weighting, have to pay
+        // for every one that is to be lifted over the line.
+        if self.problem.resist.prefer == Prefer::Capped && capped > 0.0 {
+            let least: Vec<f32> = (0..self.value.len())
+                .map(|r| self.value[r] + rest.loss[r] + sets.loss[r])
+                .collect();
+            let fit = |weight: &dyn Fn(usize) -> f32, most: f32| -> f32 {
+                let spare = most - (0..least.len()).map(|r| weight(r) * least[r]).sum::<f32>();
+                let mut needs: Vec<f32> = within_reach
+                    .iter()
+                    .map(|r| weight(*r) * (capped_at - least[*r]).max(0.0))
+                    .collect();
+                needs.sort_by(f32::total_cmp);
+                let mut paid = 0.0;
+                needs
+                    .iter()
+                    .take_while(|need| {
+                        paid += **need;
+                        paid <= spare + EPSILON
+                    })
+                    .count() as f32
+            };
+            let plain = self.value.iter().sum::<f32>() + rest.total + sets.total;
+            capped = capped.min(fit(&|_| 1.0, plain));
+            for weighting in weightings {
+                let weights = &weighting.weights.resist;
+                let most = (0..self.value.len())
+                    .map(|r| weights[r] * (self.value[r] + sets.gain[r]))
+                    .sum::<f32>()
+                    + weighting.left(&self.stock, &self.counts, &self.used)
+                    + weighting.rest[depth];
+                capped = capped.min(fit(&|r| weights[r], most));
+            }
+        }
         // No set gets past what the resistances were proven to reach, so
-        // from there on the other goals decide.
-        if let Some(known) = self.known_first {
-            counted = counted.min(known);
+        // from there on the other goals decide. The proven points hold for
+        // the sets with as many capped resistances as were proven.
+        if let Some([known_capped, known]) = self.known_first {
+            capped = capped.min(known_capped);
+            if capped >= known_capped {
+                counted = counted.min(known);
+            }
         }
         let mut second = f32::INFINITY;
         for weighting in weightings {
@@ -1988,8 +2056,9 @@ impl<'a> Search<'a> {
             counted = counted.min(weighted + weighting.rest[depth]);
             // A set that is to keep up with the best resistances found
             // needs at least that many weighted points.
-            if let Some(best) = self.best {
-                let spare = weighted - best[0] + EPSILON;
+            // A set with more capped resistances may win with fewer points.
+            if let Some(best) = self.best.filter(|best| capped <= best[0]) {
+                let spare = weighted - best[1] + EPSILON;
                 for (price, rest) in PRICES.iter().zip(&weighting.second) {
                     second = second.min(price * spare + rest[depth]);
                 }
@@ -1999,16 +2068,16 @@ impl<'a> Search<'a> {
             counted = (counted + EPSILON).floor();
         }
         if self.first_only {
-            return [counted, 0.0, 0.0];
+            return self.problem.order(capped, counted, 0.0, 0.0, 0.0);
         }
         // The skills are bounded one by one, with all steps: each can take
         // the best levels still to come, up to its highest level.
         let levels: Vec<f32> = (0..self.skill.len())
             .map(|s| self.skill[s] + self.rest[depth].skill[s] + sets.skill[s])
             .collect();
-        let mut bound = self
-            .problem
-            .order(counted, damage, self.problem.skills.score(&levels), tough);
+        let mut bound =
+            self.problem
+                .order(capped, counted, damage, self.problem.skills.score(&levels), tough);
         // With nothing left to add the bound is the score of the set itself.
         if depth < self.steps.len() {
             let now = match self.problem.mode {
@@ -2018,7 +2087,7 @@ impl<'a> Search<'a> {
                     self.problem.weighted_levels(&self.skill) + self.problem.weighted_levels(&sets.skill)
                 }
             };
-            bound[1] = bound[1].min(now + second);
+            bound[2] = bound[2].min(now + second);
         }
         bound
     }

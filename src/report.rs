@@ -428,7 +428,13 @@ fn render(
     out.push_str(&table(&rows));
     let target = limit_text(options);
     out.push_str(&format!(
-        "\nResistance points missing to {target}: {} before, {} after\n",
+        "\nResistances at {}: {} before, {} after\n",
+        number(options.resist.capped_at()),
+        before.capped,
+        solution.evaluation.capped
+    ));
+    out.push_str(&format!(
+        "Resistance points missing to {target}: {} before, {} after\n",
         number(before.missing),
         number(solution.evaluation.missing)
     ));
