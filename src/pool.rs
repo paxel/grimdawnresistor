@@ -15,8 +15,7 @@ use crate::{Error, Result};
 pub enum Location {
     /// Worn by the chosen character.
     Equipped(Slot),
-    /// In that hand of the weapon set the chosen character does not hold
-    /// right now.
+    /// In that hand of the second weapon set of the chosen character.
     WeaponSwap(Slot),
     /// Worn by another character, in one of its two weapon sets when
     /// `weapon_set` names it.
@@ -261,11 +260,12 @@ impl Pool {
         for (slot, saved) in Slot::ALL.iter().zip(&hero.gear) {
             pool.add(data, saved, Location::Equipped(*slot))?;
         }
-        let active = hero.active_weapon_set.min(1);
+        // Weapon set 1 is the main set whichever one is in hand: a switch
+        // in a fight must not turn the proposal around.
         for (index, set) in hero.weapon_sets.iter().enumerate() {
             let hands = [(Slot::MainHand, &set.main_hand), (Slot::OffHand, &set.off_hand)];
             for (slot, saved) in hands {
-                let location = if index == active {
+                let location = if index == 0 {
                     Location::Equipped(slot)
                 } else {
                     Location::WeaponSwap(slot)

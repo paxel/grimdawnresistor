@@ -68,7 +68,7 @@ struct Cli {
     #[arg(long)]
     weapons: Option<String>,
 
-    /// Also propose the hands of the weapon set that is not in use, chosen by this mode:
+    /// Also propose the hands of weapon set 2, chosen by this mode:
     /// damage, skills or tank
     #[arg(long, value_name = "MODE")]
     second_set: Option<String>,

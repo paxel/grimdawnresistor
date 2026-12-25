@@ -84,7 +84,7 @@ as part of it.
 | `--target N`             | The value that is enough for every counted resistance, e.g. `70`             | the cap                     |
 | `--resistances LIST`     | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances |
 | `--weapons SETUP`        | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds    |
-| `--second-set MODE`      | Also propose the hands of the weapon set not in use, by this mode            | off                         |
+| `--second-set MODE`      | Also propose the hands of weapon set 2, by this mode                         | off                         |
 | `--second-weapons SETUP` | The weapon setup of the second set, as for `--weapons`                       | what the second set holds   |
 | `--mules LIST`           | Other characters whose worn items may be taken too, e.g. `"Bank One, Bank2"` | none                        |
 | `--mules-all`            | What every other character wears may be taken too                            | off                         |
@@ -165,11 +165,12 @@ gdr Hero --damage fire --mode tank
 
 ### The second weapon set
 
-`gdr` chooses the weapon set the character holds. With `--second-set MODE` it also proposes the
-two hands of the other weapon set, chosen by a mode of its own, for example a shield set to
-fall back on. The rest of the gear stays as proposed for the main set, the main set chooses
-first, and the second set keeps the kind of weapons it holds unless `--second-weapons` names
-another one; an empty second set stays empty unless a setup is named.
+`gdr` chooses weapon set 1, whichever set the character has in hand when the game saves. With
+`--second-set MODE` it also proposes the two hands of weapon set 2, chosen by a mode of its
+own, for example a shield set to fall back on. The rest of the gear stays as proposed for the
+main set, the main set chooses first, and the second set keeps the kind of weapons it holds
+unless `--second-weapons` names another one; an empty second set stays empty unless a setup is
+named.
 
 ```sh
 gdr Hero --damage fire --second-set tank --second-weapons shield

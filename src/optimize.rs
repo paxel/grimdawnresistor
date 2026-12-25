@@ -346,7 +346,7 @@ pub struct Solution {
     pub points: Option<Points>,
 }
 
-/// A proposal for the two hands of the weapon set that is not in use, with
+/// A proposal for the two hands of weapon set 2, with
 /// the rest of the gear as the main set has it.
 #[derive(Debug, Clone)]
 pub struct SecondSet {

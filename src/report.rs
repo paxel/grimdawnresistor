@@ -587,7 +587,7 @@ fn component_rows(pool: &Pool, solution: &Solution, slots: &[Slot]) -> String {
     }
 }
 
-/// What to put into the hands of the weapon set that is not in use.
+/// What to put into the hands of weapon set 2.
 fn second_report(options: &Options, mode: Mode, stopped: bool, pool: &Pool, second: &SecondSet) -> Part {
     let target = limit_text(options);
     const HANDS: [Slot; 2] = [Slot::MainHand, Slot::OffHand];

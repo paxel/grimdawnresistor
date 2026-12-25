@@ -182,6 +182,35 @@ fn the_pool_takes_mule_bags_but_not_what_mules_wear() {
 }
 
 #[test]
+fn weapon_set_one_is_the_main_set_whichever_is_in_hand() {
+    let mut g = game("pool-main-set");
+    let sword = g.gear("sword", "WeaponMelee_Sword", "Sword", &[]);
+    let shield = g.gear("shield", "WeaponArmor_Shield", "Shield", &[]);
+    let axe = g.gear("axe", "WeaponMelee_Axe", "Axe", &[]);
+    let data = open(&g);
+    let shared = SharedStash::parse(&common::shared_stash_bytes(&[], 11), "test").unwrap();
+
+    let places = |in_hand_second: bool| {
+        let mut hero = character("Hero");
+        hero.weapons[0] = [item(&sword), item(&shield)];
+        hero.weapons[1] = [item(&axe), item("")];
+        hero.alternate_active = in_hand_second;
+        let pool = Pool::build(&data, &[parse(&hero)], &shared, "Hero").unwrap();
+        pool.items
+            .iter()
+            .map(|i| (i.item.name.clone(), i.location.clone()))
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        ("Sword".to_string(), Location::Equipped(Slot::MainHand)),
+        ("Shield".to_string(), Location::Equipped(Slot::OffHand)),
+        ("Axe".to_string(), Location::WeaponSwap(Slot::MainHand)),
+    ];
+    assert_eq!(places(false), expected);
+    assert_eq!(places(true), expected);
+}
+
+#[test]
 fn an_unknown_character_is_an_error() {
     let g = game("pool-unknown");
     let data = open(&g);
