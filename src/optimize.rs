@@ -318,7 +318,7 @@ struct Candidate {
     index: usize,
     /// The loose component put into the item, as its number in the pool.
     component: Option<usize>,
-    /// True when the component or a material of the choice can run out.
+    /// True when the loose component of the choice can run out.
     scarce: bool,
     /// What the choice takes of the materials that can run out, by their
     /// number among those.
@@ -361,7 +361,6 @@ impl<'a> Problem<'a> {
         candidate.index = index;
         candidate.needs = item.requirements.attributes;
         candidate.takes = takes(without, self.pool.items[index].location.needs());
-        candidate.scarce = !candidate.takes.is_empty();
         if let Some(name) = &item.set
             && let Some(bonus) = self.pool.sets.get(name)
         {
@@ -415,14 +414,13 @@ impl<'a> Problem<'a> {
                         .map(|(record, count)| (record.as_str(), *count))
                         .collect(),
                 );
-                let scarce = all[0].scarce || loose.count < PLENTY || !takes.is_empty();
                 for take in &all[0].takes {
                     add_take(&mut takes, *take);
                 }
                 all.push(Candidate {
                     index,
                     component: Some(number),
-                    scarce,
+                    scarce: loose.count < PLENTY,
                     takes,
                     needs: all[0].needs,
                     piece: all[0].piece,
@@ -431,14 +429,15 @@ impl<'a> Problem<'a> {
             }
         }
         // A choice that another one of the same item matches in everything
-        // is never needed, as long as the other one cannot run out.
+        // is never needed, as long as the other one takes no more of what
+        // can run out.
         let keep: Vec<bool> = all
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                !all.iter().enumerate().any(|(j, d)| {
-                    j != i && !d.scarce && at_least(d, c, false) && (!at_least(c, d, false) || j < i)
-                })
+                !all.iter()
+                    .enumerate()
+                    .any(|(j, d)| j != i && beats(d, c, false) && (!beats(c, d, false) || j < i))
             })
             .collect();
         let mut keep = keep.into_iter();
@@ -762,6 +761,8 @@ impl<'a> Problem<'a> {
         }
         let arrange = |groups: &mut Vec<Group>, first_only: bool| {
             for group in groups.iter_mut() {
+                // What brings nothing is left out: the slot may stay empty.
+                group.candidates.retain(|c| !idle(c, first_only));
                 drop_dominated(group, first_only);
                 // Promising items first: the earlier a good set is found, the more is cut.
                 group.candidates.sort_by(|a, b| key(b).total_cmp(&key(a)));
@@ -778,9 +779,11 @@ impl<'a> Problem<'a> {
         let started = Instant::now();
         let mut first = groups.clone();
         arrange(&mut first, true);
+        // At most half the time, so that the other goals get their turn
+        // when the resistances cannot be proven.
         let run = Run {
             first_only: true,
-            limit: self.time_limit,
+            limit: self.time_limit / 2,
             ..Run::default()
         };
         let lead = self.search(&first, &fixed, sets.tiers.clone(), without, &run);
@@ -1070,11 +1073,31 @@ fn at_least(a: &Candidate, b: &Candidate, first_only: bool) -> bool {
         && (first_only || a.skill.iter().zip(&b.skill).all(|(x, y)| x >= y))
 }
 
+/// True when `a` can stand in for `b` in any set: it is at least as good
+/// and takes no more of anything that can run out.
+fn beats(a: &Candidate, b: &Candidate, first_only: bool) -> bool {
+    at_least(a, b, first_only)
+        && (!a.scarce || a.component == b.component)
+        && a.takes.iter().all(|(record, count)| {
+            b.takes
+                .iter()
+                .any(|(other, most)| other == record && most >= count)
+        })
+}
+
+/// True when a choice brings nothing that an empty slot does not have.
+fn idle(c: &Candidate, first_only: bool) -> bool {
+    c.piece.is_none()
+        && c.gain.iter().chain(&c.cap_gain).all(|v| *v <= 0.0)
+        && c.bonus.flat.iter().chain(&c.bonus.percent).all(|v| *v <= 0.0)
+        && (first_only || (c.damage <= 0.0 && c.skill.iter().all(|v| *v <= 0.0)))
+}
+
 /// Removes choices that are never needed: one that another choice of the
 /// same item beats or equals, and one that as many other items beat or equal
 /// as the group has slots, because it can always be swapped for one of them
-/// without loss. A choice that can run out beats nothing: another slot may
-/// have taken the last one.
+/// without loss. A choice only beats one that takes at least as much of
+/// what can run out: another slot may have taken the last of it.
 fn drop_dominated(group: &mut Group, first_only: bool) {
     let slots = group.slots.len();
     let candidates = &group.candidates;
@@ -1084,8 +1107,7 @@ fn drop_dominated(group: &mut Group, first_only: bool) {
         .map(|(i, c)| {
             let mut better: Vec<usize> = Vec::new();
             for (j, d) in candidates.iter().enumerate() {
-                if j == i || d.scarce || !at_least(d, c, first_only) || (at_least(c, d, first_only) && j > i)
-                {
+                if j == i || !beats(d, c, first_only) || (beats(c, d, first_only) && j > i) {
                     continue;
                 }
                 if d.index == c.index {
@@ -1159,8 +1181,19 @@ struct Rest {
 /// never worth more than `weight * value + (1 - weight) * cap`, whatever the
 /// weight, and that sum can be maximised slot by slot. Weights that fit the
 /// pool give a much sharper bound than looking at each resistance alone.
+/// What a point of each resistance counts in a weighting, and what a
+/// choice pays there for the things that can run out.
+#[derive(Clone, PartialEq)]
+struct Weights {
+    resist: Vec<f32>,
+    /// Per material that can run out, the price of one.
+    stock: Vec<f32>,
+    /// Per loose component, the price of one.
+    parts: Vec<f32>,
+}
+
 struct Weighting {
-    weights: Vec<f32>,
+    weights: Weights,
     /// `rest[d]`: the most weighted points the steps `d..` can add.
     rest: Vec<f32>,
     /// Per price of [`PRICES`], by depth: the most the steps `d..` can add
@@ -1168,6 +1201,9 @@ struct Weighting {
     /// top. A set that keeps up with the best resistances found cannot give
     /// points away for the second goal, and this says how much that costs.
     second: Vec<Vec<f32>>,
+    /// The materials and components with a price, by number.
+    stock_priced: Vec<(usize, f32)>,
+    parts_priced: Vec<(usize, f32)>,
 }
 
 /// What a weighted resistance point is worth in units of the second goal,
@@ -1175,7 +1211,7 @@ struct Weighting {
 const PRICES: [f32; 4] = [0.5, 2.0, 8.0, 32.0];
 
 impl Weighting {
-    fn new(weights: Vec<f32>, steps: &[Step], second: &dyn Fn(&Candidate) -> f32) -> Self {
+    fn new(weights: Weights, steps: &[Step], second: &dyn Fn(&Candidate) -> f32) -> Self {
         let mut rest = vec![0.0; steps.len() + 1];
         let mut priced = vec![vec![0.0; steps.len() + 1]; PRICES.len()];
         for depth in (0..steps.len()).rev() {
@@ -1186,20 +1222,59 @@ impl Weighting {
                 rest[depth] = rest[depth + 1] + ranked(step.candidates.iter().map(worth), step.later);
             }
         }
+        let priced_only = |prices: &[f32]| -> Vec<(usize, f32)> {
+            prices
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(_, price)| *price > 0.0)
+                .collect()
+        };
         Self {
+            stock_priced: priced_only(&weights.stock),
+            parts_priced: priced_only(&weights.parts),
             weights,
             rest,
             second: priced,
         }
     }
 
-    fn points(weights: &[f32], candidate: &Candidate) -> f32 {
-        weights.iter().zip(&candidate.gain).map(|(w, g)| w * g).sum()
+    /// The weighted points of a choice, less what it pays for the things
+    /// it takes. Without the prices every slot would be granted the same
+    /// last component or the same last materials.
+    fn points(weights: &Weights, candidate: &Candidate) -> f32 {
+        let points: f32 = weights
+            .resist
+            .iter()
+            .zip(&candidate.gain)
+            .map(|(w, g)| w * g)
+            .sum();
+        let materials: f32 = candidate
+            .takes
+            .iter()
+            .map(|(record, count)| weights.stock[*record] * *count as f32)
+            .sum();
+        points - materials - candidate.component.map_or(0.0, |number| weights.parts[number])
+    }
+
+    /// What the things that are left are worth at the prices of the weighting.
+    fn left(&self, stock: &[u32], counts: &[u32], used: &[u32]) -> f32 {
+        let materials: f32 = self
+            .stock_priced
+            .iter()
+            .map(|(record, price)| price * stock[*record] as f32)
+            .sum();
+        let parts: f32 = self
+            .parts_priced
+            .iter()
+            .map(|(number, price)| price * (counts[*number] - used[*number]) as f32)
+            .sum();
+        materials + parts
     }
 
     /// The candidate a step is granted (see [`Step::later`]) and its
     /// weighted points; an empty slot gives 0.
-    fn best(weights: &[f32], step: &Step) -> (Option<usize>, f32) {
+    fn best(weights: &Weights, step: &Step) -> (Option<usize>, f32) {
         let mut order: Vec<(usize, f32)> = step
             .candidates
             .iter()
@@ -1214,33 +1289,68 @@ impl Weighting {
     }
 
     /// Weightings that bound the whole problem well, found by descending
-    /// from "every point counts" towards the weights with the lowest bound.
-    fn fitted(steps: &[Step], start: &[f32], cap: &[f32], second: &dyn Fn(&Candidate) -> f32) -> Vec<Self> {
+    /// from "every point counts, nothing costs" towards the weights and
+    /// prices with the lowest bound. `stock` and `counts` say how much
+    /// there is of the materials and loose components.
+    fn fitted(
+        steps: &[Step],
+        start: &[f32],
+        cap: &[f32],
+        stock: &[u32],
+        counts: &[u32],
+        second: &dyn Fn(&Candidate) -> f32,
+    ) -> Vec<Self> {
         const ROUNDS: usize = 300;
         const KEPT: usize = 16;
         let dims = start.len();
-        let mut weights = vec![1.0f32; dims];
-        let mut found: Vec<(f32, Vec<f32>)> = Vec::new();
+        let mut weights = Weights {
+            resist: vec![1.0f32; dims],
+            stock: vec![0.0; stock.len()],
+            parts: vec![0.0; counts.len()],
+        };
+        let mut found: Vec<(f32, Weights)> = Vec::new();
         for round in 0..ROUNDS {
             let mut value = start.to_vec();
+            let mut taken = vec![0.0f32; stock.len()];
+            let mut used = vec![0.0f32; counts.len()];
             let mut bound = 0.0;
             for step in steps {
                 let (position, points) = Self::best(&weights, step);
                 bound += points;
                 if let Some(position) = position {
+                    let candidate = &step.candidates[position];
                     for r in 0..dims {
-                        value[r] += step.candidates[position].gain[r];
+                        value[r] += candidate.gain[r];
+                    }
+                    for (record, count) in &candidate.takes {
+                        taken[*record] += *count as f32;
+                    }
+                    if let Some(number) = candidate.component {
+                        used[number] += 1.0;
                     }
                 }
             }
             for r in 0..dims {
-                bound += weights[r] * start[r] + (1.0 - weights[r]) * cap[r];
+                bound += weights.resist[r] * start[r] + (1.0 - weights.resist[r]) * cap[r];
+            }
+            for (price, stored) in weights.stock.iter().zip(stock) {
+                bound += price * *stored as f32;
+            }
+            for (price, count) in weights.parts.iter().zip(counts) {
+                bound += price * *count as f32;
             }
             found.push((bound, weights.clone()));
-            // Where the best picks overshoot the cap, the points count less.
-            let pace = 0.02 / (1.0 + round as f32).sqrt();
+            // Where the best picks overshoot the cap, the points count
+            // less; what they take too much of gets dearer.
+            let pace = 1.0 / (1.0 + round as f32).sqrt();
             for r in 0..dims {
-                weights[r] = (weights[r] - pace * (value[r] - cap[r]) / 10.0).clamp(0.0, 1.0);
+                weights.resist[r] = (weights.resist[r] - 0.002 * pace * (value[r] - cap[r])).clamp(0.0, 1.0);
+            }
+            for (n, price) in weights.stock.iter_mut().enumerate() {
+                *price = (*price + 2.0 * pace * (taken[n] - stock[n] as f32)).max(0.0);
+            }
+            for (n, price) in weights.parts.iter_mut().enumerate() {
+                *price = (*price + 2.0 * pace * (used[n] - counts[n] as f32)).max(0.0);
             }
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1341,6 +1451,10 @@ struct Search<'a> {
     first_only: bool,
     known_first: Option<f32>,
     limit: Duration,
+    /// True when every resistance value of the search is a whole number:
+    /// then so is the first goal of every set, and a bound on it can be
+    /// rounded down.
+    whole: bool,
     best: Option<Score>,
     started: Instant,
     nodes: u64,
@@ -1402,11 +1516,20 @@ impl<'a> Search<'a> {
             }
         }
         let count = steps.len();
+        let is_whole = |c: &Candidate| c.gain.iter().chain(&c.cap_gain).all(|v| v.fract() == 0.0);
+        let whole = steps.iter().flat_map(|s| s.candidates).all(is_whole)
+            && fixed.iter().all(is_whole)
+            && sets.iter().flatten().all(is_whole)
+            && value.iter().chain(&cap).all(|v| v.fract() == 0.0)
+            && resist.target.is_none_or(|t| t.fract() == 0.0);
         let target = resist.target.unwrap_or(f32::INFINITY);
         let cap_upper: Vec<f32> = (0..dims)
             .map(|r| (cap[r] + rest[0].cap_gain[r]).min(target))
             .collect();
-        let weightings = Weighting::fitted(&steps, &value, &cap_upper, &|c| problem.second(c));
+        let counts: Vec<u32> = problem.pool.components.iter().map(|c| c.count).collect();
+        let weightings = Weighting::fitted(&steps, &value, &cap_upper, &stock, &counts, &|c| {
+            problem.second(c)
+        });
         let mut search = Self {
             problem,
             steps,
@@ -1426,13 +1549,14 @@ impl<'a> Search<'a> {
             positions: vec![None; count],
             best_picks: vec![None; count],
             best_components: vec![None; count],
-            counts: problem.pool.components.iter().map(|c| c.count).collect(),
+            counts,
             used: vec![0; problem.pool.components.len()],
             stock,
             must_fill: run.must_fill,
             first_only: run.first_only,
             known_first: run.known_first,
             limit: run.limit,
+            whole,
             best: None,
             started: Instant::now(),
             nodes: 0,
@@ -1501,14 +1625,20 @@ impl<'a> Search<'a> {
                 .map(|c| c.index)
                 .chain(picks.iter().flatten().map(|c| c.index))
                 .collect();
-            if !self.problem.wearable(&chosen) {
-                continue;
-            }
             let components: Vec<(usize, usize)> = picks
                 .iter()
                 .flatten()
                 .filter_map(|c| Some((c.index, c.component?)))
                 .collect();
+            // With the components in: one that is replaced may take
+            // attribute points with it.
+            let socketed: Vec<(usize, Stats)> = components
+                .iter()
+                .map(|(item, number)| (*item, self.problem.with_component(*item, *number)))
+                .collect();
+            if !self.problem.wearable_with(&chosen, &socketed) {
+                continue;
+            }
             let score = self.rated(&chosen, &components);
             if found.as_ref().is_none_or(|(best, _)| better(score, *best)) {
                 found = Some((score, picks));
@@ -1629,11 +1759,12 @@ impl<'a> Search<'a> {
         for weighting in weightings {
             let weighted: f32 = (0..self.value.len())
                 .map(|r| {
-                    let weight = weighting.weights[r];
+                    let weight = weighting.weights.resist[r];
                     weight * (self.value[r] + sets.gain[r])
                         + (1.0 - weight) * (self.cap[r] + rest.cap_gain[r] + sets.cap_gain[r]).min(target)
                 })
-                .sum();
+                .sum::<f32>()
+                + weighting.left(&self.stock, &self.counts, &self.used);
             counted = counted.min(weighted + weighting.rest[depth]);
             // A set that is to keep up with the best resistances found
             // needs at least that many weighted points.
@@ -1643,6 +1774,9 @@ impl<'a> Search<'a> {
                     second = second.min(price * spare + rest[depth]);
                 }
             }
+        }
+        if self.whole {
+            counted = (counted + EPSILON).floor();
         }
         if self.first_only {
             return [counted, 0.0, 0.0];

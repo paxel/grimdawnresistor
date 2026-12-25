@@ -1764,6 +1764,7 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 3] {
         let mut choice = vec![0usize; chosen.len()];
         loop {
             let mut left: Vec<u32> = pool.components.iter().map(|c| c.count).collect();
+            let mut stock = pool.stock.clone();
             let mut components = Vec::new();
             let mut allowed = true;
             for (index, pick) in chosen.iter().zip(&choice) {
@@ -1778,6 +1779,11 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 3] {
                     && (item.saved.component.is_empty() || problem.replace_components)
                     && left[number] > 0;
                 left[number] = left[number].saturating_sub(1);
+                for (record, count) in &pool.components[number].needs {
+                    let stored = stock.entry(record.clone()).or_default();
+                    allowed &= *stored >= *count;
+                    *stored = stored.saturating_sub(*count);
+                }
                 components.push((*index, number));
             }
             if allowed {
@@ -1853,7 +1859,7 @@ fn the_search_finds_what_trying_every_item_and_component_finds() {
                     .into_iter()
                     .filter(|_| next(3) > 0)
                     .collect();
-                loose(
+                let mut component = loose(
                     &format!("component {n}"),
                     &fits,
                     1 + next(2),
@@ -1864,13 +1870,19 @@ fn the_search_finds_what_trying_every_item_and_component_finds() {
                         ("offensiveFireMax", next(9) as f32),
                         (BOLT, (next(3) / 2) as f32),
                     ],
-                )
+                );
+                // In some rounds components are made of a material they share.
+                if round % 3 == 1 && next(3) > 0 {
+                    component.count = 9;
+                    component.needs = vec![("dust".to_string(), 1 + next(2))];
+                }
+                component
             })
             .collect();
         let pool = Pool {
             items,
             unknown: 0,
-            stock: Default::default(),
+            stock: [("dust".to_string(), 1 + next(3))].into_iter().collect(),
             sets: Default::default(),
             components,
         };
