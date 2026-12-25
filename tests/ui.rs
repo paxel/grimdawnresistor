@@ -15,7 +15,13 @@ fn window(name: &str) -> Harness<'static, Session> {
     session.form.resistances = "fire".to_string();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1400.0, 900.0))
-        .build_ui_state(|ui, session: &mut Session| ui::show(session, ui), session);
+        .build_ui_state(
+            |ui, session: &mut Session| {
+                ui::tick(session, ui.ctx());
+                ui::show(session, ui);
+            },
+            session,
+        );
     // The window asks for a repaint all the time, so it never settles.
     harness.run_steps(3);
     harness

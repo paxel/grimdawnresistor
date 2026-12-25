@@ -86,6 +86,39 @@ pub struct Part {
     /// How many things the part asks to change: items to move, components
     /// to insert, and one for attribute points to move.
     pub changes: usize,
+    /// The component each slot gets, by name.
+    pub components: Vec<(Slot, String)>,
+}
+
+/// What a part puts where, without the places the things lie at: two
+/// proposals with the same outfit ask for the same result.
+type Outfit = Vec<(Slot, String, Option<ItemKey>)>;
+
+impl Part {
+    fn outfit(&self) -> Outfit {
+        let rows = self.rows.iter().map(|row| {
+            (
+                row.slot,
+                row.action.clone(),
+                row.proposed.as_ref().map(|(_, key)| key.clone()),
+            )
+        });
+        let components = self
+            .components
+            .iter()
+            .map(|(slot, name)| (*slot, name.clone(), None));
+        rows.chain(components).collect()
+    }
+}
+
+/// The components `solution` puts into the items in `slots`.
+fn component_names(pool: &Pool, solution: &Solution, slots: &[Slot]) -> Vec<(Slot, String)> {
+    solution
+        .components
+        .iter()
+        .filter(|(slot, _)| slots.contains(slot))
+        .map(|(slot, component)| (*slot, pool.components[*component].component.name.clone()))
+        .collect()
 }
 
 /// What a run proposes.
@@ -125,6 +158,13 @@ impl Proposal {
     /// already wears the best set.
     pub fn changes(&self) -> usize {
         self.main.changes + self.second.as_ref().map_or(0, |second| second.changes)
+    }
+
+    /// True when `other` asks for the same items and components in the
+    /// same slots, wherever they lie and whatever else was found.
+    pub fn same_outfit(&self, other: &Proposal) -> bool {
+        let second = |proposal: &Proposal| proposal.second.as_ref().map(Part::outfit);
+        self.main.outfit() == other.main.outfit() && second(self) == second(other)
     }
 
     /// The report as the command line prints it.
@@ -437,6 +477,7 @@ fn render(
         rows: set_rows,
         details: out,
         changes: swaps + solution.components.len() + usize::from(solution.points.is_some()),
+        components: component_names(pool, solution, &Slot::ALL),
     }
 }
 
@@ -594,6 +635,7 @@ fn second_report(options: &Options, mode: Mode, stopped: bool, pool: &Pool, seco
         rows,
         details: out,
         changes: swaps + inserted,
+        components: component_names(pool, solution, &HANDS),
     }
 }
 

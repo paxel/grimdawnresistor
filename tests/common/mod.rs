@@ -683,6 +683,13 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
         "Warm Helm",
         &[("defensiveFire", num(20.0))],
     );
+    // In the game, and in nobody's hands yet: loot for a test to drop.
+    g.gear(
+        "greathelm",
+        "ArmorProtective_Head",
+        "Great Helm",
+        &[("defensiveFire", num(60.0))],
+    );
     g.write();
     let mut hero = character("Hero");
     hero.level = 30;

@@ -351,3 +351,53 @@ fn the_form_lists_the_character_the_options_the_ruled_out_items_and_the_folders(
     let entries = session.entries();
     assert_eq!(entries[entries.len() - 3], Entry::RuledOut(0));
 }
+
+#[test]
+fn auto_mode_beeps_at_a_better_item_and_not_at_useless_loot() {
+    use common::{item, write_shared_stash};
+    let (folders, env) = machine("session-loot");
+    let save_dir = folders.save_dir.clone().unwrap();
+    let helm = |id: &str| item(&format!("records/items/{id}.dbr"));
+    let mut session = Session::start(env, folders);
+    session.form.resistances = "fire".to_string();
+    session.form.damage = "fire".to_string();
+    session.form.auto = true;
+    touch_saves(&save_dir, 60);
+    assert!(session.check_saves());
+    finish(&mut session);
+    assert!(session.take_beep());
+    let before = session.proposal.clone().unwrap();
+
+    // Loot that changes nothing: the report counts one item more, the
+    // outfit is the same, and nothing beeps.
+    write_shared_stash(
+        &save_dir,
+        &[vec![
+            helm("firehelm"),
+            helm("warmhelm").at(3, 0),
+            helm("oldhelm").at(6, 0),
+        ]],
+    );
+    touch_saves(&save_dir, 120);
+    assert!(session.check_saves());
+    finish(&mut session);
+    let after = session.proposal.clone().unwrap();
+    assert_ne!(before.main.header, after.main.header);
+    assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
+    assert!(!session.take_beep());
+
+    // Loot that is better: a new outfit, and a beep.
+    write_shared_stash(
+        &save_dir,
+        &[vec![
+            helm("firehelm"),
+            helm("warmhelm").at(3, 0),
+            helm("greathelm").at(6, 0),
+        ]],
+    );
+    touch_saves(&save_dir, 180);
+    assert!(session.check_saves());
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Great Helm (instead of Old Helm)");
+    assert!(session.take_beep());
+}

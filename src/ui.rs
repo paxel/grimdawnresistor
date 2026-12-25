@@ -22,6 +22,12 @@ pub struct Window {
 }
 
 impl eframe::App for Window {
+    // Runs while the window is hidden too: auto mode matters most when
+    // the game covers the window.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        tick(&mut self.session, ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         show(&mut self.session, ui);
     }
@@ -55,20 +61,23 @@ pub fn run(given: PathSettings) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-/// Draws one frame of the window.
-pub fn show(session: &mut Session, ui: &mut egui::Ui) {
+/// Takes in what happened in the background, beeps when auto mode found
+/// a new outfit, and asks to be called again.
+pub fn tick(session: &mut Session, ctx: &egui::Context) {
     session.poll();
     if session.take_beep() {
         crate::beep::play();
-        ui.ctx()
-            .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
-                egui::UserAttentionType::Informational,
-            ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
     }
     // Nothing else wakes the window when a search ends or the saves change.
     let wait = if session.searching().is_some() { 100 } else { 1000 };
-    ui.ctx().request_repaint_after(Duration::from_millis(wait));
+    ctx.request_repaint_after(Duration::from_millis(wait));
+}
 
+/// Draws one frame of the window.
+pub fn show(session: &mut Session, ui: &mut egui::Ui) {
     egui::Panel::left("form")
         .default_size(380.0)
         .resizable(true)

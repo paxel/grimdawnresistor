@@ -326,7 +326,9 @@ impl Session {
             match result {
                 Ok(proposal) => {
                     // A new outfit: something to change, and not what was shown already.
-                    let new = proposal.changes() > 0 && self.proposal.as_ref() != Some(&proposal);
+                    let shown = self.proposal.as_ref();
+                    let new =
+                        proposal.changes() > 0 && !shown.is_some_and(|shown| shown.same_outfit(&proposal));
                     self.beep = automatic && new;
                     self.proposal = Some(proposal);
                 }

@@ -49,13 +49,22 @@ pub fn play() -> bool {
         let Some((program, arguments)) = player.split_first() else {
             return false;
         };
-        Command::new(program)
+        let child = Command::new(program)
             .args(arguments)
             .arg(&file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
-            .is_ok()
+            .spawn();
+        match child {
+            Ok(mut child) => {
+                // Collect the player when it is done, so none is left behind.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                true
+            }
+            Err(_) => false,
+        }
     })
 }
