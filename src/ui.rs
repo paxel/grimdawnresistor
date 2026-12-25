@@ -276,15 +276,33 @@ fn proposal(session: &mut Session, ui: &mut egui::Ui) {
     }
 }
 
-/// The colour of a piece of a row; `None` for the colour of plain text.
-fn colour_of(paint: Paint) -> Option<Color32> {
-    match paint {
-        Paint::Plain | Paint::Name(Rarity::Common) => None,
-        Paint::Name(Rarity::Magical) => Some(Color32::from_rgb(0xE6, 0xC8, 0x3C)),
-        Paint::Name(Rarity::Rare) => Some(Color32::from_rgb(0x40, 0xC0, 0x40)),
-        Paint::Name(Rarity::Epic) => Some(Color32::from_rgb(0x50, 0x90, 0xFF)),
-        Paint::Name(Rarity::Legendary) => Some(Color32::from_rgb(0xB0, 0x60, 0xE0)),
+/// Text in the paints of its pieces, as one label. Every piece names its
+/// colour: the theme's own text colour would override a default.
+fn job(ui: &egui::Ui, monospace: bool, pieces: Vec<(String, Paint)>) -> egui::text::LayoutJob {
+    let style = if monospace {
+        egui::TextStyle::Monospace
+    } else {
+        egui::TextStyle::Body
+    };
+    let font = style.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (text, paint) in pieces {
+        let mut format = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
+        match paint {
+            Paint::Plain | Paint::Name(Rarity::Common) => {}
+            Paint::Dim => format.color = ui.visuals().weak_text_color(),
+            Paint::Task => {
+                format.color = Color32::from_rgb(0xFF, 0xD8, 0x00);
+                format.background = Color32::BLACK;
+            }
+            Paint::Name(Rarity::Magical) => format.color = Color32::from_rgb(0xE6, 0xC8, 0x3C),
+            Paint::Name(Rarity::Rare) => format.color = Color32::from_rgb(0x40, 0xC0, 0x40),
+            Paint::Name(Rarity::Epic) => format.color = Color32::from_rgb(0x50, 0x90, 0xFF),
+            Paint::Name(Rarity::Legendary) => format.color = Color32::from_rgb(0xB0, 0x60, 0xE0),
+        }
+        job.append(&text, 0.0, format);
     }
+    job
 }
 
 /// One part of the proposal. `locked` is given for the main set only: a
@@ -300,17 +318,15 @@ fn part(
     ui.add_space(4.0);
     egui::Grid::new(id).striped(true).show(ui, |ui| {
         for row in &part.rows {
-            ui.label(row.slot.name());
-            ui.label(&row.action);
+            ui.label(job(
+                ui,
+                false,
+                vec![(row.slot.name().to_string(), row.rest_paint())],
+            ));
+            ui.label(job(ui, false, vec![(row.action.clone(), row.action_paint())]));
             // One label in several colours: it reads as one text.
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let mut job = egui::text::LayoutJob::default();
-            for (text, paint) in row.item_pieces() {
-                let colour = colour_of(paint).unwrap_or_else(|| ui.visuals().text_color());
-                job.append(&text, 0.0, egui::TextFormat::simple(font.clone(), colour));
-            }
-            ui.label(job);
-            ui.label(&row.place);
+            ui.label(job(ui, false, row.item_pieces()));
+            ui.label(job(ui, false, vec![(row.place.clone(), row.rest_paint())]));
             match locked {
                 Some(locked) => {
                     let (text, hint) = if locked.contains(&row.slot) {
@@ -338,6 +354,13 @@ fn part(
         }
     });
     ui.add_space(4.0);
-    ui.label(RichText::new(part.details.trim_matches('\n')).monospace());
+    let mut details = Vec::new();
+    for (number, line) in part.detail_pieces().into_iter().enumerate() {
+        if number > 0 {
+            details.push(("\n".to_string(), Paint::Plain));
+        }
+        details.extend(line);
+    }
+    ui.label(job(ui, true, details));
     ui.add_space(8.0);
 }

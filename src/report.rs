@@ -77,12 +77,19 @@ pub struct Row {
     pub named: Option<(String, Rarity)>,
     /// The item that makes way for it.
     pub replaced: Option<(String, Rarity)>,
+    /// True when the player has something to do in this slot: move an
+    /// item, or put a component into the one that stays.
+    pub task: bool,
 }
 
 /// How a piece of a row is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
     Plain,
+    /// Nothing to do here: shown faintly.
+    Dim,
+    /// A word that marks something for the player to do: yellow on black.
+    Task,
     /// The name of an item, in the colour the game gives its rarity.
     Name(Rarity),
 }
@@ -90,6 +97,9 @@ pub enum Paint {
 impl Row {
     /// The text of `item` in pieces, the names apart from the words around them.
     pub fn item_pieces(&self) -> Vec<(String, Paint)> {
+        if !self.task {
+            return vec![(self.item.clone(), Paint::Dim)];
+        }
         let Some((name, rarity)) = &self.named else {
             return vec![(self.item.clone(), Paint::Plain)];
         };
@@ -103,11 +113,25 @@ impl Row {
     }
 }
 
+impl Row {
+    /// How the action word and the marks of the row are shown.
+    pub fn action_paint(&self) -> Paint {
+        if self.task { Paint::Task } else { Paint::Dim }
+    }
+
+    /// How slot and place of the row are shown.
+    pub fn rest_paint(&self) -> Paint {
+        if self.task { Paint::Plain } else { Paint::Dim }
+    }
+}
+
 impl Paint {
     /// The escape sequence that switches a terminal to this paint; empty
     /// for plain text.
     fn ansi(self) -> &'static str {
         match self {
+            Paint::Dim => "\x1b[2m",
+            Paint::Task => "\x1b[1;33;40m",
             Paint::Plain | Paint::Name(Rarity::Common) => "",
             Paint::Name(Rarity::Magical) => "\x1b[33m",
             Paint::Name(Rarity::Rare) => "\x1b[32m",
@@ -146,6 +170,9 @@ pub struct Part {
     pub changes: usize,
     /// The component each slot gets, by name.
     pub components: Vec<(Slot, String)>,
+    /// The lines of `details` that ask the player to do something, by
+    /// their number.
+    pub tasks: Vec<usize>,
 }
 
 /// What a part puts where, without the places the things lie at: two
@@ -192,7 +219,8 @@ pub struct Proposal {
 }
 
 impl Part {
-    fn text(&self) -> String {
+    /// The rows as a table of text, under the titles of the columns.
+    fn rows_table(&self) -> String {
         let mut rows = vec![vec![
             "Slot".to_string(),
             "Do".to_string(),
@@ -207,19 +235,68 @@ impl Part {
                 row.place.clone(),
             ]);
         }
-        format!("{}\n{}{}", self.header, table(&rows), self.details)
+        table(&rows)
     }
 
-    /// The text with the item names in colour, for a terminal.
+    fn text(&self) -> String {
+        format!("{}\n{}{}", self.header, self.rows_table(), self.details)
+    }
+
+    /// The lines below the rows in pieces, without the empty lines around
+    /// them: a line that asks for something has its first word marked.
+    pub fn detail_pieces(&self) -> Vec<Vec<(String, Paint)>> {
+        let mut lines: Vec<Vec<(String, Paint)>> = self
+            .details
+            .lines()
+            .enumerate()
+            .map(|(number, line)| {
+                if !self.tasks.contains(&number) {
+                    return vec![(line.to_string(), Paint::Plain)];
+                }
+                let text = line.trim_start();
+                let indent = line.len() - text.len();
+                let word = text.find(' ').unwrap_or(text.len());
+                vec![
+                    (line[..indent].to_string(), Paint::Plain),
+                    (text[..word].to_string(), Paint::Task),
+                    (text[word..].to_string(), Paint::Plain),
+                ]
+            })
+            .collect();
+        let empty = |line: &Vec<(String, Paint)>| line.iter().all(|(text, _)| text.is_empty());
+        while lines.last().is_some_and(empty) {
+            lines.pop();
+        }
+        let filled = lines.iter().position(|line| !empty(line)).unwrap_or(0);
+        lines.split_off(filled)
+    }
+
+    /// The text in colour, for a terminal: the names of the items by their
+    /// rarity, what is to do marked, the rest of the rows faint.
     fn painted(&self) -> String {
-        let plain = self.text();
-        let mut out = String::new();
-        // The rows follow the header and the line with the column titles.
-        let first = format!("{}\n", self.header).split_inclusive('\n').count() + 1;
-        for (number, line) in plain.split_inclusive('\n').enumerate() {
-            match number.checked_sub(first).and_then(|row| self.rows.get(row)) {
-                Some(row) => out.push_str(&line.replacen(&row.item, &painted(&row.item_pieces()), 1)),
+        let mut out = format!("{}\n", self.header);
+        for (number, line) in self.rows_table().lines().enumerate() {
+            match number.checked_sub(1).and_then(|row| self.rows.get(row)) {
+                Some(row) if row.task => {
+                    let action = format!("  {}", row.action);
+                    let marked = format!("  {}", painted(&[(row.action.clone(), Paint::Task)]));
+                    let line = line.replacen(&action, &marked, 1);
+                    out.push_str(&line.replacen(&row.item, &painted(&row.item_pieces()), 1));
+                }
+                Some(_) => out.push_str(&painted(&[(line.to_string(), Paint::Dim)])),
                 None => out.push_str(line),
+            }
+            out.push('\n');
+        }
+        for (number, line) in self.details.split_inclusive('\n').enumerate() {
+            if self.tasks.contains(&number) {
+                let text = line.trim_start();
+                let word = text.find(' ').unwrap_or(text.trim_end().len());
+                out.push_str(&line[..line.len() - text.len()]);
+                out.push_str(&painted(&[(text[..word].to_string(), Paint::Task)]));
+                out.push_str(&text[word..]);
+            } else {
+                out.push_str(line);
             }
         }
         out
@@ -467,11 +544,20 @@ fn render(
     let (set_rows, swaps, crafts) = slot_rows(pool, &now, solution, &Slot::ALL, &options.locked);
     let header = std::mem::take(&mut out);
     out.push_str(&component_rows(pool, solution, &Slot::ALL));
+    // The rows of the components follow an empty line and their title.
+    let mut tasks: Vec<usize> = (0..solution.components.len()).map(|row| row + 2).collect();
 
     if let Some(now) = points {
         out.push('\n');
         match solution.points {
             Some(next) => {
+                // The attributes follow this line and the titles of the columns.
+                let first = out.matches('\n').count() + 2;
+                tasks.extend(
+                    (0..3)
+                        .filter(|n| next.spent[*n] != now.spent[*n])
+                        .map(|n| first + n),
+                );
                 out.push_str("Attribute points to move, so that the set can be worn:\n");
                 let mut rows = vec![vec![
                     "  Attribute".to_string(),
@@ -574,6 +660,7 @@ fn render(
         details: out,
         changes: swaps + solution.components.len() + usize::from(solution.points.is_some()),
         components: component_names(pool, solution, &Slot::ALL),
+        tasks,
     }
 }
 
@@ -634,7 +721,8 @@ fn slot_rows(
                 (action.to_string(), instead, place.to_string())
             }
         };
-        if action == "swap" || action == "craft" || action == "take off" {
+        let moves = action == "swap" || action == "craft" || action == "take off";
+        if moves {
             swaps += 1;
         }
         let (shown, replaced) = match (now.get(slot), solution.slots.get(slot)) {
@@ -649,6 +737,7 @@ fn slot_rows(
             place,
             named: shown,
             replaced,
+            task: moves || solution.components.contains_key(slot),
             proposed: solution.slots.get(slot).map(|index| {
                 let item = &pool.items[*index].item;
                 (item.name.clone(), item.saved.key())
@@ -743,6 +832,7 @@ fn second_report(options: &Options, mode: Mode, stopped: bool, pool: &Pool, seco
         details: out,
         changes: swaps + inserted,
         components: component_names(pool, solution, &HANDS),
+        tasks: (0..inserted).map(|row| row + 2).collect(),
     }
 }
 

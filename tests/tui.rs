@@ -474,3 +474,22 @@ fn the_mouse_locks_rules_out_and_scrolls_the_proposal() {
     mouse(&mut tui, MouseEventKind::ScrollUp, over);
     assert!(screen(&mut tui).contains("Hero, level 30"));
 }
+
+#[test]
+fn rows_with_something_to_do_stand_out() {
+    let mut tui = tui("tui-tasks");
+    search(&mut tui);
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    terminal.draw(|frame| tui.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    let mut style = |text: &str| {
+        let (x, y) = find(&mut tui, text);
+        buffer[(x, y)].style()
+    };
+    // The helm is swapped: its action word is yellow on black.
+    let swap = style("swap");
+    assert_eq!(swap.fg, Some(ratatui::style::Color::Yellow));
+    assert_eq!(swap.bg, Some(ratatui::style::Color::Black));
+    // Nothing happens to the empty amulet slot: the row is faint.
+    assert_eq!(style("amulet").fg, Some(ratatui::style::Color::DarkGray));
+}

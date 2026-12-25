@@ -9,7 +9,7 @@ use grimdawnresistor::item::{Rarity, Slot};
 use grimdawnresistor::optimize::Mode;
 use grimdawnresistor::paths::GamePaths;
 use grimdawnresistor::pool::Mules;
-use grimdawnresistor::report::{self, Options};
+use grimdawnresistor::report::{self, Options, Paint};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 
 fn options(character: &str) -> Options {
@@ -185,10 +185,55 @@ fn item_names_carry_the_colour_of_their_rarity() {
     let painted = proposal.painted();
     assert!(painted.contains("\x1b[32mFiery Helm\x1b[0m (instead of \x1b[94mOld Helm\x1b[0m)"));
     // The colours are all that the painted report adds.
-    let stripped = ["\x1b[32m", "\x1b[94m", "\x1b[0m"]
-        .iter()
-        .fold(painted, |text, code| text.replace(code, ""));
-    assert_eq!(stripped, proposal.text());
+    assert_eq!(uncoloured(&painted), proposal.text());
+}
+
+/// Text without the escape sequences that colour it.
+fn uncoloured(painted: &str) -> String {
+    let mut out = String::new();
+    let mut rest = painted;
+    while let Some(at) = rest.find('\x1b') {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find('m').expect("an escape sequence ends with m");
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn what_the_player_has_to_do_is_marked_and_the_rest_is_faint() {
+    let paths = installation("report-tasks");
+    let proposal = report::propose(&paths, &options("hero"), None).unwrap();
+    let row = |slot: Slot| proposal.main.rows.iter().find(|row| row.slot == slot).unwrap();
+    // A swap, a kept item that gets a component, and nothing to do.
+    assert!(row(Slot::Head).task);
+    assert!(row(Slot::Feet).task);
+    assert!(!row(Slot::Amulet).task);
+    assert_eq!(row(Slot::Feet).action_paint(), Paint::Task);
+    assert_eq!(
+        row(Slot::Amulet).item_pieces(),
+        vec![("empty".to_string(), Paint::Dim)]
+    );
+
+    // The one component to insert is the one line to act on below the rows.
+    let marked: Vec<String> = proposal
+        .main
+        .detail_pieces()
+        .into_iter()
+        .filter(|line| line.iter().any(|(_, paint)| *paint == Paint::Task))
+        .map(|line| line.into_iter().map(|(text, _)| text).collect())
+        .collect();
+    assert_eq!(marked.len(), 1);
+    assert!(marked[0].trim_start().starts_with("feet") && marked[0].contains("Ember"));
+
+    let painted = proposal.painted();
+    assert!(painted.contains("\x1b[1;33;40mswap\x1b[0m"));
+    assert!(painted.contains("\x1b[1;33;40mkeep\x1b[0m"));
+    assert!(painted.contains("  \x1b[1;33;40mfeet\x1b[0m"));
+    let amulet = painted.lines().find(|line| line.contains("amulet")).unwrap();
+    assert!(amulet.starts_with("\x1b[2mamulet") && amulet.ends_with("empty\x1b[0m"));
+    assert_eq!(uncoloured(&painted), proposal.text());
 }
 
 #[test]
@@ -524,6 +569,25 @@ fn respec_allows_an_item_out_of_reach_and_says_which_points_to_move() {
     assert_eq!(line("  cunning"), "cunning 20 17 -3");
     assert_eq!(line("  spirit"), "spirit 0 0 +0");
     assert_eq!(line("  not spent"), "not spent 2 0 -2");
+
+    // The attributes whose points move are marked, the one that stays is not.
+    let proposal = report::propose(
+        &paths,
+        &Options {
+            respec: true,
+            ..options("hero")
+        },
+        None,
+    )
+    .unwrap();
+    let marked: Vec<String> = proposal
+        .main
+        .detail_pieces()
+        .into_iter()
+        .filter(|line| line.len() == 3)
+        .map(|line| line[1].0.clone())
+        .collect();
+    assert_eq!(marked, ["physique", "cunning"]);
 }
 
 #[test]

@@ -56,7 +56,9 @@ No better set exists among these items.
 
 On a terminal and in the front ends the names of the items carry the colour of their rarity as
 in the game: white, yellow, green, blue, purple. A crafted item shows the colour of its base
-item. Output that goes to a file or a pipe is plain text.
+item. What you have to do stands out in yellow on black: the action of a row that moves an item
+or gets a component, the slot of a component to insert, the attribute whose points move. Rows
+with nothing to do are faint. Output that goes to a file or a pipe is plain text.
 
 ### What it chooses from
 

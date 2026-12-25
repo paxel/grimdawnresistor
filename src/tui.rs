@@ -587,24 +587,33 @@ impl Tui {
                     };
                     let rule_out = if row.proposed.is_some() { "[o]" } else { "   " };
                     drawn.push(lines.len() as u16);
-                    let mut spans = vec![Span::raw(format!(
-                        "{lock} {rule_out} {:<9}  {:<action$}  ",
-                        row.slot.name(),
-                        row.action,
-                    ))];
+                    let (marks, rest) = (style_of(row.action_paint()), style_of(row.rest_paint()));
+                    let mut spans = vec![
+                        Span::styled(format!("{lock} {rule_out}"), marks),
+                        Span::styled(format!(" {:<9}  ", row.slot.name()), rest),
+                        Span::styled(format!("{:<action$}", row.action), marks),
+                        Span::raw("  "),
+                    ];
                     for (text, paint) in row.item_pieces() {
                         spans.push(Span::styled(text, style_of(paint)));
                     }
                     let filled = row.item.chars().count();
-                    spans.push(Span::raw(format!("{:<1$}  {2}", "", item - filled, row.place)));
+                    spans.push(Span::styled(
+                        format!("{:<1$}  {2}", "", item - filled, row.place),
+                        rest,
+                    ));
                     let chosen = number == self.row && self.pane == Pane::Proposal;
                     let line = Line::from(spans);
                     lines.push(if chosen { line.reversed() } else { line });
                     number += 1;
                 }
                 lines.push(Line::from(""));
-                for text in part.details.trim_matches('\n').lines() {
-                    lines.push(Line::from(text.to_string()));
+                for pieces in part.detail_pieces() {
+                    let spans: Vec<Span> = pieces
+                        .into_iter()
+                        .map(|(text, paint)| Span::styled(text, style_of(paint)))
+                        .collect();
+                    lines.push(Line::from(spans));
                 }
                 lines.push(Line::from(""));
             }
@@ -667,6 +676,8 @@ impl Tui {
 fn style_of(paint: Paint) -> Style {
     match paint {
         Paint::Plain | Paint::Name(Rarity::Common) => Style::new(),
+        Paint::Dim => Style::new().fg(Color::DarkGray),
+        Paint::Task => Style::new().fg(Color::Yellow).bg(Color::Black).bold(),
         Paint::Name(Rarity::Magical) => Style::new().fg(Color::Yellow),
         Paint::Name(Rarity::Rare) => Style::new().fg(Color::Green),
         Paint::Name(Rarity::Epic) => Style::new().fg(Color::LightBlue),
