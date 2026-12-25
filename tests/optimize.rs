@@ -2440,3 +2440,68 @@ fn an_empty_second_set_stays_empty_unless_a_setup_is_named() {
     assert_eq!(held(&pool, slots, Slot::MainHand).as_deref(), Some("Tough Sword"));
     assert_eq!(held(&pool, slots, Slot::OffHand).as_deref(), Some("Great Shield"));
 }
+
+#[test]
+fn a_crafted_weapon_for_the_second_set_is_not_swapped_for_the_main_sets_equal_one() {
+    let mut pool = two_sets(false);
+    // As tough as the main set's sword, and nothing else is.
+    pool.items.retain(|entry| entry.item.name != "Tough Sword");
+    pool.items.push(crafted(
+        make("Forged Sword", ItemKind::OneHand, &[("characterLife", 400.0)]),
+        &[("iron", 1)],
+    ));
+    pool.stock.insert("iron".to_string(), 1);
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = respec_problem(&pool, &resist, &damage, Wearer::unrestricted());
+    let main = problem.solve();
+    assert_eq!(
+        held(&pool, &main.slots, Slot::MainHand).as_deref(),
+        Some("Fire Sword")
+    );
+    let second = problem.second_set(&main, Mode::Tank, Some(WeaponSetup::Shield));
+    assert_eq!(
+        held(&pool, &second.solution.slots, Slot::MainHand).as_deref(),
+        Some("Forged Sword")
+    );
+}
+
+#[test]
+fn the_second_set_is_worn_with_the_points_as_the_main_set_moves_them() {
+    let mut helm = make("Spirit Helm", ItemKind::Head, &[("defensiveFire", 40.0)]);
+    helm.requirements.attributes = [0.0, 0.0, 100.0];
+    let mut heavy = make("Heavy Sword", ItemKind::OneHand, &[("characterLife", 900.0)]);
+    heavy.requirements.attributes = [130.0, 0.0, 0.0];
+    let mut wand = make("Wand", ItemKind::OneHand, &[("characterLife", 300.0)]);
+    wand.requirements.attributes = [0.0, 0.0, 100.0];
+    let pool = Pool {
+        items: vec![
+            spare(helm, 0),
+            spare(heavy, 1),
+            spare(wand, 2),
+            PoolItem {
+                item: make("Old Sword", ItemKind::OneHand, &[]),
+                location: Location::WeaponSwap(Slot::MainHand),
+            },
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = respec_problem(&pool, &resist, &damage, pointed(0, true));
+    let main = problem.solve();
+    // Two points go from physique to spirit for the helm: 114 and 106.
+    assert_eq!(main.points.map(|p| p.spent), Some([8, 0, 7]));
+
+    let second = problem.second_set(&main, Mode::Tank, None);
+    // The heavy sword no longer fits, the wand does now.
+    assert_eq!(
+        held(&pool, &second.solution.slots, Slot::MainHand).as_deref(),
+        Some("Wand")
+    );
+    // The second set moves no points of its own.
+    assert_eq!(second.solution.points, None);
+}
