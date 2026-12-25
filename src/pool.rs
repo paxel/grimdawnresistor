@@ -6,7 +6,7 @@ use std::fmt;
 use crate::character::{Character, PlacedItem};
 use crate::game::GameData;
 use crate::item::{Component, Item, Slot, Stats};
-use crate::recipes::{Ingredient, Recipes};
+use crate::recipes::{Ingredient, Recipe, Recipes};
 use crate::stash::{Materials, SharedStash};
 use crate::{Error, Result};
 
@@ -42,21 +42,37 @@ pub enum Location {
     SharedStash { tab: usize, x: u32, y: u32 },
     /// In the shared material storage.
     Materials,
-    /// Not there yet: the smith makes it from a learned recipe.
+    /// Not there yet: the smith makes it from a recipe.
     Craft {
         ingredients: Vec<Ingredient>,
-        /// The iron bits the smith takes.
+        /// The iron bits the smith takes, the crafts before it included.
         cost: u32,
+        /// Ingredients the storage lacks and the smith makes first, in the
+        /// order to make them.
+        steps: Vec<CraftStep>,
+        /// What all of it takes out of the material storage.
+        takes: Vec<(String, u32)>,
     },
+}
+
+/// An ingredient the smith makes before the craft that uses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftStep {
+    pub name: String,
+    /// How many of it to make.
+    pub count: u32,
+    /// What that many take.
+    pub ingredients: Vec<Ingredient>,
 }
 
 impl Location {
     /// What taking the thing from here uses up of the material storage.
     pub fn needs(&self) -> Vec<(&str, u32)> {
         match self {
-            Location::Craft { ingredients, .. } => {
-                ingredients.iter().map(|i| (i.record.as_str(), i.count)).collect()
-            }
+            Location::Craft { takes, .. } => takes
+                .iter()
+                .map(|(record, count)| (record.as_str(), *count))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -92,12 +108,29 @@ impl fmt::Display for Location {
                 write!(f, "shared stash tab {tab}, column {} row {}", x + 1, y + 1)
             }
             Location::Materials => write!(f, "material storage"),
-            Location::Craft { ingredients, cost } => {
-                let parts: Vec<String> = ingredients
-                    .iter()
-                    .map(|i| format!("{} {}", i.count, i.name))
-                    .collect();
-                write!(f, "craft from {}, {cost} iron", parts.join(", "))
+            Location::Craft {
+                ingredients,
+                cost,
+                steps,
+                ..
+            } => {
+                let list = |ingredients: &[Ingredient]| {
+                    let parts: Vec<String> = ingredients
+                        .iter()
+                        .map(|i| format!("{} {}", i.count, i.name))
+                        .collect();
+                    parts.join(", ")
+                };
+                for step in steps {
+                    write!(
+                        f,
+                        "craft {} {} from {}, then ",
+                        step.count,
+                        step.name,
+                        list(&step.ingredients)
+                    )?;
+                }
+                write!(f, "craft from {}, {cost} iron", list(ingredients))
             }
         }
     }
@@ -133,6 +166,93 @@ pub struct LooseComponent {
     pub count: u32,
     /// What one of them takes out of the material storage.
     pub needs: Vec<(String, u32)>,
+}
+
+/// How one piece of a recipe comes about: what it takes out of the storage
+/// and what is made on the way.
+struct Plan {
+    takes: Vec<(String, u32)>,
+    steps: Vec<CraftStep>,
+    cost: u32,
+}
+
+/// No chain of crafts is longer than this.
+const LONGEST_CHAIN: usize = 5;
+
+impl Plan {
+    /// The plan for one piece of `recipe` with all of `stock` at hand;
+    /// `None` when an ingredient is neither there nor can be made.
+    fn of(recipe: &Recipe, book: &BTreeMap<&str, &Recipe>, stock: &BTreeMap<String, u32>) -> Option<Self> {
+        let mut plan = Plan {
+            takes: Vec::new(),
+            steps: Vec::new(),
+            cost: recipe.cost,
+        };
+        let mut left = stock.clone();
+        let mut chain = vec![recipe.result.as_str()];
+        plan.use_up(recipe, 1, book, &mut left, &mut chain)
+            .then_some(plan)
+    }
+
+    /// Takes the ingredients of `pieces` pieces from `left`, and makes what
+    /// is not there.
+    fn use_up<'a>(
+        &mut self,
+        recipe: &'a Recipe,
+        pieces: u32,
+        book: &BTreeMap<&'a str, &'a Recipe>,
+        left: &mut BTreeMap<String, u32>,
+        chain: &mut Vec<&'a str>,
+    ) -> bool {
+        for ingredient in &recipe.ingredients {
+            let wanted = ingredient.count.saturating_mul(pieces);
+            let stored = left.get_mut(&ingredient.record);
+            let taken = stored.as_ref().map_or(0, |stored| wanted.min(**stored));
+            if let Some(stored) = stored {
+                *stored -= taken;
+            }
+            if taken > 0 {
+                match self
+                    .takes
+                    .iter_mut()
+                    .find(|(record, _)| *record == ingredient.record)
+                {
+                    Some((_, count)) => *count += taken,
+                    None => self.takes.push((ingredient.record.clone(), taken)),
+                }
+            }
+            let short = wanted - taken;
+            if short == 0 {
+                continue;
+            }
+            let Some(part) = book.get(ingredient.record.as_str()) else {
+                return false;
+            };
+            if chain.contains(&ingredient.record.as_str()) || chain.len() >= LONGEST_CHAIN {
+                return false;
+            }
+            chain.push(ingredient.record.as_str());
+            let made = self.use_up(part, short, book, left, chain);
+            chain.pop();
+            if !made {
+                return false;
+            }
+            self.cost = self.cost.saturating_add(part.cost.saturating_mul(short));
+            self.steps.push(CraftStep {
+                name: ingredient.name.clone(),
+                count: short,
+                ingredients: part
+                    .ingredients
+                    .iter()
+                    .map(|i| Ingredient {
+                        count: i.count.saturating_mul(short),
+                        ..i.clone()
+                    })
+                    .collect(),
+            });
+        }
+        true
+    }
 }
 
 /// What an item set gives for the number of its pieces worn.
@@ -340,34 +460,50 @@ impl Pool {
         Ok(())
     }
 
-    /// Adds what the smith can make from the learned recipes with the
-    /// materials of the storage; call after [`Self::add_materials`].
+    /// Adds what the smith can make with the materials of the storage, from
+    /// the learned recipes and from those every smith knows from the start;
+    /// call after [`Self::add_materials`]. An ingredient the storage lacks
+    /// is made first when a recipe for it is known.
     pub fn add_recipes(&mut self, data: &GameData, recipes: &Recipes) -> Result<()> {
-        for blueprint in &recipes.learned {
-            let Some(recipe) = data.recipe(blueprint)? else {
+        let mut blueprints: Vec<String> = Vec::new();
+        for blueprint in recipes.learned.iter().cloned().chain(data.start_recipes()?) {
+            let blueprint = crate::arz::normalize(&blueprint);
+            if !blueprints.contains(&blueprint) {
+                blueprints.push(blueprint);
+            }
+        }
+        let mut known: Vec<Recipe> = Vec::new();
+        for blueprint in &blueprints {
+            if let Some(recipe) = data.recipe(blueprint)? {
+                known.push(recipe);
+            }
+        }
+        let mut book: BTreeMap<&str, &Recipe> = BTreeMap::new();
+        for recipe in &known {
+            book.entry(recipe.result.as_str()).or_insert(recipe);
+        }
+        for recipe in &known {
+            let Some(plan) = Plan::of(recipe, &book, &self.stock) else {
                 continue;
             };
             // How often the materials are enough for this recipe alone.
-            let times = recipe
-                .ingredients
+            let times = plan
+                .takes
                 .iter()
-                .map(|i| self.stock.get(&i.record).copied().unwrap_or(0) / i.count.max(1))
+                .map(|(record, count)| self.stock.get(record).copied().unwrap_or(0) / (*count).max(1))
                 .min()
                 .unwrap_or(0);
             if times == 0 {
                 continue;
             }
-            let needs: Vec<(String, u32)> = recipe
-                .ingredients
-                .iter()
-                .map(|i| (i.record.clone(), i.count))
-                .collect();
             let location = Location::Craft {
-                ingredients: recipe.ingredients,
-                cost: recipe.cost,
+                ingredients: recipe.ingredients.clone(),
+                cost: plan.cost,
+                steps: plan.steps,
+                takes: plan.takes.clone(),
             };
             let saved = crate::save::SavedItem {
-                base: recipe.result,
+                base: recipe.result.clone(),
                 component_parts: u32::MAX,
                 ..Default::default()
             };
@@ -376,7 +512,7 @@ impl Pool {
                     component,
                     location,
                     count: times,
-                    needs,
+                    needs: plan.takes,
                 });
             } else if let Some(item) = data.resolve(&saved)? {
                 // Twice when the materials allow it: two rings, two weapons.

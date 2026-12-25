@@ -292,7 +292,16 @@ struct Without {
     /// The records of the material storage that can run out; the search
     /// keeps count of them.
     tight: Vec<String>,
+    /// When the tidying after a search has to be over; what is not checked
+    /// by then stays as the search left it.
+    until: Option<Instant>,
+    /// The sets rated while tidying, so that none is searched twice.
+    rated: std::cell::RefCell<Vec<Rated>>,
 }
+
+/// A set of items with what tidying found for it: its goals with the best
+/// components and the points to move, `None` when it cannot be worn.
+type Rated = (BTreeMap<Slot, usize>, Option<(Score, u32)>);
 
 /// Something of a set that the material storage no longer covers.
 enum Short {
@@ -844,9 +853,17 @@ impl<'a> Problem<'a> {
         // Each thing that comes out of the material storage fits it on its
         // own. When the chosen ones do not fit together, one is left out and
         // the search starts again.
+        // A stored component the smith can make as often as wanted is
+        // never short: the search takes the made one for it, and the stored
+        // ones are handed out afterwards.
+        let all = self.tight(&[]);
+        let spare: Vec<usize> = (0..self.pool.components.len())
+            .filter(|number| self.made_twin(*number, &all).is_some())
+            .collect();
         let mut without = Without {
             items: excluded.to_vec(),
-            tight: self.tight(),
+            tight: self.tight(&spare),
+            components: spare.clone(),
             ..Without::default()
         };
         loop {
@@ -855,7 +872,25 @@ impl<'a> Problem<'a> {
                 Some(Short::Item(index)) => without.items.push(index),
                 Some(Short::Component(number)) => without.components.push(number),
                 None => {
-                    if without.items.len() > excluded.len() || !without.components.is_empty() {
+                    // The stored ones first, as far as they go.
+                    for (slot, number) in solution.components.clone() {
+                        let Some(stored) = spare
+                            .iter()
+                            .copied()
+                            .find(|stored| self.made_twin(*stored, &all) == Some(number))
+                        else {
+                            continue;
+                        };
+                        let mut tried = solution.clone();
+                        tried.components.insert(slot, stored);
+                        let used = tried.components.values().filter(|n| **n == stored).count();
+                        if used as u32 <= self.pool.components[stored].count
+                            && self.unaffordable(&tried).is_none()
+                        {
+                            solution = tried;
+                        }
+                    }
+                    if without.items.len() > excluded.len() || without.components.len() > spare.len() {
                         solution.proven_optimal = false;
                         solution.materials_short = true;
                     }
@@ -868,15 +903,40 @@ impl<'a> Problem<'a> {
     /// The records of the material storage that crafts and sockets can use
     /// up: those that hold less than every craftable item and a component
     /// for every socket would take together.
-    fn tight(&self) -> Vec<String> {
-        let mut demand: BTreeMap<&str, u32> = BTreeMap::new();
+    fn tight(&self, spare: &[usize]) -> Vec<String> {
+        // A set has one item in each slot: per record, the most a made
+        // item of each slot takes.
+        let mut by_slot: BTreeMap<Slot, BTreeMap<&str, u32>> = BTreeMap::new();
         for entry in &self.pool.items {
-            for (record, count) in entry.location.needs() {
+            let needs = entry.location.needs();
+            if needs.is_empty() {
+                continue;
+            }
+            let kind = entry.item.kind;
+            let slots = if kind.is_hand() {
+                self.hands.slots(kind)
+            } else {
+                kind.gear_slots().to_vec()
+            };
+            for slot in slots {
+                let most = by_slot.entry(slot).or_default();
+                for (record, count) in &needs {
+                    let most = most.entry(record).or_default();
+                    *most = (*most).max(*count);
+                }
+            }
+        }
+        let mut demand: BTreeMap<&str, u32> = BTreeMap::new();
+        for most in by_slot.values() {
+            for (record, count) in most {
                 *demand.entry(record).or_default() += count;
             }
         }
         let mut sockets: BTreeMap<&str, u32> = BTreeMap::new();
-        for loose in &self.pool.components {
+        for (number, loose) in self.pool.components.iter().enumerate() {
+            if spare.contains(&number) {
+                continue;
+            }
             for (record, count) in &loose.needs {
                 let most = sockets.entry(record).or_default();
                 *most = (*most).max(*count);
@@ -890,6 +950,22 @@ impl<'a> Problem<'a> {
             .filter(|(record, wanted)| self.pool.stock.get(*record).copied().unwrap_or(0) < *wanted)
             .map(|(record, _)| record.to_string())
             .collect()
+    }
+
+    /// For a component of the material storage: the same component as the
+    /// smith makes it, when there is enough for every socket and it takes
+    /// nothing that is `tight`.
+    fn made_twin(&self, number: usize, tight: &[String]) -> Option<usize> {
+        let stored = &self.pool.components[number];
+        if stored.location != Location::Materials {
+            return None;
+        }
+        self.pool.components.iter().position(|made| {
+            matches!(made.location, Location::Craft { .. })
+                && made.component == stored.component
+                && made.count >= PLENTY
+                && !made.needs.iter().any(|(record, _)| tight.contains(record))
+        })
     }
 
     /// The first crafted item or component of a set that the material
@@ -987,6 +1063,12 @@ impl<'a> Problem<'a> {
             ..Run::default()
         };
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
+        // The tidying has what the search left of its time and a quarter
+        // on top: each of its checks is a search for the best components.
+        let without = &Without {
+            until: Some(started + self.time_limit + self.time_limit / 4),
+            ..without.clone()
+        };
         // The components as the search put them in, by item.
         let searched: BTreeMap<usize, usize> = found
             .components
@@ -1080,9 +1162,18 @@ impl<'a> Problem<'a> {
                 });
             }
         }
+        let limit = match without.until {
+            Some(until) => until
+                .saturating_duration_since(Instant::now())
+                .min(self.time_limit),
+            None => self.time_limit,
+        };
+        if limit.is_zero() {
+            return None;
+        }
         let run = Run {
             must_fill: true,
-            limit: self.time_limit,
+            limit,
             ..Run::default()
         };
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
@@ -1094,6 +1185,24 @@ impl<'a> Problem<'a> {
     /// free socket may be the better one for that alone. `None` when the
     /// character cannot wear the set.
     fn socketed_score(&self, slots: &BTreeMap<Slot, usize>, without: &Without) -> Option<(Score, u32)> {
+        let known = without
+            .rated
+            .borrow()
+            .iter()
+            .find(|(rated, _)| rated == slots)
+            .map(|(_, score)| *score);
+        if let Some(score) = known {
+            return score;
+        }
+        let score = self.socketed_score_of(slots, without);
+        // Out of time is no answer about the set.
+        if score.is_some() || without.until.is_none_or(|until| Instant::now() < until) {
+            without.rated.borrow_mut().push((slots.clone(), score));
+        }
+        score
+    }
+
+    fn socketed_score_of(&self, slots: &BTreeMap<Slot, usize>, without: &Without) -> Option<(Score, u32)> {
         let assigned = self.assign(slots, without)?;
         let chosen: Vec<usize> = slots.values().copied().collect();
         let socketed = self.socketed(slots, &assigned.components);

@@ -1,5 +1,6 @@
 //! The recipes the smiths have learned (`formulas.gst`, hardcore
-//! `formulas.gsh`) and what a recipe makes from which ingredients.
+//! `formulas.gsh`), those they know from the start, and what a recipe makes
+//! from which ingredients.
 
 use std::path::Path;
 
@@ -93,7 +94,23 @@ const INGREDIENT_FIELDS: [&str; 7] = [
     "reagent6",
 ];
 
+/// The record of the smith's panel; it lists the recipes every smith knows.
+const SMITH_PANEL: &str = "records/ui/inventor/craftingpanel/crafting_table.dbr";
+
 impl GameData {
+    /// The blueprints every smith knows from the start; no savegame lists them.
+    pub fn start_recipes(&self) -> Result<Vec<String>> {
+        Ok(match self.db.record(SMITH_PANEL)? {
+            Some(panel) => panel
+                .texts("craftingDefaultRecipes")
+                .into_iter()
+                .filter(|blueprint| !blueprint.is_empty())
+                .map(str::to_string)
+                .collect(),
+            None => Vec::new(),
+        })
+    }
+
     /// The recipe of a blueprint record; `None` when the database does not
     /// know it or it makes nothing.
     pub fn recipe(&self, blueprint: &str) -> Result<Option<Recipe>> {

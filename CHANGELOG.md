@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tab completes the profile file and the game and save folder in the terminal front end ([gdr-1041](https://github.com/paxel/grimdawnresistor/issues/42)).
 - The terminal front end can be used with the mouse: clicks choose, tick, lock and rule out, the wheel scrolls ([gdr-1042](https://github.com/paxel/grimdawnresistor/issues/43)).
 - An auto mode in the front ends that searches when the savegames change and beeps at a new outfit ([gdr-1038](https://github.com/paxel/grimdawnresistor/issues/39)).
+- Components and gear of the recipes every smith knows from the start are proposed, and a missing ingredient is crafted first ([gdr-1044](https://github.com/paxel/grimdawnresistor/issues/45)).
 
 ### Changed
 - As many resistances at the cap as possible now come first; `--resist-goal balanced` brings back the fewest missing points in total ([gdr-1039](https://github.com/paxel/grimdawnresistor/issues/40)).

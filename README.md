@@ -58,8 +58,10 @@ No better set exists among these items.
 
 - what the chosen character wears, carries and keeps in its personal stash,
 - the shared stash, and for components also the shared material storage,
-- components and gear the smith can make from a learned recipe with what the material storage
-  holds; crafted gear counts with the values of its base item, without the random affixes,
+- components and gear the smith can make with what the material storage holds, from a learned
+  recipe or from one every smith knows from the start; an ingredient that is missing is made
+  first when there is a recipe for it, and the proposal names each of these crafts; crafted
+  gear counts with the values of its base item, without the random affixes,
 - the bags and personal stashes of the other characters, but not what they wear, unless
   `--mules` or `--mules-all` says so.
 

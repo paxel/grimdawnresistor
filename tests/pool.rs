@@ -646,6 +646,107 @@ fn gear_of_a_learned_recipe_joins_the_pool_with_its_base_values() {
     }
 }
 
+#[test]
+fn a_recipe_every_smith_knows_counts_and_a_missing_ingredient_is_made_first() {
+    let mut g = game("startrecipes");
+    let ore = g.attachment("ore", "QuestItem", "Ore", &[]);
+    let scrap = g.attachment("scrap", "QuestItem", "Scrap", &[]);
+    let silver = g.attachment("silver", "ItemRelic", "Silver", &[("head", common::int(1))]);
+    let steel = g.attachment(
+        "steel",
+        "ItemRelic",
+        "Blessed Steel",
+        &[("head", common::int(1)), ("defensiveFire", num(20.0))],
+    );
+    let lost = g.attachment("lost", "ItemRelic", "Lost", &[("head", common::int(1))]);
+    let formula = |g: &mut common::TestGame, id: &str, result: &str, parts: &[(&str, i32)], cost: &str| {
+        let mut fields = vec![
+            ("artifactName".to_string(), common::text(result)),
+            ("artifactCreationCost".to_string(), common::text(cost)),
+        ];
+        for (number, (record, count)) in parts.iter().enumerate() {
+            let field = if number == 0 {
+                "reagentBase".to_string()
+            } else {
+                format!("reagent{number}")
+            };
+            fields.push((format!("{field}BaseName"), common::text(record)));
+            fields.push((format!("{field}Quantity"), common::int(*count)));
+        }
+        let fields: Vec<(&str, common::Field)> = fields
+            .iter()
+            .map(|(name, field)| (name.as_str(), field.clone()))
+            .collect();
+        g.attachment(id, "ItemArtifactFormula", id, &fields)
+    };
+    let silver_formula = formula(&mut g, "silverformula", &silver, &[(&ore, 2)], "100");
+    let steel_formula = formula(
+        &mut g,
+        "steelformula",
+        &steel,
+        &[(&scrap, 3), (&silver, 3)],
+        "1500",
+    );
+    // Its ingredient is neither stored nor made by any recipe.
+    let lost_formula = formula(
+        &mut g,
+        "lostformula",
+        &lost,
+        &[("records/items/attach/gone.dbr", 1)],
+        "1",
+    );
+    g.arz.record(
+        "records/ui/inventor/craftingpanel/crafting_table.dbr",
+        &[(
+            "craftingDefaultRecipes",
+            common::Field::Text(vec![
+                silver_formula.to_uppercase(),
+                steel_formula.clone(),
+                lost_formula,
+            ]),
+        )],
+    );
+    let data = open(&g);
+
+    // One silver lies there, two are made from four ore.
+    let materials = Materials::parse(
+        &common::materials_bytes(&[(silver.as_str(), 1), (scrap.as_str(), 100), (ore.as_str(), 30)]),
+        "test",
+    )
+    .unwrap();
+    // The steel recipe is learned as well: it counts once.
+    let recipes = Recipes::parse(&common::recipes_bytes(&[&steel_formula]), "test").unwrap();
+    let mut pool = Pool::build(
+        &data,
+        &[parse(&character("Hero"))],
+        &SharedStash::default(),
+        "Hero",
+    )
+    .unwrap();
+    pool.add_materials(&data, &materials).unwrap();
+    pool.add_recipes(&data, &recipes).unwrap();
+
+    let crafted: Vec<_> = pool
+        .components
+        .iter()
+        .filter(|c| matches!(c.location, Location::Craft { .. }))
+        .collect();
+    let names: Vec<&str> = crafted.iter().map(|c| c.component.name.as_str()).collect();
+    assert_eq!(names, ["Blessed Steel", "Silver"]);
+    let steel = crafted[0];
+    assert_eq!(steel.count, 1);
+    assert_eq!(
+        steel.needs,
+        vec![(scrap.clone(), 3), (silver.clone(), 1), (ore.clone(), 4)]
+    );
+    assert_eq!(
+        steel.location.to_string(),
+        "craft 2 Silver from 4 Ore, then craft from 3 Scrap, 3 Silver, 1700 iron"
+    );
+    assert_eq!(crafted[1].count, 15);
+    assert_eq!(crafted[1].location.to_string(), "craft from 2 Ore, 100 iron");
+}
+
 /// A set of two pieces whose record carries `fields`; returns the bonus per number of pieces.
 fn set_tiers(
     name: &str,

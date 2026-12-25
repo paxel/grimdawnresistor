@@ -1405,8 +1405,54 @@ fn crafted(item: Item, needs: &[(&str, u32)]) -> PoolItem {
                 })
                 .collect(),
             cost: 100,
+            steps: Vec::new(),
+            takes: needs
+                .iter()
+                .map(|(record, count)| (record.to_string(), *count))
+                .collect(),
         },
     }
+}
+
+#[test]
+fn a_stored_component_goes_in_first_and_the_smith_makes_the_rest() {
+    // One ember lies in the storage, and the smith makes as many as wanted.
+    let mut stored = loose("Ember", &["head", "feet"], 1, &[("defensiveFire", 10.0)]);
+    stored.location = Location::Materials;
+    stored.needs = vec![("ember".to_string(), 1)];
+    let mut made = loose("Ember", &["head", "feet"], 50, &[("defensiveFire", 10.0)]);
+    made.needs = vec![("ore".to_string(), 2)];
+    made.location = Location::Craft {
+        ingredients: vec![Ingredient {
+            record: "ore".to_string(),
+            name: "Ore".to_string(),
+            count: 2,
+        }],
+        cost: 100,
+        steps: Vec::new(),
+        takes: made.needs.clone(),
+    };
+    let pool = Pool {
+        items: vec![
+            spare(make("Helm", ItemKind::Head, &[("defensiveFire", 1.0)]), 0),
+            spare(make("Boots", ItemKind::Feet, &[("defensiveFire", 1.0)]), 1),
+        ],
+        unknown: 0,
+        stock: [("ember".to_string(), 1), ("ore".to_string(), 100)]
+            .into_iter()
+            .collect(),
+        sets: Default::default(),
+        components: vec![stored, made],
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = craft_problem(&pool, &resist, &damage).solve();
+    assert_eq!(solution.evaluation.resistances[0].value, 22.0);
+    let mut used: Vec<usize> = solution.components.values().copied().collect();
+    used.sort_unstable();
+    assert_eq!(used, [0, 1]);
+    assert!(solution.proven_optimal);
+    assert!(!solution.materials_short);
 }
 
 fn craft_problem<'a>(pool: &'a Pool, resist: &'a ResistGoal, damage: &'a DamageGoal) -> Problem<'a> {

@@ -217,9 +217,12 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         pool.add_materials(&data, &Materials::open(&materials_file)?)?;
     }
     let recipes_file = paths.save_dir.join(Recipes::file_name(hero.hardcore));
-    if recipes_file.exists() {
-        pool.add_recipes(&data, &Recipes::open(&recipes_file)?)?;
-    }
+    let recipes = if recipes_file.exists() {
+        Recipes::open(&recipes_file)?
+    } else {
+        Recipes::default()
+    };
+    pool.add_recipes(&data, &recipes)?;
 
     // Without the skills of the character the skills mode has nothing to
     // go by; the damage mode only loses its last goal.
