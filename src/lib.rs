@@ -3,6 +3,7 @@
 
 pub mod arc;
 pub mod arz;
+pub mod beep;
 mod bytes;
 pub mod character;
 pub mod damage;
