@@ -44,6 +44,11 @@ pub struct Session {
     /// The options of the chosen character.
     pub form: Form,
     settings: Settings,
+    /// False when `characters.toml` could not be read: it is then left
+    /// alone, so that what it holds is not overwritten.
+    settings_usable: bool,
+    /// The same for the configuration file.
+    config_usable: bool,
     /// The result of the last search.
     pub proposal: Option<Proposal>,
     /// What went wrong last, for the user to read.
@@ -70,6 +75,8 @@ impl Session {
             selected: None,
             form: Form::default(),
             settings: Settings::default(),
+            settings_usable: true,
+            config_usable: true,
             proposal: None,
             message: None,
             job: None,
@@ -81,6 +88,7 @@ impl Session {
             Some(Ok(stored)) => stored,
             Some(Err(error)) => {
                 session.message = Some(error.to_string());
+                session.config_usable = false;
                 PathSettings::default()
             }
             None => PathSettings::default(),
@@ -91,10 +99,18 @@ impl Session {
         session.save_dir = text(&folders.save_dir);
         match session.env.characters_file().map(|file| Settings::load(&file)) {
             Some(Ok(settings)) => session.settings = settings,
-            Some(Err(error)) => session.message = Some(error.to_string()),
+            Some(Err(error)) => {
+                session.message = Some(error.to_string());
+                session.settings_usable = false;
+            }
             None => {}
         }
+        let unreadable = session.message.take();
         session.read_characters();
+        // What could not be read is said first.
+        if unreadable.is_some() {
+            session.message = unreadable;
+        }
         session
     }
 
@@ -143,7 +159,7 @@ impl Session {
         self.message = None;
         self.proposal = None;
         self.read_characters();
-        if self.paths.is_none() {
+        if self.paths.is_none() || !self.config_usable {
             return;
         }
         if let Some(file) = self.env.config_file()
@@ -183,6 +199,9 @@ impl Session {
             return;
         }
         self.settings.characters.insert(name, self.form.clone());
+        if !self.settings_usable {
+            return;
+        }
         if let Some(file) = self.env.characters_file()
             && let Err(error) = self.settings.save(&file)
         {

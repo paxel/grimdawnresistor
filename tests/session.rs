@@ -276,3 +276,25 @@ fn folders_that_are_wrong_give_a_message_and_right_ones_are_kept() {
     assert_eq!(session.characters.len(), 2);
     assert_eq!(session.game_dir, folders.game_dir.unwrap().display().to_string());
 }
+
+#[test]
+fn a_settings_file_that_cannot_be_read_is_left_as_it_is() {
+    let (folders, env) = machine("session-broken");
+    let file = env.characters_file().unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let broken = "[characters.Hero]\nfrom_a_newer_version = 1\n";
+    std::fs::write(&file, broken).unwrap();
+    {
+        let mut session = Session::start(env.clone(), folders);
+        let message = session.message.clone().expect("a message");
+        assert!(message.contains("characters.toml"), "{message}");
+        // The session works, with the defaults.
+        assert_eq!(session.characters.len(), 2);
+        session.form.damage = "fire".to_string();
+        session.search();
+        finish(&mut session);
+        assert!(session.proposal.is_some());
+        session.select(1);
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+}
