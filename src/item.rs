@@ -338,6 +338,74 @@ impl AttributeBonus {
     }
 }
 
+/// Requirements are whole numbers; this absorbs rounding in the sums.
+const POINT_SLACK: f32 = 1e-3;
+
+/// The attribute points of a character, for a set that may ask to move them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Points {
+    /// What one point adds to each attribute.
+    pub step: Attributes,
+    /// The points spent on each attribute.
+    pub spent: [u32; 3],
+    /// The points that are not spent yet.
+    pub unspent: u32,
+}
+
+impl Points {
+    /// The fewest points each attribute must hold so that `needs` are met.
+    /// `bonus` is everything that adds to the attributes, the points as
+    /// they are spent now included.
+    pub fn needed(&self, bonus: &AttributeBonus, needs: &Attributes) -> [u32; 3] {
+        [0, 1, 2].map(|n| {
+            let factor = 1.0 + bonus.percent[n] / 100.0;
+            if factor <= 0.0 || self.step[n] <= 0.0 {
+                return if needs[n] <= bonus.total()[n] + POINT_SLACK {
+                    self.spent[n]
+                } else {
+                    u32::MAX
+                };
+            }
+            let without = bonus.flat[n] - self.spent[n] as f32 * self.step[n];
+            let short = needs[n] / factor - without - POINT_SLACK;
+            if short <= 0.0 {
+                0
+            } else {
+                (short / self.step[n]).ceil() as u32
+            }
+        })
+    }
+
+    /// True when the points, spent or not, are enough to meet `needs`.
+    pub fn fit(&self, bonus: &AttributeBonus, needs: &Attributes) -> bool {
+        let needed: u64 = self.needed(bonus, needs).iter().map(|n| u64::from(*n)).sum();
+        let all: u64 = self.spent.iter().map(|n| u64::from(*n)).sum::<u64>() + u64::from(self.unspent);
+        needed <= all
+    }
+
+    /// The points after the fewest moves that give every attribute the
+    /// points it `needed`: unspent points go first, then points of the
+    /// attribute that has most to spare. The rest stays where it is.
+    pub fn moved(&self, needed: [u32; 3]) -> Points {
+        let mut next = *self;
+        for n in 0..3 {
+            while next.spent[n] < needed[n] {
+                if next.unspent > 0 {
+                    next.unspent -= 1;
+                } else {
+                    let spare = |m: &usize| next.spent[*m].saturating_sub(needed[*m]);
+                    match (0..3).max_by_key(spare) {
+                        Some(from) if spare(&from) > 0 => next.spent[from] -= 1,
+                        _ => return next,
+                    }
+                }
+                next.spent[n] += 1;
+            }
+        }
+        next
+    }
+}
+
 /// A wearable item with everything attached to it counted in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -536,6 +604,40 @@ impl GameData {
             bonus.add(&AttributeBonus::of(&stats));
         }
         Ok(bonus)
+    }
+
+    /// The attribute points of a character: how many it spent on each
+    /// attribute and how many are left, by the rules of the game files.
+    pub fn attribute_points(&self, character: &crate::character::Character) -> Result<Points> {
+        const LEVELS: &str = "records/creatures/pc/playerlevels.dbr";
+        const PLAYER: &str = "records/creatures/pc/malepc01.dbr";
+        let missing = |record: &str| crate::Error::Input(format!("the game database has no record {record}"));
+        let levels = self.db.record(LEVELS)?.ok_or_else(|| missing(LEVELS))?;
+        let player = self.db.record(PLAYER)?.ok_or_else(|| missing(PLAYER))?;
+        let saved = [character.physique, character.cunning, character.spirit];
+        let mut points = Points {
+            step: [0.0; 3],
+            spent: [0; 3],
+            unspent: character.attribute_points,
+        };
+        for (n, part) in ATTRIBUTE_FIELDS.iter().enumerate() {
+            let step = levels.number(&format!("{}Increment", part.to_lowercase()));
+            let start = player.number(&format!("character{part}"));
+            let spent = if step > 0.0 {
+                (saved[n] - start) / step
+            } else {
+                -1.0
+            };
+            if spent < 0.0 || (spent - spent.round()).abs() > POINT_SLACK {
+                return Err(crate::Error::Input(format!(
+                    "the {} of {} in the savegame, {}, is not the start value of {start} plus whole points of {step}",
+                    ATTRIBUTE_NAMES[n], character.name, saved[n]
+                )));
+            }
+            points.step[n] = step;
+            points.spent[n] = spent.round() as u32;
+        }
+        Ok(points)
     }
 
     fn optional(&self, record: &str) -> Result<Option<Record>> {

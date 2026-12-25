@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::character::Character;
 use crate::damage::DamageGoal;
 use crate::game::GameData;
-use crate::item::Slot;
+use crate::item::{ATTRIBUTE_NAMES, Points, Slot};
 use crate::optimize::{Evaluation, Hands, Mode, Problem, Solution, WeaponSetup, Wearer};
 use crate::paths::GamePaths;
 use crate::pool::Pool;
@@ -33,6 +33,8 @@ pub struct Options {
     pub locked: Vec<Slot>,
     /// Whether a loose component may take the place of an inserted one.
     pub replace_components: bool,
+    /// Whether attribute points may be moved to make a set wearable.
+    pub respec: bool,
     pub time_limit: Duration,
 }
 
@@ -102,6 +104,11 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         wearer: Wearer {
             level: hero.level,
             attributes: data.attribute_base(&hero)?,
+            points: if options.respec {
+                Some(data.attribute_points(&hero)?)
+            } else {
+                None
+            },
         },
         hands: Hands::of(options.weapons, &pool),
         locked: options.locked.clone(),
@@ -111,7 +118,15 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     };
     let before = problem.evaluate_current();
     let solution = problem.solve();
-    Ok(render(&hero, options, &pool, &skills, &before, &solution))
+    Ok(render(
+        &hero,
+        options,
+        &pool,
+        &skills,
+        problem.wearer.points,
+        &before,
+        &solution,
+    ))
 }
 
 /// A table with left-aligned columns, two spaces apart.
@@ -153,6 +168,7 @@ fn render(
     options: &Options,
     pool: &Pool,
     skills: &SkillGoal,
+    points: Option<Points>,
     before: &Evaluation,
     solution: &Solution,
 ) -> String {
@@ -255,6 +271,38 @@ fn render(
         out.push_str(&table(&rows));
     }
 
+    if let Some(now) = points {
+        out.push('\n');
+        match solution.points {
+            Some(next) => {
+                out.push_str("Attribute points to move, so that the set can be worn:\n");
+                let mut rows = vec![vec![
+                    "  Attribute".to_string(),
+                    "Points now".to_string(),
+                    "Points then".to_string(),
+                    "Change".to_string(),
+                ]];
+                for (n, name) in ATTRIBUTE_NAMES.iter().enumerate() {
+                    let change = i64::from(next.spent[n]) - i64::from(now.spent[n]);
+                    rows.push(vec![
+                        format!("  {name}"),
+                        now.spent[n].to_string(),
+                        next.spent[n].to_string(),
+                        format!("{change:+}"),
+                    ]);
+                }
+                rows.push(vec![
+                    "  not spent".to_string(),
+                    now.unspent.to_string(),
+                    next.unspent.to_string(),
+                    format!("{:+}", i64::from(next.unspent) - i64::from(now.unspent)),
+                ]);
+                out.push_str(&table(&rows));
+            }
+            None => out.push_str("No attribute point has to move for this set.\n"),
+        }
+    }
+
     out.push('\n');
     let mut rows = vec![vec![
         "Resistance".to_string(),
@@ -294,7 +342,7 @@ fn render(
     }
 
     out.push('\n');
-    if swaps == 0 && solution.components.is_empty() {
+    if swaps == 0 && solution.components.is_empty() && solution.points.is_none() {
         out.push_str("Nothing to change: the character already wears the best set.\n");
     }
     if crafts > 0 {

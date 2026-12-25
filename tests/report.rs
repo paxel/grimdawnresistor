@@ -29,6 +29,7 @@ fn options(character: &str) -> Options {
         weapons: None,
         locked: Vec::new(),
         replace_components: false,
+        respec: false,
         time_limit: Duration::from_secs(10),
     }
 }
@@ -381,4 +382,123 @@ fn bonuses_to_pets_count_as_damage_when_asked_for() {
     let text = report::run(&paths, &options).unwrap();
     assert!(text.contains("swap  Pack Helm (instead of Fire Helm)"), "{text}");
     assert!(text.contains("Damage score: 0 before, 40 after"), "{text}");
+}
+
+/// A hero with five points in physique and twenty in cunning, an old helm
+/// on and a heavy helm in the bag that asks for ten points of physique.
+fn respec_installation(name: &str, physique: f32) -> GamePaths {
+    let mut g = game(name);
+    g.arz.record(
+        "records/creatures/pc/playerlevels.dbr",
+        &[
+            ("strengthIncrement", int(8)),
+            ("dexterityIncrement", int(8)),
+            ("intelligenceIncrement", int(8)),
+        ],
+    );
+    g.arz.record(
+        "records/creatures/pc/malepc01.dbr",
+        &[
+            ("characterStrength", num(50.0)),
+            ("characterDexterity", num(50.0)),
+            ("characterIntelligence", num(50.0)),
+        ],
+    );
+    g.arz.record(
+        "records/game/itemcostformulas.dbr",
+        &[("headStrengthEquation", text("itemLevel*10"))],
+    );
+    let old_helm = g.gear(
+        "oldhelm",
+        "ArmorProtective_Head",
+        "Old Helm",
+        &[("defensiveFire", num(5.0))],
+    );
+    let heavy_helm = g.gear(
+        "heavyhelm",
+        "ArmorProtective_Head",
+        "Heavy Helm",
+        &[("defensiveFire", num(60.0)), ("itemLevel", num(13.0))],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.physique = physique;
+    hero.cunning = 210.0;
+    hero.spirit = 50.0;
+    hero.attribute_points = 2;
+    hero.gear[0] = item(&old_helm);
+    hero.bags[0].push(item(&heavy_helm));
+    hero.write(&g.save_dir());
+    common::write_shared_stash(&g.save_dir(), &[vec![]]);
+    GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    }
+}
+
+#[test]
+fn respec_allows_an_item_out_of_reach_and_says_which_points_to_move() {
+    let paths = respec_installation("report-respec", 90.0);
+    // As the points are, the heavy helm asks for too much physique.
+    let text = report::run(&paths, &options("hero")).unwrap();
+    assert!(text.contains("keep  Old Helm"), "{text}");
+    assert!(!text.contains("Attribute points"), "{text}");
+
+    let text = report::run(
+        &paths,
+        &Options {
+            respec: true,
+            ..options("hero")
+        },
+    )
+    .unwrap();
+    println!("{text}");
+    let line = |start: &str| {
+        text.lines()
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("no line starting with {start}"))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert!(line("head").starts_with("head swap Heavy Helm (instead of Old Helm)"));
+    assert!(text.contains("Attribute points to move, so that the set can be worn:"));
+    // 130 physique are ten points: the two unspent ones first, three from cunning.
+    assert_eq!(line("  physique"), "physique 5 10 +5");
+    assert_eq!(line("  cunning"), "cunning 20 17 -3");
+    assert_eq!(line("  spirit"), "spirit 0 0 +0");
+    assert_eq!(line("  not spent"), "not spent 2 0 -2");
+}
+
+#[test]
+fn respec_moves_nothing_when_the_set_fits_as_it_is() {
+    // Ten points of physique already: the helm fits.
+    let paths = respec_installation("report-respec-fits", 130.0);
+    let text = report::run(
+        &paths,
+        &Options {
+            respec: true,
+            ..options("hero")
+        },
+    )
+    .unwrap();
+    assert!(text.contains("Heavy Helm (instead of Old Helm)"), "{text}");
+    assert!(
+        text.contains("No attribute point has to move for this set."),
+        "{text}"
+    );
+}
+
+#[test]
+fn respec_refuses_attributes_that_are_no_whole_points() {
+    let paths = respec_installation("report-respec-odd", 93.0);
+    let error = report::run(
+        &paths,
+        &Options {
+            respec: true,
+            ..options("hero")
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("physique"), "{error}");
 }

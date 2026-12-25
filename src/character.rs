@@ -37,6 +37,8 @@ pub struct Character {
     pub physique: f32,
     pub cunning: f32,
     pub spirit: f32,
+    /// Attribute points that are not spent yet.
+    pub attribute_points: u32,
     /// Head, necklace, chest, legs, feet, hands, ring, ring, waist, shoulders, medal, relic.
     pub gear: Vec<SavedItem>,
     /// Both weapon sets; `active_weapon_set` says which one is in hand.
@@ -139,7 +141,7 @@ fn read_attributes(reader: &mut SaveReader, character: &mut Character) -> Result
     let _version = reader.u32()?;
     let _level = reader.u32()?;
     let _experience = reader.u32()?;
-    let _attribute_points = reader.u32()?;
+    character.attribute_points = reader.u32()?;
     let _skill_points = reader.u32()?;
     let _devotion_points = reader.u32()?;
     let _total_devotion = reader.u32()?;

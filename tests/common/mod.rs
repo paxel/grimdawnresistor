@@ -383,6 +383,8 @@ pub struct TestCharacter {
     pub physique: f32,
     pub cunning: f32,
     pub spirit: f32,
+    /// Attribute points that are not spent.
+    pub attribute_points: u32,
     /// Twelve entries; an empty base is an empty slot.
     pub gear: Vec<TestItem>,
     /// Main hand and off hand of both weapon sets.
@@ -402,6 +404,7 @@ pub fn character(name: &str) -> TestCharacter {
         physique: 300.0,
         cunning: 200.0,
         spirit: 100.0,
+        attribute_points: 0,
         gear: vec![item(""); 12],
         weapons: [[item(""), item("")], [item(""), item("")]],
         alternate_active: false,
@@ -429,7 +432,7 @@ impl TestCharacter {
             .u32(8)
             .u32(self.level)
             .u32(1000)
-            .u32(0)
+            .u32(self.attribute_points)
             .u32(0)
             .u32(0)
             .u32(10);

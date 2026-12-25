@@ -69,6 +69,10 @@ struct Cli {
     #[arg(short = 'R', long)]
     replace_components: bool,
 
+    /// Let the set ask for attribute points to be moved, so that more items can be worn
+    #[arg(long)]
+    respec: bool,
+
     /// Seconds the search may take
     #[arg(long, default_value_t = report::DEFAULT_TIME_LIMIT.as_secs())]
     time_limit: u64,
@@ -139,6 +143,7 @@ fn run(cli: &Cli) -> Result<String> {
             .transpose()?
             .unwrap_or_default(),
         replace_components: cli.replace_components,
+        respec: cli.respec,
         time_limit: Duration::from_secs(cli.time_limit),
     };
     report::run(&paths, &options)

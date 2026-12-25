@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
 use grimdawnresistor::item::Component;
-use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Requirements, Slot, Stats};
+use grimdawnresistor::item::{AttributeBonus, Item, ItemKind, Points, Requirements, Slot, Stats};
 use grimdawnresistor::optimize::{Hands, Mode, Problem, WeaponSetup, Wearer, parse_slots};
 use grimdawnresistor::pool::{Location, LooseComponent, Pool, PoolItem, SetBonus};
 use grimdawnresistor::recipes::Ingredient;
@@ -624,6 +624,12 @@ fn the_search_finds_what_trying_everything_finds() {
                 flat: [50.0, 0.0, 0.0],
                 percent: [0.0; 3],
             },
+            // Every fourth round two more points may go to the first attribute.
+            points: (round % 4 == 1).then_some(Points {
+                step: [10.0; 3],
+                spent: [5, 0, 0],
+                unspent: 2,
+            }),
         };
         let damage = fire_goal();
         let skills = skill_goal();
@@ -742,6 +748,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
                 flat: [300.0, 100.0, 100.0],
                 percent: [0.0; 3],
             },
+            points: None,
         },
         hands: Hands::of(None, &pool),
         locked: Vec::new(),
@@ -780,6 +787,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
             flat: [physique, 0.0, 0.0],
             percent: [0.0; 3],
         },
+        points: None,
     };
     let problem = Problem {
         pool: &pool,
@@ -1187,6 +1195,7 @@ fn a_worn_item_stays_when_nothing_is_better() {
                     flat: [150.0, 0.0, 0.0],
                     percent: [0.0; 3],
                 },
+                points: None,
             },
             hands: Hands::of(None, &pool),
             locked: Vec::new(),
@@ -1966,4 +1975,152 @@ fn a_component_that_can_run_out_does_not_push_other_items_aside() {
     );
     assert_eq!(solution.components, BTreeMap::from([(Slot::Feet, 0)]));
     assert_eq!(solution.evaluation.resistances[0].value, 50.0);
+}
+
+/// A wearer of level 50 with ten points in physique, none in cunning and
+/// five in spirit; a point is worth 8.
+fn pointed(unspent: u32, respec: bool) -> Wearer {
+    Wearer {
+        level: 50,
+        attributes: AttributeBonus {
+            flat: [130.0, 50.0, 90.0],
+            percent: [0.0; 3],
+        },
+        points: respec.then_some(Points {
+            step: [8.0; 3],
+            spent: [10, 0, 5],
+            unspent,
+        }),
+    }
+}
+
+fn respec_problem<'a>(
+    pool: &'a Pool,
+    resist: &'a ResistGoal,
+    damage: &'a DamageGoal,
+    wearer: Wearer,
+) -> Problem<'a> {
+    Problem {
+        pool,
+        resist,
+        damage,
+        skills: &NO_SKILLS,
+        wearer,
+        hands: Hands::of(None, pool),
+        locked: Vec::new(),
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+    }
+}
+
+#[test]
+fn moving_points_makes_an_item_wearable_and_takes_unspent_points_first() {
+    // 160 physique are 14 points, four more than the wearer has there.
+    let mut heavy = make("Heavy Helm", ItemKind::Head, &[("defensiveFire", 40.0)]);
+    heavy.requirements.attributes = [160.0, 0.0, 0.0];
+    let pool = Pool {
+        items: vec![
+            spare(heavy, 0),
+            worn(
+                make("Light Helm", ItemKind::Head, &[("defensiveFire", 10.0)]),
+                Slot::Head,
+            ),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+
+    let plain = respec_problem(&pool, &resist, &damage, pointed(0, false)).solve();
+    assert_eq!(
+        names(&pool, &plain.slots),
+        vec![(Slot::Head, "Light Helm".to_string())]
+    );
+    assert_eq!(plain.points, None);
+
+    // Only spirit has points to spare.
+    let moved = respec_problem(&pool, &resist, &damage, pointed(0, true)).solve();
+    assert_eq!(
+        names(&pool, &moved.slots),
+        vec![(Slot::Head, "Heavy Helm".to_string())]
+    );
+    let points = moved.points.unwrap();
+    assert_eq!((points.spent, points.unspent), ([14, 0, 1], 0));
+    assert!(moved.proven_optimal);
+
+    // Three unspent points go first, one comes from spirit.
+    let moved = respec_problem(&pool, &resist, &damage, pointed(3, true)).solve();
+    let points = moved.points.unwrap();
+    assert_eq!((points.spent, points.unspent), ([14, 0, 4], 0));
+}
+
+#[test]
+fn points_do_not_move_for_a_set_that_is_no_better() {
+    let mut heavy = make("Heavy Helm", ItemKind::Head, &[("defensiveFire", 10.0)]);
+    heavy.requirements.attributes = [160.0, 0.0, 0.0];
+    let pool = Pool {
+        items: vec![
+            spare(heavy, 0),
+            spare(make("Light Helm", ItemKind::Head, &[("defensiveFire", 10.0)]), 1),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let solution = respec_problem(&pool, &resist, &damage, pointed(0, true)).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Light Helm".to_string())]
+    );
+    assert_eq!(solution.points, None);
+}
+
+#[test]
+fn the_points_must_cover_every_item_of_the_set_together() {
+    // The helm asks for four more points of physique, the boots for twelve
+    // of cunning; fifteen points are there, five of them free to move.
+    let mut helm = make("Heavy Helm", ItemKind::Head, &[("defensiveFire", 40.0)]);
+    helm.requirements.attributes = [160.0, 0.0, 0.0];
+    let mut boots = make("Deft Boots", ItemKind::Feet, &[("defensiveFire", 30.0)]);
+    boots.requirements.attributes = [0.0, 146.0, 0.0];
+    let pool = Pool {
+        items: vec![spare(helm, 0), spare(boots, 1)],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: Vec::new(),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    // Fourteen for the helm leave one point: not enough for the boots.
+    let solution = respec_problem(&pool, &resist, &damage, pointed(0, true)).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Heavy Helm".to_string())]
+    );
+    // With eleven unspent points both fit: 14 + 12 = 26 of 26.
+    let solution = respec_problem(&pool, &resist, &damage, pointed(11, true)).solve();
+    assert_eq!(solution.slots.len(), 2);
+    let points = solution.points.unwrap();
+    assert_eq!((points.spent, points.unspent), ([14, 12, 0], 0));
+
+    // Followed: the same set, and nothing left to move.
+    let after = Wearer {
+        attributes: AttributeBonus {
+            flat: [50.0 + 14.0 * 8.0, 50.0 + 12.0 * 8.0, 50.0],
+            percent: [0.0; 3],
+        },
+        points: Some(points),
+        ..pointed(0, true)
+    };
+    let again = respec_problem(&pool, &resist, &damage, after).solve();
+    assert_eq!(again.slots, solution.slots);
+    assert_eq!(again.points, None);
 }

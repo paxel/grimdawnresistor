@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::damage::DamageGoal;
-use crate::item::{AttributeBonus, Attributes, Item, ItemKind, Slot, Stats};
+use crate::item::{AttributeBonus, Attributes, ItemKind, Points, Slot, Stats};
 use crate::pool::{Location, Pool};
 use crate::resist::{ResistGoal, ResistValue};
 use crate::skills::SkillGoal;
@@ -207,6 +207,9 @@ pub struct Wearer {
     pub level: u32,
     /// Attributes from the savegame, masteries, passive skills and devotions.
     pub attributes: AttributeBonus,
+    /// The attribute points, when they may be moved to make a set
+    /// wearable; `None` leaves them where they are.
+    pub points: Option<Points>,
 }
 
 impl Wearer {
@@ -218,6 +221,19 @@ impl Wearer {
                 flat: [f32::INFINITY; 3],
                 percent: [0.0; 3],
             },
+            points: None,
+        }
+    }
+
+    /// True when attributes of `bonus` in total meet `needs`, with the
+    /// attribute points moved where that is allowed.
+    fn meets(&self, bonus: &AttributeBonus, needs: &Attributes) -> bool {
+        match &self.points {
+            Some(points) => points.fit(bonus, needs),
+            None => {
+                let total = bonus.total();
+                (0..3).all(|n| needs[n] <= total[n] + ATTRIBUTE_SLACK)
+            }
         }
     }
 }
@@ -288,8 +304,8 @@ struct Run<'a> {
     /// The most the first goal can reach, when a search has proven it.
     known_first: Option<f32>,
     limit: Duration,
-    /// A set to start from.
-    start: Option<&'a Found>,
+    /// Sets to start from.
+    start: Vec<&'a Found>,
 }
 
 /// The result of a search.
@@ -308,6 +324,8 @@ pub struct Solution {
     /// True when the best set asked for more materials than the storage
     /// holds for all its crafts together, and was searched again without one.
     pub materials_short: bool,
+    /// The attribute points as the set needs them, when it asks to move some.
+    pub points: Option<Points>,
 }
 
 /// The values of one item in the dimensions the search works with, as it
@@ -481,7 +499,17 @@ impl<'a> Problem<'a> {
     /// Like [`Self::wearable`]; `socketed` gives the values of the items
     /// that get a loose component.
     fn wearable_with(&self, chosen: &[usize], socketed: &[(usize, Stats)]) -> bool {
-        let items: Vec<&Item> = chosen.iter().map(|i| &self.pool.items[*i].item).collect();
+        let (bonus, needs) = self.attributes_of(chosen, socketed);
+        chosen
+            .iter()
+            .all(|i| self.pool.items[*i].item.requirements.level <= self.wearer.level)
+            && self.wearer.meets(&bonus, &needs)
+    }
+
+    /// What adds to the attributes of the wearer of a set, and the most
+    /// the items of the set ask of each attribute.
+    fn attributes_of(&self, chosen: &[usize], socketed: &[(usize, Stats)]) -> (AttributeBonus, Attributes) {
+        let mut needs: Attributes = [0.0; 3];
         let mut bonus = self.wearer.attributes;
         for index in chosen {
             let stats = match socketed.iter().find(|(item, _)| item == index) {
@@ -489,13 +517,11 @@ impl<'a> Problem<'a> {
                 None => &self.pool.items[*index].item.stats,
             };
             bonus.add(&AttributeBonus::of(stats));
+            let asked = &self.pool.items[*index].item.requirements.attributes;
+            needs = [0, 1, 2].map(|n| needs[n].max(asked[n]));
         }
         bonus.add(&AttributeBonus::of(&self.pool.set_stats(chosen)));
-        let total = bonus.total();
-        items.iter().all(|item| {
-            item.requirements.level <= self.wearer.level
-                && (0..3).all(|n| item.requirements.attributes[n] <= total[n] + ATTRIBUTE_SLACK)
-        })
+        (bonus, needs)
     }
 
     /// The slots the search decides, grouped, and the items that stay as they are.
@@ -660,6 +686,23 @@ impl<'a> Problem<'a> {
 
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
+        if self.wearer.points.is_none() {
+            return self.solve_from(None);
+        }
+        // First the best set with the attribute points where they are: a
+        // set that asks to move points must beat it.
+        let settled = Problem {
+            wearer: Wearer {
+                points: None,
+                ..self.wearer
+            },
+            ..self.clone()
+        }
+        .solve_from(None);
+        self.solve_from(Some(&settled))
+    }
+
+    fn solve_from(&self, start: Option<&Solution>) -> Solution {
         // Each thing that comes out of the material storage fits it on its
         // own. When the chosen ones do not fit together, one is left out and
         // the search starts again.
@@ -668,7 +711,7 @@ impl<'a> Problem<'a> {
             ..Without::default()
         };
         loop {
-            let mut solution = self.solve_without(&without);
+            let mut solution = self.solve_without(&without, start);
             match self.unaffordable(&solution) {
                 Some(Short::Item(index)) => without.items.push(index),
                 Some(Short::Component(number)) => without.components.push(number),
@@ -745,7 +788,14 @@ impl<'a> Problem<'a> {
         None
     }
 
-    fn solve_without(&self, without: &Without) -> Solution {
+    fn solve_without(&self, without: &Without, start: Option<&Solution>) -> Solution {
+        let start = start.map(|solution| Found {
+            slots: solution.slots.clone(),
+            components: solution.components.clone(),
+            timed_out: false,
+            complete: true,
+            first: 0.0,
+        });
         let (mut groups, fixed, sets) = self.plan(without);
         // What is worn in a slot the search decides, before anything is dropped.
         let mut worn: Vec<(Slot, usize)> = Vec::new();
@@ -784,6 +834,7 @@ impl<'a> Problem<'a> {
         let run = Run {
             first_only: true,
             limit: self.time_limit / 2,
+            start: start.iter().collect(),
             ..Run::default()
         };
         let lead = self.search(&first, &fixed, sets.tiers.clone(), without, &run);
@@ -791,7 +842,8 @@ impl<'a> Problem<'a> {
         let run = Run {
             known_first: (lead.complete && !lead.timed_out).then_some(lead.first),
             limit: self.time_limit.saturating_sub(started.elapsed()),
-            start: lead.complete.then_some(&lead),
+            // The first one stays when the later one is no better.
+            start: start.iter().chain(lead.complete.then_some(&lead)).collect(),
             ..Run::default()
         };
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
@@ -806,12 +858,19 @@ impl<'a> Problem<'a> {
             None => BTreeMap::new(),
         };
         let chosen: Vec<usize> = slots.values().copied().collect();
+        let socketed = self.socketed(&slots, &components);
+        let points = self.wearer.points.and_then(|points| {
+            let (bonus, needs) = self.attributes_of(&chosen, &socketed);
+            let moved = points.moved(points.needed(&bonus, &needs));
+            (moved != points).then_some(moved)
+        });
         Solution {
-            evaluation: self.rate(&chosen, &self.socketed(&slots, &components)),
+            evaluation: self.rate(&chosen, &socketed),
             slots,
             components,
             proven_optimal: !found.timed_out,
             materials_short: false,
+            points,
         }
     }
 
@@ -825,7 +884,7 @@ impl<'a> Problem<'a> {
         run: &Run,
     ) -> Found {
         let mut search = Search::new(self, groups, fixed, tiers, &without.tight, run);
-        if let Some(start) = run.start {
+        for start in &run.start {
             search.start_from(fixed, start);
         }
         search.run();
@@ -1805,12 +1864,10 @@ impl<'a> Search<'a> {
     /// False when the picked items ask for more of an attribute than the
     /// wearer can reach even with the best items still to come.
     fn can_wear(&self, depth: usize, sets: &Rest) -> bool {
-        let rest = &self.rest[depth].bonus;
-        (0..3).all(|n| {
-            let reachable = (self.bonus.flat[n] + rest.flat[n] + sets.bonus.flat[n])
-                * (1.0 + (self.bonus.percent[n] + rest.percent[n] + sets.bonus.percent[n]) / 100.0);
-            self.needs[n] <= reachable + ATTRIBUTE_SLACK
-        })
+        let mut reachable = self.bonus;
+        reachable.add(&self.rest[depth].bonus);
+        reachable.add(&sets.bonus);
+        self.problem.wearer.meets(&reachable, &self.needs)
     }
 
     fn run(&mut self) {

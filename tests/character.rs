@@ -11,6 +11,7 @@ fn reads_name_level_and_attributes() {
     c.physique = 242.0;
     c.cunning = 282.0;
     c.spirit = 82.0;
+    c.attribute_points = 3;
     let parsed = Character::parse(&c.bytes(), "test").unwrap();
     assert_eq!(parsed.name, "Zoë");
     assert_eq!(parsed.level, 57);
@@ -19,6 +20,7 @@ fn reads_name_level_and_attributes() {
         (parsed.physique, parsed.cunning, parsed.spirit),
         (242.0, 282.0, 82.0)
     );
+    assert_eq!(parsed.attribute_points, 3);
 }
 
 #[test]

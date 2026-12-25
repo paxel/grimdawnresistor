@@ -79,6 +79,7 @@ as part of it.
 | `--weapons SETUP`      | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds     |
 | `--lock LIST`          | Slots that keep their item, e.g. `ring1,relic`                               | none                         |
 | `-R`                   | Long `--replace-components`: loose components may replace inserted ones      | off                          |
+| `--respec`             | The set may ask for attribute points to be moved, so that more items fit     | off                          |
 | `--time-limit SECONDS` | How long the search may take                                                 | `30`                         |
 | `--game-dir DIR`       | The game installation, the folder with `database` and `resources`            | found on its own             |
 | `--save-dir DIR`       | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own             |
