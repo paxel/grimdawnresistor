@@ -6,8 +6,11 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use ratatui::Frame;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+    MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
@@ -29,6 +32,38 @@ pub enum Pane {
     Proposal,
 }
 
+/// What a click on the bottom line does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Button {
+    /// Search, or stop while a search runs.
+    Search,
+    OtherHalf,
+    Quit,
+}
+
+/// Where things were drawn last, for the mouse to find them.
+#[derive(Default)]
+struct Areas {
+    /// The lines of the form, and the number of the first one shown.
+    form: Rect,
+    form_skip: usize,
+    /// The names of the open menu, and the number of the first one shown.
+    menu: Option<(Rect, usize)>,
+    /// The text of the proposal.
+    proposal: Rect,
+    /// The line of the proposal each row is drawn on.
+    rows: Vec<u16>,
+    /// The bottom line, with the columns of its buttons.
+    keys: u16,
+    buttons: Vec<(u16, u16, Button)>,
+}
+
+/// The columns of a row's marks for the mouse: lock, then rule out.
+const LOCK_MARK: std::ops::Range<u16> = 0..3;
+const RULE_OUT_MARK: std::ops::Range<u16> = 4..7;
+/// How many lines one notch of the wheel scrolls the proposal.
+const WHEEL: u16 = 3;
+
 /// The terminal front end.
 pub struct Tui {
     pub session: Session,
@@ -47,6 +82,7 @@ pub struct Tui {
     scroll: u16,
     /// The height the proposal had when it was drawn last.
     height: u16,
+    areas: Areas,
     /// True when the user asked to leave.
     pub quit: bool,
 }
@@ -63,6 +99,7 @@ impl Tui {
             row: 0,
             scroll: 0,
             height: 0,
+            areas: Areas::default(),
             quit: false,
         }
     }
@@ -131,6 +168,93 @@ impl Tui {
         self.row = self.row.min(rows.saturating_sub(1));
         self.line = self.line.min(self.session.entries().len().saturating_sub(1));
         self.session.take_beep()
+    }
+
+    /// Handles the mouse: the wheel scrolls what is under the pointer, a
+    /// click chooses, and a click on what is chosen acts like Enter.
+    pub fn mouse(&mut self, event: MouseEvent) {
+        let at = Position::new(event.column, event.row);
+        let step = match event.kind {
+            MouseEventKind::ScrollUp => KeyCode::Up,
+            MouseEventKind::ScrollDown => KeyCode::Down,
+            MouseEventKind::Down(MouseButton::Left) => return self.click(at),
+            _ => return,
+        };
+        if let Some((menu, _)) = self.areas.menu {
+            if menu.contains(at) {
+                self.menu_key(step);
+            }
+        } else if self.areas.form.contains(at) {
+            if !self.editing {
+                self.form_key(step);
+            }
+        } else if self.areas.proposal.contains(at) {
+            self.scroll = match step {
+                KeyCode::Up => self.scroll.saturating_sub(WHEEL),
+                _ => self.scroll.saturating_add(WHEEL),
+            };
+        }
+    }
+
+    fn click(&mut self, at: Position) {
+        // An open menu takes every click: on a name it ticks, elsewhere it closes.
+        if let Some((menu, skip)) = self.areas.menu {
+            let row = skip + usize::from(at.y.saturating_sub(menu.y));
+            match self.pick() {
+                Some((field, names)) if menu.contains(at) && row < names.len() => {
+                    self.menu = Some(row);
+                    self.session.form.toggle(field.id, &names[row]);
+                }
+                _ => self.menu = None,
+            }
+            return;
+        }
+        // A click anywhere ends the typing.
+        self.editing = false;
+        self.matches.clear();
+        if at.y == self.areas.keys {
+            let button = self
+                .areas
+                .buttons
+                .iter()
+                .find(|(from, to, _)| (*from..*to).contains(&at.x))
+                .map(|(_, _, button)| *button);
+            match button {
+                Some(Button::Search) if self.session.searching().is_some() => self.session.stop(),
+                Some(Button::Search) => self.session.search(),
+                Some(Button::OtherHalf) => {
+                    self.pane = match self.pane {
+                        Pane::Form => Pane::Proposal,
+                        Pane::Proposal => Pane::Form,
+                    };
+                }
+                Some(Button::Quit) => self.quit = true,
+                None => {}
+            }
+        } else if self.areas.form.contains(at) {
+            let line = self.areas.form_skip + usize::from(at.y - self.areas.form.y);
+            if line >= self.session.entries().len() {
+                return;
+            }
+            if self.pane == Pane::Form && line == self.line {
+                self.form_key(KeyCode::Enter);
+            } else {
+                self.pane = Pane::Form;
+                self.line = line;
+            }
+        } else if self.areas.proposal.contains(at) {
+            self.pane = Pane::Proposal;
+            let line = self.scroll + (at.y - self.areas.proposal.y);
+            if let Some(row) = self.areas.rows.iter().position(|drawn| *drawn == line) {
+                self.row = row;
+                let column = at.x - self.areas.proposal.x;
+                if LOCK_MARK.contains(&column) {
+                    self.proposal_key(KeyCode::Char('l'));
+                } else if RULE_OUT_MARK.contains(&column) {
+                    self.proposal_key(KeyCode::Char('o'));
+                }
+            }
+        }
     }
 
     /// Handles one key.
@@ -341,7 +465,8 @@ impl Tui {
         self.draw_form(frame, form);
         self.draw_menu(frame, form);
         self.draw_proposal(frame, proposal);
-        frame.render_widget(Paragraph::new(self.keys()).dim(), keys);
+        let line = self.keys(keys);
+        frame.render_widget(Paragraph::new(line).dim(), keys);
     }
 
     fn draw_status(&self, frame: &mut Frame, area: Rect) {
@@ -366,7 +491,7 @@ impl Tui {
         frame.render_widget(Paragraph::new(vec![first, second]), area);
     }
 
-    fn draw_form(&self, frame: &mut Frame, area: Rect) {
+    fn draw_form(&mut self, frame: &mut Frame, area: Rect) {
         let session = &self.session;
         let mut lines = Vec::new();
         for (n, entry) in session.entries().into_iter().enumerate() {
@@ -391,6 +516,8 @@ impl Tui {
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
         let block = Block::bordered().title(" Form ");
+        self.areas.form = block.inner(area);
+        self.areas.form_skip = skip;
         frame.render_widget(
             Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()).block(block),
             area,
@@ -398,7 +525,8 @@ impl Tui {
     }
 
     /// The open menu, over the form: every name with its tick mark.
-    fn draw_menu(&self, frame: &mut Frame, form: Rect) {
+    fn draw_menu(&mut self, frame: &mut Frame, form: Rect) {
+        self.areas.menu = None;
         let (Some(row), Some((field, names))) = (self.menu, self.pick()) else {
             return;
         };
@@ -423,6 +551,7 @@ impl Tui {
             })
             .collect();
         let block = Block::bordered().title(format!(" {} ", field.label));
+        self.areas.menu = Some((block.inner(area), skip));
         frame.render_widget(Clear, area);
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }
@@ -430,6 +559,7 @@ impl Tui {
     fn draw_proposal(&mut self, frame: &mut Frame, area: Rect) {
         self.height = area.height.saturating_sub(2);
         let mut lines: Vec<Line> = Vec::new();
+        let mut drawn = Vec::new();
         if let Some(proposal) = &self.session.proposal {
             let locked = self.session.locked();
             let mut number = 0;
@@ -448,13 +578,16 @@ impl Tui {
                     width(|r| r.item.chars().count()),
                 );
                 for row in &part.rows {
-                    let mark = if !second && locked.contains(&row.slot) {
-                        "L"
-                    } else {
-                        " "
+                    // The marks the mouse clicks: lock, and rule out.
+                    let lock = match (second, locked.contains(&row.slot)) {
+                        (true, _) => "   ",
+                        (false, true) => "[L]",
+                        (false, false) => "[ ]",
                     };
+                    let rule_out = if row.proposed.is_some() { "[o]" } else { "   " };
+                    drawn.push(lines.len() as u16);
                     let text = format!(
-                        "{mark} {:<9}  {:<action$}  {:<item$}  {}",
+                        "{lock} {rule_out} {:<9}  {:<action$}  {:<item$}  {}",
                         row.slot.name(),
                         row.action,
                         row.item,
@@ -475,11 +608,14 @@ impl Tui {
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
         let block = Block::bordered().title(" Proposal ");
+        self.areas.proposal = block.inner(area);
+        self.areas.rows = drawn;
         frame.render_widget(Paragraph::new(lines).block(block).scroll((self.scroll, 0)), area);
     }
 
-    /// The keys that do something right now.
-    fn keys(&self) -> Line<'static> {
+    /// The keys that do something right now. The first three can be
+    /// clicked, and where they are drawn is noted for the mouse.
+    fn keys(&mut self, area: Rect) -> Line<'static> {
         let search = if self.session.searching().is_some() {
             "x stop"
         } else {
@@ -500,8 +636,24 @@ impl Tui {
                 Pane::Proposal => "Up/Down row  l lock  o rule out  PgUp/PgDn scroll".to_string(),
             }
         };
+        let buttons = [
+            (search, Button::Search),
+            ("Tab other half", Button::OtherHalf),
+            ("q quit", Button::Quit),
+        ];
+        self.areas.keys = area.y;
+        self.areas.buttons.clear();
+        let mut text = String::new();
+        for (label, button) in buttons {
+            let from = area.x + text.chars().count() as u16;
+            text.push_str(label);
+            self.areas
+                .buttons
+                .push((from, area.x + text.chars().count() as u16, button));
+            text.push_str("  ");
+        }
         Line::from(vec![
-            Span::raw(format!("{search}  Tab other half  q quit  |  ")),
+            Span::raw(format!("{text}|  ")),
             Span::styled(pane, Style::new()),
         ])
     }
@@ -511,7 +663,15 @@ impl Tui {
 pub fn run(given: PathSettings) -> io::Result<()> {
     let mut tui = Tui::new(Session::start(Environment::current(), given));
     let mut terminal = ratatui::init();
+    // The terminal reports the mouse only when asked, and has to be told
+    // to stop on every way out, a panic included.
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = ratatui::crossterm::execute!(io::stdout(), DisableMouseCapture);
+        before(info);
+    }));
     let result = (|| -> io::Result<()> {
+        ratatui::crossterm::execute!(io::stdout(), EnableMouseCapture)?;
         while !tui.quit {
             if tui.tick() {
                 crate::beep::play();
@@ -521,14 +681,17 @@ pub fn run(given: PathSettings) -> io::Result<()> {
                 out.flush()?;
             }
             terminal.draw(|frame| tui.draw(frame))?;
-            if event::poll(FRAME)?
-                && let Event::Key(key) = event::read()?
-            {
-                tui.key(key);
+            if event::poll(FRAME)? {
+                match event::read()? {
+                    Event::Key(key) => tui.key(key),
+                    Event::Mouse(mouse) => tui.mouse(mouse),
+                    _ => {}
+                }
             }
         }
         Ok(())
     })();
+    let _ = ratatui::crossterm::execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }

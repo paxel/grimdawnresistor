@@ -7,7 +7,7 @@ use grimdawnresistor::session::Session;
 use grimdawnresistor::tui::{Pane, Tui};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 fn tui(name: &str) -> Tui {
     let (folders, env) = machine(name);
@@ -38,7 +38,7 @@ fn go_to(tui: &mut Tui, label: &str) {
 
 /// What the terminal shows, line by line.
 fn screen(tui: &mut Tui) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(140, 50)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal.draw(|frame| tui.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer().clone();
     let mut text = String::new();
@@ -53,7 +53,7 @@ fn screen(tui: &mut Tui) -> String {
 
 /// The line of the form that is chosen, as the screen shows it.
 fn chosen_line(tui: &mut Tui) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(140, 50)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal.draw(|frame| tui.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer().clone();
     for y in 0..buffer.area.height {
@@ -224,7 +224,7 @@ fn rows_of_the_proposal_are_locked_and_ruled_out_with_a_key() {
     // Lock the slot: the row is marked, and the next search keeps the helm.
     press(&mut tui, KeyCode::Char('l'));
     assert_eq!(tui.session.form.lock, "head");
-    assert!(screen(&mut tui).contains("L head"));
+    assert!(screen(&mut tui).contains("[L] [o] head"));
     press(&mut tui, KeyCode::Char('s'));
     finish(&mut tui);
     assert!(screen(&mut tui).contains("keep (locked)  Old Helm"));
@@ -338,4 +338,139 @@ fn tab_completes_a_path_that_is_typed() {
     press(&mut tui, KeyCode::Enter);
     press(&mut tui, KeyCode::Tab);
     assert!(!tui.editing);
+}
+
+/// Where `text` starts on the screen, column and line.
+fn find(tui: &mut Tui, text: &str) -> (u16, u16) {
+    let shown = screen(tui);
+    for (y, line) in shown.lines().enumerate() {
+        if let Some(at) = line.find(text) {
+            return (line[..at].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("no {text} on screen:\n{shown}");
+}
+
+fn mouse(tui: &mut Tui, kind: MouseEventKind, (column, row): (u16, u16)) {
+    tui.mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+/// Clicks on the first character of `text`, plus `right` columns.
+fn click(tui: &mut Tui, text: &str, right: u16) {
+    let (x, y) = find(tui, text);
+    mouse(tui, MouseEventKind::Down(MouseButton::Left), (x + right, y));
+}
+
+#[test]
+fn the_mouse_fills_in_the_form_and_searches() {
+    let mut tui = tui("tui-mouse-form");
+    // A click chooses a line; a second click acts like Enter.
+    click(&mut tui, "Respec", 2);
+    assert!(chosen_line(&mut tui).starts_with("Respec"));
+    assert!(!tui.session.form.respec);
+    click(&mut tui, "Respec", 30);
+    assert!(tui.session.form.respec);
+    click(&mut tui, "Mode", 0);
+    click(&mut tui, "Mode", 0);
+    assert_eq!(tui.session.form.mode, "skills");
+    click(&mut tui, "Target", 0);
+    click(&mut tui, "Target", 0);
+    assert!(tui.editing);
+    type_text(&mut tui, "70");
+    // A click somewhere else ends the typing.
+    click(&mut tui, "Overcap", 0);
+    assert!(!tui.editing);
+    assert_eq!(tui.session.form.target, "70");
+    click(&mut tui, "Mode", 0);
+    click(&mut tui, "Mode", 0);
+    click(&mut tui, "Mode", 0);
+    assert_eq!(tui.session.form.mode, "damage");
+
+    click(&mut tui, "Respec", 0);
+    click(&mut tui, "Respec", 0);
+    assert!(!tui.session.form.respec);
+
+    // A menu opens on the second click; clicks tick its names and a click
+    // beside it closes it.
+    click(&mut tui, "Damage types", 0);
+    click(&mut tui, "Damage types", 0);
+    assert!(tui.menu.is_some());
+    click(&mut tui, "[ ] fire", 1);
+    click(&mut tui, "[ ] burn", 5);
+    assert_eq!(tui.session.form.damage, "fire,burn");
+    click(&mut tui, "[x] burn", 0);
+    assert_eq!(tui.session.form.damage, "fire");
+    // The wheel moves through the names.
+    let over_menu = find(&mut tui, "[x] fire");
+    mouse(&mut tui, MouseEventKind::ScrollDown, over_menu);
+    assert_eq!(tui.menu, Some(tui.menu.unwrap()));
+    let before = tui.menu.unwrap();
+    mouse(&mut tui, MouseEventKind::ScrollUp, over_menu);
+    assert_eq!(tui.menu, Some(before - 1));
+    click(&mut tui, "Tab other half", 0);
+    assert!(tui.menu.is_none());
+    assert_eq!(tui.pane, Pane::Form);
+    click(&mut tui, "Counted resistances", 0);
+    click(&mut tui, "Counted resistances", 0);
+    click(&mut tui, "[ ] fire", 0);
+    click(&mut tui, "Choose a character", 0);
+    assert!(tui.menu.is_none());
+
+    // The wheel over the form moves the chosen line.
+    let over_form = find(&mut tui, "Counted resistances");
+    mouse(&mut tui, MouseEventKind::ScrollDown, over_form);
+    assert!(chosen_line(&mut tui).starts_with("Weapons"));
+
+    // The bottom line: search, the other half, quit.
+    click(&mut tui, "s search", 3);
+    assert!(tui.session.searching().is_some());
+    finish(&mut tui);
+    assert!(screen(&mut tui).contains("Fire Helm (instead of Old Helm)"));
+    click(&mut tui, "Tab other half", 4);
+    assert_eq!(tui.pane, Pane::Proposal);
+    click(&mut tui, "q quit", 0);
+    assert!(tui.quit);
+}
+
+#[test]
+fn the_mouse_locks_rules_out_and_scrolls_the_proposal() {
+    let mut tui = tui("tui-mouse-rows");
+    search(&mut tui);
+    // A click on a row chooses it, wherever the keys were.
+    click(&mut tui, "chest", 0);
+    assert_eq!(tui.pane, Pane::Proposal);
+    assert_eq!(tui.row, 2);
+    assert_eq!(tui.session.form.lock, "");
+
+    // The marks in front of a row: rule out, then lock.
+    click(&mut tui, "[o] head", 1);
+    assert_eq!(tui.row, 0);
+    assert_eq!(tui.session.form.ruled_out.len(), 1);
+    click(&mut tui, "[ ] [o] head", 1);
+    assert_eq!(tui.session.form.lock, "head");
+    click(&mut tui, "[L] [o] head", 0);
+    assert_eq!(tui.session.form.lock, "");
+    // A slot without an item has nothing to rule out.
+    click(&mut tui, "[ ]     chest", 5);
+    assert_eq!(tui.session.form.ruled_out.len(), 1);
+
+    // The ruled-out item is taken off the list with two clicks in the form.
+    click(&mut tui, "Ruled out", 0);
+    click(&mut tui, "Ruled out", 0);
+    assert!(tui.session.form.ruled_out.is_empty());
+
+    // The wheel scrolls the proposal, and the rows are still hit where
+    // they are drawn.
+    let over = find(&mut tui, "chest");
+    mouse(&mut tui, MouseEventKind::ScrollDown, over);
+    assert!(!screen(&mut tui).contains("Hero, level 30"));
+    click(&mut tui, "[ ]     feet", 0);
+    assert_eq!(tui.session.form.lock, "feet");
+    mouse(&mut tui, MouseEventKind::ScrollUp, over);
+    assert!(screen(&mut tui).contains("Hero, level 30"));
 }

@@ -234,6 +234,12 @@ set in the form are written to the configuration file.
 | `PgUp`, `PgDn`          | scroll the proposal                                |
 | `q`                     | quit                                               |
 
+The terminal front end also takes the mouse: a click chooses a line of the form or a row of the
+proposal, and a second click on a chosen line acts like `Enter`. The wheel scrolls what is under
+the pointer. In a menu a click ticks a name, and a click beside the menu closes it. In front of
+each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `other half` and
+`quit` on the bottom line can be clicked.
+
 On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
 it can be started from the application menu wherever `gdr` was unpacked.
 
