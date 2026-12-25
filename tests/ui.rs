@@ -1,0 +1,130 @@
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::machine;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use grimdawnresistor::session::Session;
+use grimdawnresistor::ui;
+
+fn window(name: &str) -> Harness<'static, Session> {
+    let (folders, env) = machine(name);
+    let mut session = Session::start(env, folders);
+    session.form.damage = "fire".to_string();
+    session.form.resistances = "fire".to_string();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .build_ui_state(|ui, session: &mut Session| ui::show(session, ui), session);
+    // The window asks for a repaint all the time, so it never settles.
+    harness.run_steps(3);
+    harness
+}
+
+fn finish(harness: &mut Harness<'static, Session>) {
+    let started = Instant::now();
+    harness.run_steps(2);
+    while harness.state().searching().is_some() {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the search does not end"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    harness.run_steps(3);
+}
+
+fn click(harness: &mut Harness<'static, Session>, label: &str, number: usize) {
+    harness
+        .get_all_by_label(label)
+        .nth(number)
+        .unwrap_or_else(|| panic!("no {label} number {number}"))
+        .click();
+    harness.run_steps(3);
+}
+
+#[test]
+fn the_window_shows_the_form_and_the_proposal_after_a_search() {
+    let mut harness = window("ui-search");
+    for label in [
+        "Character",
+        "Mode",
+        "Damage types",
+        "Difficulty",
+        "Target",
+        "Overcap",
+        "Base resistances",
+        "Counted resistances",
+        "Weapons",
+        "Second set",
+        "Second weapons",
+        "Mules",
+        "All mules",
+        "Locked slots",
+        "Replace components",
+        "Respec",
+        "Time limit",
+        "Auto mode",
+        "Profile file",
+        "Game folder",
+        "Save folder",
+    ] {
+        assert!(
+            harness.get_all_by_label(label).count() > 0,
+            "no {label} in the window"
+        );
+    }
+    harness.get_by_label("Choose a character, set the options and search.");
+
+    click(&mut harness, "Search", 0);
+    finish(&mut harness);
+    harness.get_by_label("Fire Helm (instead of Old Helm)");
+    harness.get_by_label("shared stash tab 1, column 1 row 1");
+    harness.get_by_label("Proven: no better set exists among these items.");
+    harness.get_by_label_contains("Resistance points missing to cap");
+}
+
+#[test]
+fn a_row_is_ruled_out_and_locked_with_its_buttons() {
+    let mut harness = window("ui-rows");
+    click(&mut harness, "Search", 0);
+    finish(&mut harness);
+
+    // Only the head has an item, so only one row can be ruled out.
+    assert_eq!(harness.get_all_by_label("Rule out").count(), 1);
+    click(&mut harness, "Rule out", 0);
+    assert_eq!(harness.state().form.ruled_out.len(), 1);
+    harness.get_by_label("Restore");
+    click(&mut harness, "Search", 0);
+    finish(&mut harness);
+    harness.get_by_label("Warm Helm (instead of Old Helm)");
+
+    // The first row is the head.
+    click(&mut harness, "Lock", 0);
+    assert_eq!(harness.state().form.lock, "head");
+    harness.get_by_label("Unlock");
+    click(&mut harness, "Search", 0);
+    finish(&mut harness);
+    harness.get_by_label("keep (locked)");
+    click(&mut harness, "Unlock", 0);
+    assert_eq!(harness.state().form.lock, "");
+
+    click(&mut harness, "Restore", 0);
+    assert!(harness.state().form.ruled_out.is_empty());
+    assert!(harness.query_by_label("Restore").is_none());
+}
+
+#[test]
+fn a_message_and_changed_saves_are_shown() {
+    let mut harness = window("ui-status");
+    harness.state_mut().form.mode = "fast".to_string();
+    click(&mut harness, "Search", 0);
+    harness.get_by_label("unknown mode fast; known: damage, skills, tank");
+    harness.state_mut().form.mode = "damage".to_string();
+    click(&mut harness, "Search", 0);
+    finish(&mut harness);
+    harness.state_mut().saves_changed = true;
+    harness.run_steps(2);
+    harness.get_by_label("The savegames changed since this search. Search again to take them in.");
+}

@@ -21,6 +21,14 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
+# The window (`gdr` alone).
+eframe = "0.37"
+egui = "0.37"
+# The terminal front end (`gdr --tui`), with crossterm as its backend.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+
+[dev-dependencies]
+egui_kittest = "0.37"
 
 [lints.clippy]
 unwrap_used = "deny"

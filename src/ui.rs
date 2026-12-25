@@ -1,0 +1,291 @@
+//! The window: the form on the left, the proposal on the right. It only
+//! draws the [`Session`] and passes on what the user does.
+
+use std::time::Duration;
+
+use egui::{Color32, RichText};
+
+use crate::form::{Field, Kind};
+use crate::paths::{Environment, PathSettings};
+use crate::report::{Part, Proposal};
+use crate::session::{Entry, Session};
+
+/// What a row of the proposal was asked to do.
+enum Act {
+    Lock(crate::item::Slot),
+    RuleOut(String, crate::save::ItemKey),
+}
+
+/// The window as eframe runs it.
+pub struct Window {
+    pub session: Session,
+}
+
+impl eframe::App for Window {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        show(&mut self.session, ui);
+    }
+}
+
+/// Opens the window and runs it until it is closed.
+pub fn run(given: PathSettings) -> Result<(), String> {
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("gdr")
+        .with_app_id(crate::launcher::APP_ID)
+        .with_inner_size([1200.0, 800.0]);
+    let viewport = match eframe::icon_data::from_png_bytes(crate::launcher::ICON_PNG) {
+        Ok(icon) => viewport.with_icon(icon),
+        Err(_) => viewport,
+    };
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "gdr",
+        options,
+        Box::new(move |_| {
+            // Only a window that came up gets its menu entry.
+            crate::launcher::register_in_background();
+            Ok(Box::new(Window {
+                session: Session::start(Environment::current(), given),
+            }))
+        }),
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Draws one frame of the window.
+pub fn show(session: &mut Session, ui: &mut egui::Ui) {
+    session.poll();
+    if session.take_beep() {
+        crate::beep::play();
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+    }
+    // Nothing else wakes the window when a search ends or the saves change.
+    let wait = if session.searching().is_some() { 100 } else { 1000 };
+    ui.ctx().request_repaint_after(Duration::from_millis(wait));
+
+    egui::Panel::left("form")
+        .default_size(380.0)
+        .resizable(true)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| form(session, ui));
+        });
+    egui::CentralPanel::default().show(ui, |ui| {
+        status(session, ui);
+        ui.separator();
+        egui::ScrollArea::both().show(ui, |ui| proposal(session, ui));
+    });
+}
+
+fn form(session: &mut Session, ui: &mut egui::Ui) {
+    let searching = session.searching().is_some();
+    ui.horizontal(|ui| {
+        if searching {
+            if ui.button("Stop").clicked() {
+                session.stop();
+            }
+        } else if ui.button("Search").clicked() {
+            session.search();
+        }
+    });
+    ui.add_space(4.0);
+    let mut folders = false;
+    egui::Grid::new("fields").num_columns(2).show(ui, |ui| {
+        for entry in session.entries() {
+            match entry {
+                Entry::Character => {
+                    let label = ui.label("Character");
+                    character(session, ui, searching, label.id);
+                }
+                Entry::Field(field) => {
+                    let label = ui.label(field.label).on_hover_text(field.hint);
+                    input(session, field, ui, label.id);
+                }
+                Entry::RuledOut(index) => {
+                    let name = session.form.ruled_out[index].name.clone();
+                    ui.label(if index == 0 { "Ruled out" } else { "" });
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button("Restore")
+                            .on_hover_text("the search may choose this item again")
+                            .clicked()
+                        {
+                            session.restore(index);
+                        }
+                        ui.label(name);
+                    });
+                }
+                Entry::GameDir => {
+                    let label = ui
+                        .label("Game folder")
+                        .on_hover_text("the game installation; empty: found on its own");
+                    let input = ui.text_edit_singleline(&mut session.game_dir);
+                    folders |= input.labelled_by(label.id).lost_focus();
+                }
+                Entry::SaveDir => {
+                    let label = ui
+                        .label("Save folder")
+                        .on_hover_text("the savegame folder; empty: found on its own");
+                    let input = ui.text_edit_singleline(&mut session.save_dir);
+                    folders |= input.labelled_by(label.id).lost_focus();
+                }
+            }
+            ui.end_row();
+        }
+    });
+    if (ui.button("Use these folders").clicked()
+        || (folders && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+        && !searching
+    {
+        session.apply_folders();
+    }
+}
+
+fn character(session: &mut Session, ui: &mut egui::Ui, searching: bool, label: egui::Id) {
+    let shown = session.character().unwrap_or("none found").to_string();
+    let mut chosen = session.selected;
+    ui.add_enabled_ui(!searching, |ui| {
+        egui::ComboBox::from_id_salt("character")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (index, name) in session.characters.iter().enumerate() {
+                    ui.selectable_value(&mut chosen, Some(index), name);
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+    if let Some(index) = chosen
+        && chosen != session.selected
+    {
+        session.select(index);
+    }
+}
+
+fn input(session: &mut Session, field: &'static Field, ui: &mut egui::Ui, label: egui::Id) {
+    match field.kind {
+        Kind::Text => {
+            if let Some(text) = session.form.text_mut(field.id) {
+                ui.text_edit_singleline(text)
+                    .on_hover_text(field.hint)
+                    .labelled_by(label);
+            }
+        }
+        Kind::Flag => {
+            if let Some(flag) = session.form.flag_mut(field.id) {
+                ui.checkbox(flag, "").on_hover_text(field.hint).labelled_by(label);
+            }
+        }
+        Kind::Choice(values) => {
+            let shown = session.form.shown(field);
+            if let Some(text) = session.form.text_mut(field.id) {
+                egui::ComboBox::from_id_salt(field.label)
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (value, shown) in values {
+                            ui.selectable_value(text, (*value).to_string(), *shown);
+                        }
+                    })
+                    .response
+                    .labelled_by(label);
+            }
+        }
+    }
+}
+
+fn status(session: &Session, ui: &mut egui::Ui) {
+    if let Some(message) = &session.message {
+        ui.colored_label(Color32::from_rgb(0xE0, 0x60, 0x50), message);
+    }
+    if let Some(time) = session.searching() {
+        ui.label(format!("Searching, {} s", time.as_secs()));
+    } else if session.saves_changed {
+        ui.label("The savegames changed since this search. Search again to take them in.");
+    } else if session.proposal.is_none() && session.message.is_none() {
+        ui.label("Choose a character, set the options and search.");
+    }
+    if let Some(proposal) = &session.proposal {
+        ui.label(verdict(proposal));
+    }
+}
+
+/// One line on how far a proposal can be trusted.
+pub fn verdict(proposal: &Proposal) -> &'static str {
+    if proposal.proven {
+        "Proven: no better set exists among these items."
+    } else if proposal.stopped {
+        "Not proven: the search was stopped; this is the best set found so far."
+    } else {
+        "Not proven: see the notes below the set."
+    }
+}
+
+fn proposal(session: &mut Session, ui: &mut egui::Ui) {
+    let Some(proposal) = session.proposal.clone() else {
+        return;
+    };
+    let locked = session.locked();
+    let mut act = None;
+    part(ui, "main", &proposal.main, Some(&locked), &mut act);
+    if let Some(second) = &proposal.second {
+        part(ui, "second", second, None, &mut act);
+    }
+    match act {
+        Some(Act::Lock(slot)) => session.toggle_lock(slot),
+        Some(Act::RuleOut(name, key)) => session.rule_out(&name, &key),
+        None => {}
+    }
+}
+
+/// One part of the proposal. `locked` is given for the main set only: a
+/// lock on a row of the second set would lock the hand of the main set.
+fn part(
+    ui: &mut egui::Ui,
+    id: &str,
+    part: &Part,
+    locked: Option<&[crate::item::Slot]>,
+    act: &mut Option<Act>,
+) {
+    ui.label(RichText::new(part.header.trim()).monospace());
+    ui.add_space(4.0);
+    egui::Grid::new(id).striped(true).show(ui, |ui| {
+        for row in &part.rows {
+            ui.label(row.slot.name());
+            ui.label(&row.action);
+            ui.label(&row.item);
+            ui.label(&row.place);
+            match locked {
+                Some(locked) => {
+                    let (text, hint) = if locked.contains(&row.slot) {
+                        ("Unlock", "the next search may change this slot again")
+                    } else {
+                        ("Lock", "the next search leaves this slot as it is worn now")
+                    };
+                    if ui.button(text).on_hover_text(hint).clicked() {
+                        *act = Some(Act::Lock(row.slot));
+                    }
+                }
+                None => {
+                    ui.label("");
+                }
+            }
+            if let Some((name, key)) = &row.proposed
+                && ui
+                    .button("Rule out")
+                    .on_hover_text("the next search does not choose this item")
+                    .clicked()
+            {
+                *act = Some(Act::RuleOut(name.clone(), key.clone()));
+            }
+            ui.end_row();
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(RichText::new(part.details.trim_matches('\n')).monospace());
+    ui.add_space(8.0);
+}

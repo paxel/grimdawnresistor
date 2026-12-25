@@ -3,55 +3,12 @@ mod common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use common::{character, game, item, num};
+use common::machine;
 use grimdawnresistor::form::Form;
 use grimdawnresistor::item::Slot;
-use grimdawnresistor::paths::{Environment, Os, PathSettings};
+use grimdawnresistor::paths::PathSettings;
 use grimdawnresistor::session::Session;
 use grimdawnresistor::settings::Settings;
-
-/// A game with a hero that wears an old helm, a second character, and two
-/// better helms in the shared stash. Returns the folders and a
-/// configuration folder of its own.
-fn machine(name: &str) -> (PathSettings, Environment) {
-    let mut g = game(name);
-    let old = g.gear(
-        "oldhelm",
-        "ArmorProtective_Head",
-        "Old Helm",
-        &[("defensiveFire", num(5.0))],
-    );
-    let fire = g.gear(
-        "firehelm",
-        "ArmorProtective_Head",
-        "Fire Helm",
-        &[("defensiveFire", num(40.0))],
-    );
-    let warm = g.gear(
-        "warmhelm",
-        "ArmorProtective_Head",
-        "Warm Helm",
-        &[("defensiveFire", num(20.0))],
-    );
-    g.write();
-    let mut hero = character("Hero");
-    hero.level = 30;
-    hero.gear[0] = item(&old);
-    hero.write(&g.save_dir());
-    character("Second Hero").write(&g.save_dir());
-    common::write_shared_stash(&g.save_dir(), &[vec![item(&fire), item(&warm).at(3, 0)]]);
-    let folders = PathSettings {
-        game_dir: Some(g.game_dir()),
-        save_dir: Some(g.save_dir()),
-    };
-    let env = Environment {
-        os: Os::Linux,
-        home: None,
-        config_dir: Some(common::temp_dir(&format!("{name}-config"))),
-        program_dirs: Vec::new(),
-    };
-    (folders, env)
-}
 
 /// Waits for the running search and takes its result in.
 fn finish(session: &mut Session) {

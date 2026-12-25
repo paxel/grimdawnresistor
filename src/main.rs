@@ -4,18 +4,18 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use grimdawnresistor::Result;
 use grimdawnresistor::damage::Profile;
 use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
 use grimdawnresistor::report;
+use grimdawnresistor::{Error, Result, ui};
 
 /// Picks the best equipment for a Grim Dawn character from everything the
 /// characters and stashes hold.
 #[derive(Debug, Parser)]
 #[command(name = "gdr", version, about)]
 struct Cli {
-    /// The character to equip; without it the characters found are listed
+    /// The character to equip; without it the window opens
     character: Option<String>,
 
     /// What comes after the resistances: damage (then skills), skills (levels of the
@@ -105,24 +105,10 @@ fn run(cli: &Cli) -> Result<String> {
     if cli.print_profile {
         return Profile::default().to_toml();
     }
-    let env = Environment::current();
     let given = PathSettings {
         game_dir: cli.game_dir.clone(),
         save_dir: cli.save_dir.clone(),
     };
-    let settings = match env.config_file() {
-        Some(file) => given.or(PathSettings::load(&file)?),
-        None => given,
-    };
-    let paths = GamePaths::locate(&settings, &env)?;
-    let Some(character) = cli.character.clone() else {
-        let names = report::character_names(&paths)?;
-        return Ok(format!(
-            "Name the character to equip. Found: {}\n",
-            names.join(", ")
-        ));
-    };
-
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
     let form = Form {
         mode: cli.mode.clone(),
@@ -149,6 +135,25 @@ fn run(cli: &Cli) -> Result<String> {
         auto: false,
         ruled_out: Vec::new(),
     };
+    let Some(character) = cli.character.clone() else {
+        // The front ends take their options from their form.
+        if form != Form::default() {
+            return Err(Error::Input(
+                "options for a search need the character to equip; without one gdr opens the window"
+                    .to_string(),
+            ));
+        }
+        ui::run(given).map_err(|e| {
+            Error::Input(format!("cannot open the window: {e}; gdr CHARACTER prints the report"))
+        })?;
+        return Ok(String::new());
+    };
+    let env = Environment::current();
+    let settings = match env.config_file() {
+        Some(file) => given.or(PathSettings::load(&file)?),
+        None => given,
+    };
+    let paths = GamePaths::locate(&settings, &env)?;
     let options = form.options(&character)?;
     report::run(&paths, &options)
 }

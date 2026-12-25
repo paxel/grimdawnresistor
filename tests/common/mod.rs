@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use grimdawnresistor::paths::{Environment, Os, PathSettings};
+
 /// A fresh, empty directory for one test.
 pub fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("gdr-test-{}-{name}", std::process::id()));
@@ -656,4 +658,47 @@ impl TestGame {
         );
         std::fs::create_dir_all(self.save_dir().join("main")).expect("create save dir");
     }
+}
+
+/// A game with a hero that wears an old helm, a second character, and two
+/// better helms in the shared stash. Returns the folders and a
+/// configuration folder of its own.
+pub fn machine(name: &str) -> (PathSettings, Environment) {
+    let mut g = game(name);
+    let old = g.gear(
+        "oldhelm",
+        "ArmorProtective_Head",
+        "Old Helm",
+        &[("defensiveFire", num(5.0))],
+    );
+    let fire = g.gear(
+        "firehelm",
+        "ArmorProtective_Head",
+        "Fire Helm",
+        &[("defensiveFire", num(40.0))],
+    );
+    let warm = g.gear(
+        "warmhelm",
+        "ArmorProtective_Head",
+        "Warm Helm",
+        &[("defensiveFire", num(20.0))],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.level = 30;
+    hero.gear[0] = item(&old);
+    hero.write(&g.save_dir());
+    character("Second Hero").write(&g.save_dir());
+    write_shared_stash(&g.save_dir(), &[vec![item(&fire), item(&warm).at(3, 0)]]);
+    let folders = PathSettings {
+        game_dir: Some(g.game_dir()),
+        save_dir: Some(g.save_dir()),
+    };
+    let env = Environment {
+        os: Os::Linux,
+        home: None,
+        config_dir: Some(temp_dir(&format!("{name}-config"))),
+        program_dirs: Vec::new(),
+    };
+    (folders, env)
 }

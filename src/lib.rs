@@ -25,6 +25,7 @@ pub mod settings;
 pub mod skills;
 pub mod stash;
 pub mod tough;
+pub mod ui;
 
 pub use error::Error;
 
