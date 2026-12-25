@@ -83,6 +83,9 @@ pub struct Part {
     pub rows: Vec<Row>,
     /// Everything below the rows: components, resistances, scores.
     pub details: String,
+    /// How many things the part asks to change: items to move, components
+    /// to insert, and one for attribute points to move.
+    pub changes: usize,
 }
 
 /// What a run proposes.
@@ -118,6 +121,12 @@ impl Part {
 }
 
 impl Proposal {
+    /// How many things the proposal asks to change; 0 when the character
+    /// already wears the best set.
+    pub fn changes(&self) -> usize {
+        self.main.changes + self.second.as_ref().map_or(0, |second| second.changes)
+    }
+
     /// The report as the command line prints it.
     pub fn text(&self) -> String {
         let mut text = self.main.text();
@@ -427,6 +436,7 @@ fn render(
         header,
         rows: set_rows,
         details: out,
+        changes: swaps + solution.components.len() + usize::from(solution.points.is_some()),
     }
 }
 
@@ -544,7 +554,12 @@ fn second_report(options: &Options, mode: Mode, stopped: bool, pool: &Pool, seco
         })
         .collect();
     let solution = &second.solution;
-    let (rows, _, _) = slot_rows(pool, &now, solution, &HANDS, &[]);
+    let (rows, swaps, _) = slot_rows(pool, &now, solution, &HANDS, &[]);
+    let inserted = solution
+        .components
+        .keys()
+        .filter(|slot| HANDS.contains(slot))
+        .count();
     let header = format!("\nSecond weapon set: {}\n", mode_text(mode));
     let mut out = component_rows(pool, solution, &HANDS);
     out.push_str(&format!(
@@ -578,6 +593,7 @@ fn second_report(options: &Options, mode: Mode, stopped: bool, pool: &Pool, seco
         header,
         rows,
         details: out,
+        changes: swaps + inserted,
     }
 }
 

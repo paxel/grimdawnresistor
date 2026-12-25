@@ -298,3 +298,99 @@ fn a_settings_file_that_cannot_be_read_is_left_as_it_is() {
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
 }
+
+/// Makes the savegames look written `seconds` from now.
+fn touch_saves(save_dir: &std::path::Path, seconds: u64) {
+    let file: PathBuf = grimdawnresistor::paths::GamePaths {
+        game_dir: PathBuf::new(),
+        save_dir: save_dir.to_path_buf(),
+    }
+    .character_files()
+    .remove(0);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[test]
+fn auto_mode_searches_when_the_saves_change_and_beeps_at_a_new_outfit() {
+    let (folders, env) = machine("session-auto");
+    let save_dir = folders.save_dir.clone().unwrap();
+    let mut session = Session::start(env, folders);
+    session.form.resistances = "fire".to_string();
+    session.form.damage = "fire".to_string();
+    session.form.auto = true;
+    // Nothing changed yet: nothing starts.
+    assert!(!session.check_saves());
+    assert!(session.searching().is_none());
+
+    // New loot before any search: auto mode looks at it at once.
+    touch_saves(&save_dir, 60);
+    assert!(session.check_saves());
+    assert!(session.searching().is_some());
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
+    assert!(session.take_beep());
+    assert!(!session.take_beep());
+    assert!(!session.saves_changed);
+
+    // The saves change again and the proposal stays the same: no beep.
+    touch_saves(&save_dir, 120);
+    assert!(session.check_saves());
+    finish(&mut session);
+    assert!(!session.take_beep());
+
+    // A search asked for by hand never beeps.
+    session.rule_out(
+        "Fire Helm",
+        &session.proposal.clone().unwrap().main.rows[0]
+            .proposed
+            .clone()
+            .unwrap()
+            .1,
+    );
+    session.search();
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Warm Helm (instead of Old Helm)");
+    assert!(!session.take_beep());
+
+    // Auto mode off: a change is noted and nothing starts.
+    session.form.auto = false;
+    touch_saves(&save_dir, 180);
+    assert!(session.check_saves());
+    assert!(session.saves_changed);
+    assert!(session.searching().is_none());
+
+    // A form that makes no sense is tried once, not again and again.
+    session.form.auto = true;
+    session.form.mode = "fast".to_string();
+    assert!(!session.check_saves());
+    assert!(session.message.is_some());
+    session.message = None;
+    assert!(!session.check_saves());
+    assert_eq!(session.message, None);
+}
+
+#[test]
+fn the_form_lists_the_character_the_options_the_ruled_out_items_and_the_folders() {
+    use grimdawnresistor::session::Entry;
+    let (folders, env) = machine("session-entries");
+    let mut session = Session::start(env, folders);
+    let entries = session.entries();
+    assert_eq!(entries[0], Entry::Character);
+    assert_eq!(entries.len(), 1 + grimdawnresistor::form::FIELDS.len() + 2);
+    assert_eq!(entries[entries.len() - 2..], [Entry::GameDir, Entry::SaveDir]);
+    session.form.damage = "fire".to_string();
+    session.search();
+    finish(&mut session);
+    let (name, key) = session.proposal.as_ref().unwrap().main.rows[0]
+        .proposed
+        .clone()
+        .unwrap();
+    session.rule_out(&name, &key);
+    let entries = session.entries();
+    assert_eq!(entries[entries.len() - 3], Entry::RuledOut(0));
+}

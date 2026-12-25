@@ -146,6 +146,7 @@ fn run(cli: &Cli) -> Result<String> {
         replace_components: cli.replace_components,
         respec: cli.respec,
         time_limit: cli.time_limit.to_string(),
+        auto: false,
         ruled_out: Vec::new(),
     };
     let options = form.options(&character)?;

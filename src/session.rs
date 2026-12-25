@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::form::{Form, RuledOut};
+use crate::form::{FIELDS, Field, Form, RuledOut};
 use crate::item::Slot;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::report::{self, Proposal};
@@ -58,7 +58,29 @@ pub struct Session {
     searched_at: Option<SystemTime>,
     /// True when the savegames were written after the last search read them.
     pub saves_changed: bool,
+    /// When the savegames were written as the chosen character came up:
+    /// what auto mode compares with before the first search.
+    opened_at: Option<SystemTime>,
+    /// True while the running search was started by auto mode.
+    auto_search: bool,
+    /// True when auto mode found a new outfit and nobody has beeped yet.
+    beep: bool,
     last_check: Instant,
+}
+
+/// One line of the form as the front ends list it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// The character to equip.
+    Character,
+    /// An option of the search.
+    Field(&'static Field),
+    /// The ruled-out item with that number.
+    RuledOut(usize),
+    /// The game installation.
+    GameDir,
+    /// The savegame folder.
+    SaveDir,
 }
 
 impl Session {
@@ -82,6 +104,9 @@ impl Session {
             job: None,
             searched_at: None,
             saves_changed: false,
+            opened_at: None,
+            auto_search: false,
+            beep: false,
             last_check: Instant::now(),
         };
         let stored = match session.env.config_file().map(|file| PathSettings::load(&file)) {
@@ -148,6 +173,7 @@ impl Session {
                     self.selected = Some(index);
                     self.form = self.settings.form(&self.characters[index]);
                 }
+                self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -188,6 +214,23 @@ impl Session {
         self.proposal = None;
         self.saves_changed = false;
         self.searched_at = None;
+        self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
+    }
+
+    /// The lines of the form, in the order both front ends show them.
+    pub fn entries(&self) -> Vec<Entry> {
+        let mut entries = vec![Entry::Character];
+        entries.extend(FIELDS.iter().map(Entry::Field));
+        entries.extend((0..self.form.ruled_out.len()).map(Entry::RuledOut));
+        entries.push(Entry::GameDir);
+        entries.push(Entry::SaveDir);
+        entries
+    }
+
+    /// True once, when auto mode has found a new outfit: the front end
+    /// that asks makes the sound.
+    pub fn take_beep(&mut self) -> bool {
+        std::mem::take(&mut self.beep)
     }
 
     /// Keeps the form of the chosen character for the next start.
@@ -279,8 +322,14 @@ impl Session {
         };
         if let Some(result) = finished {
             self.job = None;
+            let automatic = std::mem::take(&mut self.auto_search);
             match result {
-                Ok(proposal) => self.proposal = Some(proposal),
+                Ok(proposal) => {
+                    // A new outfit: something to change, and not what was shown already.
+                    let new = proposal.changes() > 0 && self.proposal.as_ref() != Some(&proposal);
+                    self.beep = automatic && new;
+                    self.proposal = Some(proposal);
+                }
                 Err(error) => self.message = Some(error.to_string()),
             }
             changed = true;
@@ -295,6 +344,9 @@ impl Session {
     /// them. True when that is news.
     pub fn check_saves(&mut self) -> bool {
         self.last_check = Instant::now();
+        if self.search_when_saves_changed() {
+            return true;
+        }
         let (Some(paths), Some(read)) = (&self.paths, self.searched_at) else {
             return false;
         };
@@ -302,6 +354,30 @@ impl Session {
         let news = newer && !self.saves_changed;
         self.saves_changed = newer;
         news
+    }
+
+    /// Auto mode: starts a search when the savegames were written since
+    /// they were last read and no search runs. True when one started.
+    fn search_when_saves_changed(&mut self) -> bool {
+        if !self.form.auto || self.job.is_some() {
+            return false;
+        }
+        let Some(read) = self.searched_at.into_iter().chain(self.opened_at).max() else {
+            return false;
+        };
+        let newer = self
+            .paths
+            .as_ref()
+            .and_then(GamePaths::saves_changed_at)
+            .is_some_and(|now| now > read);
+        if !newer {
+            return false;
+        }
+        self.search();
+        // A form that makes no sense must not be tried again and again.
+        self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
+        self.auto_search = self.job.is_some();
+        self.auto_search
     }
 
     /// The slots the form locks; names it does not know are left out.

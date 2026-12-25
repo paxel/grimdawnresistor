@@ -59,6 +59,9 @@ pub struct Form {
     pub respec: bool,
     /// Seconds the search may take.
     pub time_limit: String,
+    /// Front ends only: search by itself when the savegames change, and
+    /// beep when that brings a new outfit.
+    pub auto: bool,
     /// Items that must not be chosen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ruled_out: Vec<RuledOut>,
@@ -84,6 +87,7 @@ impl Default for Form {
             replace_components: false,
             respec: false,
             time_limit: DEFAULT_TIME_LIMIT.as_secs().to_string(),
+            auto: false,
             ruled_out: Vec::new(),
         }
     }
@@ -194,6 +198,7 @@ pub enum FieldId {
     ReplaceComponents,
     Respec,
     TimeLimit,
+    Auto,
 }
 
 /// How a field is filled in.
@@ -234,7 +239,7 @@ const SECOND_MODES: &[(&str, &str)] = &[
 ];
 
 /// Every field, in the order the front ends show them.
-pub const FIELDS: [Field; 17] = [
+pub const FIELDS: [Field; 18] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
@@ -332,6 +337,12 @@ pub const FIELDS: [Field; 17] = [
         kind: Kind::Text,
     },
     Field {
+        id: FieldId::Auto,
+        label: "Auto mode",
+        hint: "search when the savegames change, and beep at a new outfit",
+        kind: Kind::Flag,
+    },
+    Field {
         id: FieldId::Profile,
         label: "Profile file",
         hint: "a file with damage types and weights; empty: built in",
@@ -357,7 +368,7 @@ impl Form {
             FieldId::Mules => &self.mules,
             FieldId::Lock => &self.lock,
             FieldId::TimeLimit => &self.time_limit,
-            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec => "",
+            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec | FieldId::Auto => "",
         }
     }
 
@@ -378,7 +389,7 @@ impl Form {
             FieldId::Mules => &mut self.mules,
             FieldId::Lock => &mut self.lock,
             FieldId::TimeLimit => &mut self.time_limit,
-            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec => return None,
+            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec | FieldId::Auto => return None,
         })
     }
 
@@ -388,6 +399,7 @@ impl Form {
             FieldId::MulesAll => Some(&mut self.mules_all),
             FieldId::ReplaceComponents => Some(&mut self.replace_components),
             FieldId::Respec => Some(&mut self.respec),
+            FieldId::Auto => Some(&mut self.auto),
             _ => None,
         }
     }
@@ -398,6 +410,7 @@ impl Form {
             FieldId::MulesAll => self.mules_all,
             FieldId::ReplaceComponents => self.replace_components,
             FieldId::Respec => self.respec,
+            FieldId::Auto => self.auto,
             _ => false,
         }
     }
