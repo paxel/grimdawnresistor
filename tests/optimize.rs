@@ -158,6 +158,7 @@ fn resistances_come_first_and_damage_breaks_ties() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     let solution = problem.solve();
     // Both helms reach the cap with the right boots; Hot Helm + Fire Boots has more damage.
@@ -208,6 +209,7 @@ fn two_rings_are_two_different_items_and_a_worn_ring_keeps_its_finger() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     let solution = problem.solve();
     assert_eq!(
@@ -249,6 +251,7 @@ fn a_slot_stays_empty_when_every_item_makes_it_worse() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert!(solution.slots.is_empty());
@@ -297,6 +300,7 @@ fn best_hands(
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     names(&pool, &solution.slots)
@@ -424,6 +428,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert_eq!(
@@ -689,9 +694,25 @@ fn the_search_finds_what_trying_everything_finds() {
                 mode,
                 replace_components: false,
                 time_limit: Duration::from_secs(30),
+                threads: 1,
             };
             let solution = problem.solve();
             assert!(solution.proven_optimal);
+            // More threads find the very same set.
+            for threads in [2, 4] {
+                let other = Problem {
+                    threads,
+                    ..problem.clone()
+                }
+                .solve();
+                assert!(other.proven_optimal);
+                assert_eq!(
+                    (&other.slots, &other.components),
+                    (&solution.slots, &solution.components),
+                    "round {round} {mode:?} {:?}: {threads} threads",
+                    resist.prefer
+                );
+            }
             let chosen: Vec<usize> = solution.slots.values().copied().collect();
             assert!(
                 problem.wearable(&chosen),
@@ -757,6 +778,7 @@ fn a_search_that_runs_out_of_time_says_so() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::ZERO,
+        threads: 1,
     }
     .solve();
     assert!(!solution.proven_optimal);
@@ -802,6 +824,7 @@ fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     assert_eq!(
         names(&pool, &problem.solve().slots),
@@ -850,6 +873,7 @@ fn attribute_bonuses_of_chosen_items_count_for_the_others() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     // (310 + 60) * 1.10 = 407: helm, belt and ring only work together.
     let solution = problem.solve();
@@ -906,6 +930,7 @@ fn a_locked_slot_keeps_its_item_and_the_item_still_counts() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     let solution = problem.solve();
     assert_eq!(
@@ -958,6 +983,7 @@ fn a_locked_hand_keeps_its_weapon() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert_eq!(
@@ -1038,6 +1064,7 @@ fn a_set_bonus_can_beat_items_that_are_better_alone() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     // Alone the good items give 62; the three pieces give 30 + 45 = 75.
     let solution = problem.solve();
@@ -1088,6 +1115,7 @@ fn two_copies_of_a_set_piece_count_once_and_locked_pieces_count() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     // Locked helm 1 + ring 5 + set of two 20 + plain ring 6 = 32; a second
     // copy of the ring would not make it a set of three.
@@ -1170,6 +1198,7 @@ fn loose_components_go_into_empty_sockets_of_the_chosen_set() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     let solution = problem.solve();
     // The one Ember goes to the helm, a Spark to the belt; the boots have a
@@ -1226,6 +1255,7 @@ fn a_component_is_used_no_more_often_than_the_pool_holds_it() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert_eq!(solution.components.len(), 2);
@@ -1273,6 +1303,7 @@ fn a_worn_item_stays_when_nothing_is_better() {
             mode,
             replace_components: false,
             time_limit: Duration::from_secs(10),
+            threads: 1,
         }
         .solve();
         assert_eq!(
@@ -1329,6 +1360,7 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     };
     let kept = problem.solve();
     assert!(kept.components.is_empty());
@@ -1382,6 +1414,7 @@ fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     // Two embers bring more than the one flame that uses both up.
@@ -1471,6 +1504,7 @@ fn craft_problem<'a>(pool: &'a Pool, resist: &'a ResistGoal, damage: &'a DamageG
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
 }
 
@@ -1682,6 +1716,7 @@ fn advice_that_was_followed_leads_to_no_new_advice() {
                 mode,
                 replace_components: round % 2 == 0,
                 time_limit: Duration::from_secs(10),
+                threads: 1,
             };
             let first = problem(&pool).solve();
             let after = followed(&pool, &first);
@@ -1768,6 +1803,7 @@ fn skills_mode_counts_levels_by_points_and_only_up_to_the_highest_level() {
         mode: Mode::Skills,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert!(solution.proven_optimal);
@@ -1817,6 +1853,7 @@ fn a_target_below_the_cap_leaves_slots_to_the_second_goal() {
             mode: Mode::Damage,
             replace_components: false,
             time_limit: Duration::from_secs(10),
+            threads: 1,
         }
         .solve();
         assert!(solution.proven_optimal);
@@ -1874,6 +1911,7 @@ fn the_components_count_when_the_items_are_chosen() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert!(solution.proven_optimal);
@@ -2077,9 +2115,25 @@ fn the_search_finds_what_trying_every_item_and_component_finds() {
                 mode,
                 replace_components: round % 2 == 0,
                 time_limit: Duration::from_secs(30),
+                threads: 1,
             };
             let solution = problem.solve();
             assert!(solution.proven_optimal);
+            // More threads find the very same set, components included.
+            for threads in [2, 4] {
+                let other = Problem {
+                    threads,
+                    ..problem.clone()
+                }
+                .solve();
+                assert!(other.proven_optimal);
+                assert_eq!(
+                    (&other.slots, &other.components),
+                    (&solution.slots, &solution.components),
+                    "round {round} {mode:?} {:?}: {threads} threads",
+                    resist.prefer
+                );
+            }
             let found = ordered(&resist, mode, &solution.evaluation);
             let expected = brute_force_with_components(&problem);
             assert!(
@@ -2126,6 +2180,7 @@ fn a_component_that_can_run_out_does_not_push_other_items_aside() {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert_eq!(
@@ -2177,6 +2232,7 @@ fn respec_problem<'a>(
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
 }
 
@@ -2431,6 +2487,7 @@ fn the_tank_mode_rates_toughness_before_damage_and_leaves_skills_out() {
         mode: Mode::Tank,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert_eq!(
@@ -2743,6 +2800,7 @@ fn a_stopped_search_gives_a_set_that_can_be_worn_and_is_not_proven() {
     let problem = Problem {
         stop: Some(&stop),
         time_limit: Duration::from_secs(60),
+        threads: 1,
         ..respec_problem(&pool, &resist, &damage, Wearer::unrestricted())
     };
     let started = std::time::Instant::now();
@@ -2803,6 +2861,7 @@ fn head_of(pool: &Pool, resist: &ResistGoal) -> String {
         mode: Mode::Damage,
         replace_components: false,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
     .solve();
     assert!(solution.proven_optimal);

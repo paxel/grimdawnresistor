@@ -24,6 +24,8 @@ fn the_default_form_asks_for_what_the_command_line_does_by_default() {
     assert!(options.locked.is_empty());
     assert!(options.excluded.is_empty());
     assert_eq!(options.time_limit.as_secs(), 30);
+    assert_eq!(options.threads, grimdawnresistor::report::default_threads());
+    assert!(options.threads >= 1);
 }
 
 #[test]
@@ -132,6 +134,14 @@ fn what_makes_no_sense_is_said_in_words() {
     assert_eq!(
         form(|f| f.time_limit = "soon".to_string()),
         "time limit: soon is not a number"
+    );
+    assert_eq!(
+        form(|f| f.threads = "many".to_string()),
+        "threads: many is not a number"
+    );
+    assert_eq!(
+        form(|f| f.threads = "0".to_string()),
+        "--threads needs at least 1"
     );
     assert_eq!(
         form(|f| f.second_weapons = "shield".to_string()),

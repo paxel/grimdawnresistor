@@ -11,7 +11,7 @@ use crate::damage::{DamageType, Profile, parse_types};
 use crate::item::Slot;
 use crate::optimize::{Mode, WeaponSetup, parse_slots};
 use crate::pool::Mules;
-use crate::report::{DEFAULT_TIME_LIMIT, Options};
+use crate::report::{DEFAULT_TIME_LIMIT, Options, default_threads};
 use crate::resist::{Difficulty, Prefer, ResistGoal, Resistance, parse_base, parse_list};
 use crate::save::ItemKey;
 use crate::{Error, Result};
@@ -62,6 +62,8 @@ pub struct Form {
     pub respec: bool,
     /// Seconds the search may take.
     pub time_limit: String,
+    /// Threads the search uses; empty takes half the cores.
+    pub threads: String,
     /// Front ends only: search by itself when the savegames change, and
     /// beep when that brings a new outfit.
     pub auto: bool,
@@ -91,6 +93,7 @@ impl Default for Form {
             replace_components: false,
             respec: false,
             time_limit: DEFAULT_TIME_LIMIT.as_secs().to_string(),
+            threads: String::new(),
             auto: false,
             ruled_out: Vec::new(),
         }
@@ -161,6 +164,13 @@ impl Form {
             Some(text) => number("time limit", text)?,
             None => DEFAULT_TIME_LIMIT.as_secs(),
         };
+        let threads: usize = match given(&self.threads) {
+            Some(text) => number("threads", text)?,
+            None => default_threads(),
+        };
+        if threads == 0 {
+            return Err(Error::Input("--threads needs at least 1".to_string()));
+        }
         Ok(Options {
             character: character.to_string(),
             mode: Mode::parse(&self.mode)?,
@@ -179,6 +189,7 @@ impl Form {
             second_set,
             second_weapons: given(&self.second_weapons).map(WeaponSetup::parse).transpose()?,
             time_limit: Duration::from_secs(seconds),
+            threads,
         })
     }
 }
@@ -203,6 +214,7 @@ pub enum FieldId {
     ReplaceComponents,
     Respec,
     TimeLimit,
+    Threads,
     Auto,
     ResistGoal,
 }
@@ -276,7 +288,7 @@ const SECOND_MODES: &[(&str, &str)] = &[
 /// Every field, in the order the front ends show them.
 const RESIST_GOALS: &[(&str, &str)] = &[("capped", "prefer more capped"), ("balanced", "balanced")];
 
-pub const FIELDS: [Field; 19] = [
+pub const FIELDS: [Field; 20] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
@@ -380,6 +392,12 @@ pub const FIELDS: [Field; 19] = [
         kind: Kind::Text,
     },
     Field {
+        id: FieldId::Threads,
+        label: "Threads",
+        hint: "cores the search uses; empty takes half of them",
+        kind: Kind::Text,
+    },
+    Field {
         id: FieldId::Auto,
         label: "Auto mode",
         hint: "search when the savegames change, and beep at a new outfit",
@@ -412,6 +430,7 @@ impl Form {
             FieldId::Mules => &self.mules,
             FieldId::Lock => &self.lock,
             FieldId::TimeLimit => &self.time_limit,
+            FieldId::Threads => &self.threads,
             FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec | FieldId::Auto => "",
         }
     }
@@ -434,6 +453,7 @@ impl Form {
             FieldId::Mules => &mut self.mules,
             FieldId::Lock => &mut self.lock,
             FieldId::TimeLimit => &mut self.time_limit,
+            FieldId::Threads => &mut self.threads,
             FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec | FieldId::Auto => return None,
         })
     }

@@ -100,6 +100,7 @@ as part of it.
 | `-R`                     | Long `--replace-components`: loose components may replace inserted ones      | off                         |
 | `--respec`               | The set may ask for attribute points to be moved, so that more items fit     | off                         |
 | `--time-limit SECONDS`   | How long the search may take                                                 | `30`                        |
+| `--threads N`            | How many cores the search uses                                               | half the cores              |
 | `--game-dir DIR`         | The game installation, the folder with `database` and `resources`            | found on its own            |
 | `--save-dir DIR`         | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own            |
 
@@ -269,6 +270,15 @@ The base game and the installed official expansions are read; mods are not.
 
 The search is exact: it ends when no better set can exist. If it reaches `--time-limit` first,
 the best set found so far is printed and marked as not proven optimal.
+
+The search runs on half the cores, so that the game next to it keeps the other half;
+`--threads` names another number. A search that ends on its own gives the same answer with any
+number of threads. One that runs out of time gives the best set its threads found until then,
+which can differ from run to run.
+
+After the search `gdr` checks whether an item that is worn or owned does as well as one it
+would swap in or craft. Each of these checks is a small search of its own; together they get
+what the search left of its time and a quarter of the limit on top.
 
 ## Licence
 

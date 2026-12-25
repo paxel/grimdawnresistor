@@ -102,6 +102,10 @@ struct Cli {
     #[arg(long, default_value_t = report::DEFAULT_TIME_LIMIT.as_secs())]
     time_limit: u64,
 
+    /// Threads the search uses; default: half the cores
+    #[arg(long, value_name = "N")]
+    threads: Option<usize>,
+
     /// The game installation; default: found on its own
     #[arg(long)]
     game_dir: Option<PathBuf>,
@@ -143,6 +147,7 @@ fn run(cli: &Cli) -> Result<String> {
         replace_components: cli.replace_components,
         respec: cli.respec,
         time_limit: cli.time_limit.to_string(),
+        threads: cli.threads.map(|n| n.to_string()).unwrap_or_default(),
         auto: false,
         ruled_out: Vec::new(),
     };

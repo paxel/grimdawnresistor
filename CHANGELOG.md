@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Components and gear of the recipes every smith knows from the start are proposed, and a missing ingredient is crafted first ([gdr-1044](https://github.com/paxel/grimdawnresistor/issues/45)).
 - Item names are shown in the colour of their rarity, the old and the new item ([gdr-1046](https://github.com/paxel/grimdawnresistor/issues/47)).
 - Rows where something is to do are marked in yellow on black and the others are faint, in the front ends and on a terminal ([gdr-1045](https://github.com/paxel/grimdawnresistor/issues/46)).
+- The search runs on several cores, half of them unless `--threads` names another number ([gdr-1047](https://github.com/paxel/grimdawnresistor/issues/48)).
 
 ### Changed
 - As many resistances at the cap as possible now come first; `--resist-goal balanced` brings back the fewest missing points in total ([gdr-1039](https://github.com/paxel/grimdawnresistor/issues/40)).

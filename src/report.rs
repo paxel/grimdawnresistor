@@ -22,6 +22,13 @@ use crate::{Error, Result};
 /// The time the search may take when nothing else is asked for.
 pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(30);
 
+/// The threads a search uses when none are named: half the cores, so that
+/// the game next to it keeps the other half.
+pub fn default_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    (cores / 2).max(1)
+}
+
 /// What one run is asked to do.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -50,6 +57,8 @@ pub struct Options {
     /// The weapon setup of the second set; `None` keeps the one it holds.
     pub second_weapons: Option<WeaponSetup>,
     pub time_limit: Duration,
+    /// How many threads search.
+    pub threads: usize,
 }
 
 /// The names of the characters in the savegame folder.
@@ -436,6 +445,7 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         replace_components: options.replace_components,
         mode: options.mode,
         time_limit: options.time_limit,
+        threads: options.threads.max(1),
     };
     let before = problem.evaluate_current();
     let solution = problem.solve();

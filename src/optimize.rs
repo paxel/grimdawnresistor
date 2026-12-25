@@ -9,7 +9,8 @@
 //! best items still to come cannot beat the best set found so far.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::damage::DamageGoal;
@@ -277,6 +278,8 @@ pub struct Problem<'a> {
     pub replace_components: bool,
     /// How long the search may run before it returns the best set so far.
     pub time_limit: Duration,
+    /// How many threads search; at least one does.
+    pub threads: usize,
 }
 
 /// From this many copies on a loose component cannot run out: no set has
@@ -1120,7 +1123,7 @@ impl<'a> Problem<'a> {
         for start in &run.start {
             search.start_from(fixed, start);
         }
-        search.run();
+        search.run(self.threads);
         let mut found = Found {
             slots: BTreeMap::new(),
             components: BTreeMap::new(),
@@ -1474,6 +1477,7 @@ fn keep_worn_in_place(pool: &Pool, groups: &[Group], slots: &mut BTreeMap<Slot, 
 }
 
 /// One decision of the search: a slot and the items it may take.
+#[derive(Clone)]
 struct Step<'a> {
     slot: Slot,
     candidates: &'a [Candidate],
@@ -1526,6 +1530,7 @@ struct Weights {
     parts: Vec<f32>,
 }
 
+#[derive(Clone)]
 struct Weighting {
     weights: Weights,
     /// `rest[d]`: the most weighted points the steps `d..` can add.
@@ -1755,6 +1760,37 @@ fn rest_of(steps: &[Step], dims: usize, skills: usize) -> Vec<Rest> {
     rest
 }
 
+/// The best set the threads of a search have found so far.
+struct Lead {
+    score: Score,
+    /// The number of the branch that found it; 0 for a set the search
+    /// started from.
+    task: usize,
+    picks: Vec<Option<usize>>,
+    components: Vec<Option<usize>>,
+}
+
+/// What the threads of one search share.
+struct Shared {
+    lead: Mutex<Option<Lead>>,
+    /// The next branch to hand out.
+    next: AtomicUsize,
+    /// Set when a thread ran out of time or was stopped.
+    stop: AtomicBool,
+}
+
+impl Shared {
+    fn lead(&self) -> std::sync::MutexGuard<'_, Option<Lead>> {
+        self.lead
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// How many slots deep a search is cut into branches for its threads.
+const SPLIT: usize = 2;
+
+#[derive(Clone)]
 struct Search<'a> {
     problem: &'a Problem<'a>,
     steps: Vec<Step<'a>>,
@@ -1798,7 +1834,16 @@ struct Search<'a> {
     /// then so is the first goal of every set, and a bound on it can be
     /// rounded down.
     whole: bool,
+    /// The best score this thread prunes with: its own, or that of a
+    /// branch before its own.
     best: Option<Score>,
+    /// The best score of a branch after this one. Only a set that is truly
+    /// worse is cut with it: among equal sets the earlier branch wins, so
+    /// that the answer does not depend on which thread was faster.
+    ahead: Option<Score>,
+    /// The number of the branch this thread works on, from 1.
+    task: usize,
+    shared: Option<Arc<Shared>>,
     started: Instant,
     nodes: u64,
     timed_out: bool,
@@ -1904,6 +1949,9 @@ impl<'a> Search<'a> {
             limit: run.limit,
             whole,
             best: None,
+            ahead: None,
+            task: 0,
+            shared: None,
             started: Instant::now(),
             nodes: 0,
             timed_out: false,
@@ -2210,8 +2258,229 @@ impl<'a> Search<'a> {
         self.problem.wearer.meets(&reachable, &self.needs)
     }
 
-    fn run(&mut self) {
-        self.descend(0);
+    /// Searches on `threads` threads. The tree is cut into branches at its
+    /// first slots; the threads take them in order and tell each other the
+    /// best set found. The answer is the same for any number of threads
+    /// when the search ends on its own.
+    fn run(&mut self, threads: usize) {
+        let tasks = self.tasks();
+        let shared = Arc::new(Shared {
+            lead: Mutex::new(self.best.map(|score| Lead {
+                score,
+                task: 0,
+                picks: self.best_picks.clone(),
+                components: self.best_components.clone(),
+            })),
+            next: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
+        });
+        self.shared = Some(shared.clone());
+        let workers = threads.clamp(1, tasks.len().max(1));
+        if workers == 1 {
+            self.work(&tasks);
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 1..workers {
+                    let mut worker = self.clone();
+                    let tasks = &tasks;
+                    scope.spawn(move || worker.work(tasks));
+                }
+                self.work(&tasks);
+            });
+        }
+        self.shared = None;
+        self.timed_out = shared.stop.load(Ordering::Relaxed);
+        if let Some(lead) = shared.lead().take() {
+            self.best = Some(lead.score);
+            self.best_picks = lead.picks;
+            self.best_components = lead.components;
+        }
+    }
+
+    /// The branches of the tree, in the order one thread would walk them:
+    /// each is the choice for the first slots.
+    fn tasks(&mut self) -> Vec<Vec<Option<usize>>> {
+        if self.steps.len() < SPLIT {
+            return vec![Vec::new()];
+        }
+        let mut tasks = Vec::new();
+        self.split(0, &mut Vec::new(), &mut tasks);
+        tasks
+    }
+
+    fn split(&mut self, depth: usize, prefix: &mut Vec<Option<usize>>, tasks: &mut Vec<Vec<Option<usize>>>) {
+        if depth == SPLIT {
+            tasks.push(prefix.clone());
+            return;
+        }
+        let (from, taken) = self.range(depth);
+        for position in from..self.steps[depth].candidates.len() {
+            let Some(needs) = self.enter(depth, position, taken) else {
+                continue;
+            };
+            prefix.push(Some(position));
+            self.split(depth + 1, prefix, tasks);
+            prefix.pop();
+            self.leave(depth, position, needs);
+        }
+        self.clear(depth);
+        if !self.must_fill {
+            prefix.push(None);
+            self.split(depth + 1, prefix, tasks);
+            prefix.pop();
+        }
+    }
+
+    /// Takes branch after branch until none is left or the time is up.
+    fn work(&mut self, tasks: &[Vec<Option<usize>>]) {
+        let Some(shared) = self.shared.clone() else {
+            return;
+        };
+        loop {
+            let number = shared.next.fetch_add(1, Ordering::Relaxed);
+            let Some(prefix) = tasks.get(number) else {
+                break;
+            };
+            if shared.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            self.task = number + 1;
+            self.ahead = None;
+            self.learn();
+            let mut entered = Vec::new();
+            let mut open = true;
+            for (depth, choice) in prefix.iter().enumerate() {
+                let Some(position) = choice else {
+                    continue;
+                };
+                let (_, taken) = self.range(depth);
+                match self.enter(depth, *position, taken) {
+                    Some(needs) => entered.push((depth, *position, needs)),
+                    None => {
+                        open = false;
+                        break;
+                    }
+                }
+            }
+            if open {
+                self.descend(prefix.len());
+            }
+            for (depth, position, needs) in entered.into_iter().rev() {
+                self.leave(depth, position, needs);
+            }
+            for depth in 0..prefix.len() {
+                self.clear(depth);
+            }
+            if self.timed_out {
+                shared.stop.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    }
+
+    /// Takes in what the other threads found.
+    fn learn(&mut self) {
+        let Some(shared) = &self.shared else {
+            return;
+        };
+        let Some((score, task)) = shared.lead().as_ref().map(|lead| (lead.score, lead.task)) else {
+            return;
+        };
+        if task < self.task {
+            if self.best.is_none_or(|best| better(score, best)) {
+                self.best = Some(score);
+            }
+        } else if task > self.task && self.ahead.is_none_or(|ahead| better(score, ahead)) {
+            self.ahead = Some(score);
+        }
+    }
+
+    /// Tells the other threads about the set just found.
+    fn offer(&self, score: Score) {
+        let Some(shared) = &self.shared else {
+            return;
+        };
+        let mut lead = shared.lead();
+        let wins = lead.as_ref().is_none_or(|lead| {
+            better(score, lead.score) || (!better(lead.score, score) && self.task < lead.task)
+        });
+        if wins {
+            *lead = Some(Lead {
+                score,
+                task: self.task,
+                picks: self.picks.clone(),
+                components: self.components.clone(),
+            });
+        }
+    }
+
+    /// Where the choices of a slot start, and the item the slot before it
+    /// took: slots of one group take their items in list order, so the same
+    /// pair is not tried twice, and an item fills one slot only, whatever
+    /// sits in its socket.
+    fn range(&self, depth: usize) -> (usize, Option<usize>) {
+        match (self.steps[depth].follows_same_group, depth.checked_sub(1)) {
+            (true, Some(previous)) => (
+                match self.positions[previous] {
+                    Some(position) => position + 1,
+                    None => self.steps[depth].candidates.len(),
+                },
+                self.picks[previous],
+            ),
+            _ => (0, None),
+        }
+    }
+
+    /// Picks a choice for a slot; `None` when it cannot be had. Returns the
+    /// requirements as they were before, for [`Self::leave`].
+    fn enter(&mut self, depth: usize, position: usize, taken: Option<usize>) -> Option<Attributes> {
+        let candidates = self.steps[depth].candidates;
+        let candidate = &candidates[position];
+        if taken == Some(candidate.index)
+            || candidate
+                .takes
+                .iter()
+                .any(|(record, count)| self.stock[*record] < *count)
+            || candidate
+                .component
+                .is_some_and(|number| self.used[number] >= self.counts[number])
+        {
+            return None;
+        }
+        for (record, count) in &candidate.takes {
+            self.stock[*record] -= count;
+        }
+        if let Some(number) = candidate.component {
+            self.used[number] += 1;
+        }
+        let needs = self.needs;
+        self.apply(candidate, 1.0);
+        self.needs = [0, 1, 2].map(|n| needs[n].max(candidate.needs[n]));
+        self.picks[depth] = Some(candidate.index);
+        self.components[depth] = candidate.component;
+        self.positions[depth] = Some(position);
+        Some(needs)
+    }
+
+    /// Takes back what [`Self::enter`] picked.
+    fn leave(&mut self, depth: usize, position: usize, needs: Attributes) {
+        let candidates = self.steps[depth].candidates;
+        let candidate = &candidates[position];
+        self.apply(candidate, -1.0);
+        self.needs = needs;
+        for (record, count) in &candidate.takes {
+            self.stock[*record] += count;
+        }
+        if let Some(number) = candidate.component {
+            self.used[number] -= 1;
+        }
+    }
+
+    /// Leaves a slot empty.
+    fn clear(&mut self, depth: usize) {
+        self.picks[depth] = None;
+        self.components[depth] = None;
+        self.positions[depth] = None;
     }
 
     fn descend(&mut self, depth: usize) {
@@ -2219,7 +2488,16 @@ impl<'a> Search<'a> {
             return;
         }
         self.nodes += 1;
-        let stopped = || self.problem.stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+        if self.nodes.is_multiple_of(1024) {
+            self.learn();
+        }
+        let stopped = || {
+            self.problem.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
+                || self
+                    .shared
+                    .as_ref()
+                    .is_some_and(|shared| shared.stop.load(Ordering::Relaxed))
+        };
         if self.nodes.is_multiple_of(4096) && (self.started.elapsed() >= self.limit || stopped()) {
             self.timed_out = true;
             return;
@@ -2229,7 +2507,9 @@ impl<'a> Search<'a> {
             return;
         }
         let bound = self.bound(depth, &sets);
-        if self.best.is_some_and(|best| !better(bound, best)) {
+        if self.best.is_some_and(|best| !better(bound, best))
+            || self.ahead.is_some_and(|ahead| better(ahead, bound))
+        {
             return;
         }
         if depth == self.steps.len() {
@@ -2237,63 +2517,19 @@ impl<'a> Search<'a> {
             self.best = Some(bound);
             self.best_picks.clone_from(&self.picks);
             self.best_components.clone_from(&self.components);
+            self.offer(bound);
             return;
         }
 
-        let candidates = self.steps[depth].candidates;
-        // Slots of one group take their items in list order, so the same pair
-        // is not tried twice and no item is used twice.
-        let from = match (self.steps[depth].follows_same_group, depth.checked_sub(1)) {
-            (true, Some(previous)) => match self.positions[previous] {
-                Some(position) => position + 1,
-                None => candidates.len(),
-            },
-            _ => 0,
-        };
-        // An item fills one slot only, whatever sits in its socket.
-        let taken = match (self.steps[depth].follows_same_group, depth.checked_sub(1)) {
-            (true, Some(previous)) => self.picks[previous],
-            _ => None,
-        };
-        for (position, candidate) in candidates.iter().enumerate().skip(from) {
-            if taken == Some(candidate.index) {
+        let (from, taken) = self.range(depth);
+        for position in from..self.steps[depth].candidates.len() {
+            let Some(needs) = self.enter(depth, position, taken) else {
                 continue;
-            }
-            if candidate
-                .takes
-                .iter()
-                .any(|(record, count)| self.stock[*record] < *count)
-                || candidate
-                    .component
-                    .is_some_and(|number| self.used[number] >= self.counts[number])
-            {
-                continue;
-            }
-            for (record, count) in &candidate.takes {
-                self.stock[*record] -= count;
-            }
-            if let Some(number) = candidate.component {
-                self.used[number] += 1;
-            }
-            let needs = self.needs;
-            self.apply(candidate, 1.0);
-            self.needs = [0, 1, 2].map(|n| needs[n].max(candidate.needs[n]));
-            self.picks[depth] = Some(candidate.index);
-            self.components[depth] = candidate.component;
-            self.positions[depth] = Some(position);
+            };
             self.descend(depth + 1);
-            self.apply(candidate, -1.0);
-            self.needs = needs;
-            for (record, count) in &candidate.takes {
-                self.stock[*record] += count;
-            }
-            if let Some(number) = candidate.component {
-                self.used[number] -= 1;
-            }
+            self.leave(depth, position, needs);
         }
-        self.picks[depth] = None;
-        self.components[depth] = None;
-        self.positions[depth] = None;
+        self.clear(depth);
         if !self.must_fill {
             self.descend(depth + 1);
         }

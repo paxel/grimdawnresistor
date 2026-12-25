@@ -38,6 +38,7 @@ fn options(character: &str) -> Options {
         second_set: None,
         second_weapons: None,
         time_limit: Duration::from_secs(10),
+        threads: 1,
     }
 }
 
