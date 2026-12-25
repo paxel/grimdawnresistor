@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=gdr
+Comment=Picks the best equipment for a Grim Dawn character
+Exec=gdr
+Icon=gdr
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=io.github.paxel.gdr
+X-Gdr-Managed=true

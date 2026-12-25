@@ -11,6 +11,7 @@ mod expr;
 pub mod form;
 pub mod game;
 pub mod item;
+pub mod launcher;
 pub mod optimize;
 pub mod paths;
 pub mod pool;
