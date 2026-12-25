@@ -298,3 +298,44 @@ fn known_names_are_ticked_in_a_menu() {
     tick(&mut tui, "Counted resistances", "stun");
     assert_eq!(tui.session.form.resistances, "stun");
 }
+
+#[test]
+fn tab_completes_a_path_that_is_typed() {
+    let dir = common::temp_dir("tui-complete");
+    for sub in ["Grim Dawn", "Grim Dusk"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("fire.toml"), "").unwrap();
+    let dir = dir.display().to_string();
+    let mut tui = tui("tui-complete-game");
+
+    go_to(&mut tui, "Profile file");
+    press(&mut tui, KeyCode::Enter);
+    type_text(&mut tui, &format!("{dir}/f"));
+    press(&mut tui, KeyCode::Tab);
+    assert!(tui.editing);
+    assert_eq!(tui.session.form.profile, format!("{dir}/fire.toml"));
+    press(&mut tui, KeyCode::Enter);
+
+    // A folder field takes folders only, and says what it found.
+    go_to(&mut tui, "Game folder");
+    press(&mut tui, KeyCode::Enter);
+    tui.session.game_dir = format!("{dir}/");
+    press(&mut tui, KeyCode::Tab);
+    assert_eq!(tui.session.game_dir, format!("{dir}/Grim D"));
+    assert!(screen(&mut tui).contains("Grim Dawn/  Grim Dusk/"));
+    type_text(&mut tui, "a");
+    assert!(!screen(&mut tui).contains("Grim Dusk/"));
+    press(&mut tui, KeyCode::Tab);
+    assert_eq!(tui.session.game_dir, format!("{dir}/Grim Dawn/"));
+    type_text(&mut tui, "x");
+    press(&mut tui, KeyCode::Tab);
+    assert!(screen(&mut tui).contains("no match"));
+    press(&mut tui, KeyCode::Esc);
+
+    // In a field that holds no path Tab ends the typing, as before.
+    go_to(&mut tui, "Target");
+    press(&mut tui, KeyCode::Enter);
+    press(&mut tui, KeyCode::Tab);
+    assert!(!tui.editing);
+}

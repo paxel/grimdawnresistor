@@ -224,6 +224,7 @@ set in the form are written to the configuration file.
 | `Up`, `Down`            | move to another line or row                        |
 | `Enter`                 | edit a text, `Enter` again ends it; open a menu    |
 | space                   | tick a name in a menu; `Esc` closes the menu       |
+| `Tab` while typing      | complete a path: profile file, game or save folder |
 | `Left`, `Right`, space  | change a choice or a switch, or the character      |
 | `s`                     | search                                             |
 | `x`                     | stop the search                                    |

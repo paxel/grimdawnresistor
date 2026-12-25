@@ -12,7 +12,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use crate::form::{Field, Kind};
+use crate::form::{Field, FieldId, Kind};
 use crate::paths::{Environment, PathSettings};
 use crate::report::{Part, Row};
 use crate::session::{Entry, Session};
@@ -39,6 +39,8 @@ pub struct Tui {
     pub editing: bool,
     /// The chosen name in the open menu of a pick field, when one is open.
     pub menu: Option<usize>,
+    /// The names Tab found for the path that is typed, when there are several.
+    pub matches: Vec<String>,
     /// The chosen row of the proposal, the second set's after the main set's.
     pub row: usize,
     /// How far the proposal is scrolled.
@@ -57,6 +59,7 @@ impl Tui {
             line: 0,
             editing: false,
             menu: None,
+            matches: Vec::new(),
             row: 0,
             scroll: 0,
             height: 0,
@@ -164,7 +167,39 @@ impl Tui {
         }
     }
 
+    /// Whether the chosen line holds a path, and whether it has to be a folder.
+    fn path_line(&self) -> Option<bool> {
+        match self.session.entries().get(self.line).copied()? {
+            Entry::GameDir | Entry::SaveDir => Some(true),
+            Entry::Field(field) if field.id == FieldId::Profile => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Tab in a path: completes it as far as the names in its folder agree.
+    fn complete(&mut self, folders_only: bool) {
+        let Some(text) = self.text() else {
+            return;
+        };
+        match crate::complete::complete(text, folders_only) {
+            Some(done) => {
+                *text = done.text;
+                self.matches = if done.matches.len() > 1 {
+                    done.matches
+                } else {
+                    Vec::new()
+                };
+            }
+            None => self.matches = vec!["no match".to_string()],
+        }
+    }
+
     fn type_key(&mut self, code: KeyCode) {
+        if let (KeyCode::Tab, Some(folders_only)) = (code, self.path_line()) {
+            self.complete(folders_only);
+            return;
+        }
+        self.matches.clear();
         match code {
             KeyCode::Char(c) => {
                 if let Some(text) = self.text() {
@@ -313,6 +348,8 @@ impl Tui {
         let session = &self.session;
         let first = if let Some(message) = &session.message {
             Line::from(message.clone()).fg(Color::Red)
+        } else if !self.matches.is_empty() {
+            Line::from(self.matches.join("  "))
         } else if let Some(time) = session.searching() {
             Line::from(format!("Searching, {} s", time.as_secs()))
         } else if session.saves_changed {
@@ -449,7 +486,10 @@ impl Tui {
             "s search"
         };
         let pane = if self.editing {
-            "type, Enter done".to_string()
+            match self.path_line() {
+                Some(_) => "type, Tab complete, Enter done".to_string(),
+                None => "type, Enter done".to_string(),
+            }
         } else if self.menu.is_some() {
             "Up/Down name  Space tick  Esc close".to_string()
         } else {

@@ -6,6 +6,7 @@ pub mod arz;
 pub mod beep;
 mod bytes;
 pub mod character;
+pub mod complete;
 pub mod damage;
 pub mod error;
 mod expr;
