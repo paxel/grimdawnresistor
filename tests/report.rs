@@ -617,11 +617,22 @@ fn what_a_mule_wears_is_proposed_only_when_the_mule_is_named() {
         "Mule Helm",
         &[("defensiveFire", num(30.0))],
     );
+    let better = g.gear(
+        "hardcorehelm",
+        "ArmorProtective_Head",
+        "Hardcore Helm",
+        &[("defensiveFire", num(60.0))],
+    );
     g.write();
     character("Hero").write(&g.save_dir());
     let mut mule = character("Bank One");
     mule.gear[0] = item(&helm);
     mule.write(&g.save_dir());
+    // A hardcore character cannot hand anything to a softcore one.
+    let mut hardcore = character("Hardy");
+    hardcore.hardcore = true;
+    hardcore.gear[0] = item(&better);
+    hardcore.write(&g.save_dir());
     let paths = GamePaths {
         game_dir: g.game_dir(),
         save_dir: g.save_dir(),
@@ -629,6 +640,20 @@ fn what_a_mule_wears_is_proposed_only_when_the_mule_is_named() {
 
     let text = report::run(&paths, &options("hero")).unwrap();
     assert!(!text.contains("Mule Helm"), "{text}");
+    let error = report::run(
+        &paths,
+        &Options {
+            mules: Mules::parse("Hardy").unwrap(),
+            ..options("hero")
+        },
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("no other character named Hardy; found: Bank One"),
+        "{error}"
+    );
 
     for mules in [Mules::All, Mules::parse(" bank one ").unwrap()] {
         let text = report::run(
