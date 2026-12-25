@@ -8,7 +8,7 @@ use grimdawnresistor::damage::Profile;
 use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
 use grimdawnresistor::report;
-use grimdawnresistor::{Error, Result, ui};
+use grimdawnresistor::{Error, Result, tui, ui};
 
 /// Picks the best equipment for a Grim Dawn character from everything the
 /// characters and stashes hold.
@@ -17,6 +17,10 @@ use grimdawnresistor::{Error, Result, ui};
 struct Cli {
     /// The character to equip; without it the window opens
     character: Option<String>,
+
+    /// Open the terminal front end instead of the window
+    #[arg(long, conflicts_with = "character")]
+    tui: bool,
 
     /// What comes after the resistances: damage (then skills), skills (levels of the
     /// character's skills, then damage) or tank (toughness, then damage)
@@ -139,13 +143,19 @@ fn run(cli: &Cli) -> Result<String> {
         // The front ends take their options from their form.
         if form != Form::default() {
             return Err(Error::Input(
-                "options for a search need the character to equip; without one gdr opens the window"
+                "options for a search need the character to equip; without one gdr opens the window, or the terminal front end with --tui"
                     .to_string(),
             ));
         }
-        ui::run(given).map_err(|e| {
-            Error::Input(format!("cannot open the window: {e}; gdr CHARACTER prints the report"))
-        })?;
+        if cli.tui {
+            tui::run(given).map_err(|e| Error::Input(format!("the terminal front end failed: {e}")))?;
+        } else {
+            ui::run(given).map_err(|e| {
+                Error::Input(format!(
+                    "cannot open the window: {e}; gdr --tui opens the terminal front end, gdr CHARACTER prints the report"
+                ))
+            })?;
+        }
         return Ok(String::new());
     };
     let env = Environment::current();

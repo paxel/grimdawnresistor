@@ -1,0 +1,246 @@
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::machine;
+use grimdawnresistor::session::Session;
+use grimdawnresistor::tui::{Pane, Tui};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+fn tui(name: &str) -> Tui {
+    let (folders, env) = machine(name);
+    Tui::new(Session::start(env, folders))
+}
+
+fn press(tui: &mut Tui, code: KeyCode) {
+    tui.key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn type_text(tui: &mut Tui, text: &str) {
+    for c in text.chars() {
+        press(tui, KeyCode::Char(c));
+    }
+}
+
+/// Moves to the line of the form that starts with `label`.
+fn go_to(tui: &mut Tui, label: &str) {
+    press(tui, KeyCode::Home);
+    for _ in 0..60 {
+        if chosen_line(tui).starts_with(label) {
+            return;
+        }
+        press(tui, KeyCode::Down);
+    }
+    panic!("no line {label} in the form:\n{}", screen(tui));
+}
+
+/// What the terminal shows, line by line.
+fn screen(tui: &mut Tui) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(140, 50)).unwrap();
+    terminal.draw(|frame| tui.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    let mut text = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            text.push_str(buffer[(x, y)].symbol());
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// The line of the form that is chosen, as the screen shows it.
+fn chosen_line(tui: &mut Tui) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(140, 50)).unwrap();
+    terminal.draw(|frame| tui.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    for y in 0..buffer.area.height {
+        let reversed = buffer[(1, y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED);
+        if reversed {
+            return (1..47).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        }
+    }
+    String::new()
+}
+
+fn finish(tui: &mut Tui) {
+    let started = Instant::now();
+    while tui.session.searching().is_some() {
+        tui.tick();
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the search does not end"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Fills in what the fixture needs and searches.
+fn search(tui: &mut Tui) {
+    go_to(tui, "Damage types");
+    press(tui, KeyCode::Enter);
+    type_text(tui, "fire");
+    press(tui, KeyCode::Enter);
+    go_to(tui, "Counted resistances");
+    press(tui, KeyCode::Enter);
+    type_text(tui, "fire");
+    press(tui, KeyCode::Enter);
+    press(tui, KeyCode::Char('s'));
+    finish(tui);
+}
+
+#[test]
+fn the_form_shows_every_option_and_the_proposal_after_a_search() {
+    let mut tui = tui("tui-search");
+    let text = screen(&mut tui);
+    for label in [
+        "Character",
+        "Mode",
+        "Damage types",
+        "Difficulty",
+        "Target",
+        "Overcap",
+        "Base resistances",
+        "Counted resistances",
+        "Weapons",
+        "Second set",
+        "Second weapons",
+        "Mules",
+        "All mules",
+        "Locked slots",
+        "Replace components",
+        "Respec",
+        "Time limit",
+        "Auto mode",
+        "Profile file",
+        "Game folder",
+        "Save folder",
+    ] {
+        assert!(text.contains(label), "no {label} on screen:\n{text}");
+    }
+    assert!(
+        text.contains("Choose a character, set the options and search."),
+        "{text}"
+    );
+    assert!(chosen_line(&mut tui).starts_with("Character            Hero"));
+
+    search(&mut tui);
+    assert_eq!(tui.session.form.damage, "fire");
+    let text = screen(&mut tui);
+    assert!(
+        text.contains("Hero, level 30: resistances first, damage second"),
+        "{text}"
+    );
+    assert!(text.contains("swap  Fire Helm (instead of Old Helm)"), "{text}");
+    assert!(text.contains("shared stash tab 1, column 1 row 1"), "{text}");
+    assert!(text.contains("Resistance points missing to cap"), "{text}");
+    assert!(
+        text.contains("Proven: no better set exists among these items."),
+        "{text}"
+    );
+}
+
+#[test]
+fn typing_goes_into_the_chosen_text_and_choices_step() {
+    let mut tui = tui("tui-form");
+    go_to(&mut tui, "Mode");
+    press(&mut tui, KeyCode::Right);
+    assert_eq!(tui.session.form.mode, "skills");
+    press(&mut tui, KeyCode::Left);
+    press(&mut tui, KeyCode::Left);
+    assert_eq!(tui.session.form.mode, "tank");
+    go_to(&mut tui, "Respec");
+    press(&mut tui, KeyCode::Char(' '));
+    assert!(tui.session.form.respec);
+    assert!(chosen_line(&mut tui).starts_with("Respec               yes"));
+
+    go_to(&mut tui, "Target");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.editing);
+    // While typing, letters are text and not commands.
+    type_text(&mut tui, "7sq0");
+    press(&mut tui, KeyCode::Backspace);
+    press(&mut tui, KeyCode::Backspace);
+    press(&mut tui, KeyCode::Backspace);
+    type_text(&mut tui, "0");
+    assert!(chosen_line(&mut tui).starts_with("Target               70_"));
+    press(&mut tui, KeyCode::Esc);
+    assert!(!tui.editing);
+    assert!(!tui.quit);
+    assert!(tui.session.searching().is_none());
+    assert_eq!(tui.session.form.target, "70");
+
+    // The other character has a form of its own.
+    go_to(&mut tui, "Character");
+    press(&mut tui, KeyCode::Right);
+    assert_eq!(tui.session.character(), Some("Second Hero"));
+    assert_eq!(tui.session.form.target, "");
+    press(&mut tui, KeyCode::Left);
+    assert_eq!(tui.session.form.target, "70");
+
+    press(&mut tui, KeyCode::Char('q'));
+    assert!(tui.quit);
+}
+
+#[test]
+fn rows_of_the_proposal_are_locked_and_ruled_out_with_a_key() {
+    let mut tui = tui("tui-rows");
+    search(&mut tui);
+    press(&mut tui, KeyCode::Tab);
+    assert_eq!(tui.pane, Pane::Proposal);
+    assert_eq!(tui.row, 0);
+
+    // Rule out the helm of the first row, then search again.
+    press(&mut tui, KeyCode::Char('o'));
+    assert_eq!(tui.session.form.ruled_out.len(), 1);
+    press(&mut tui, KeyCode::Char('s'));
+    finish(&mut tui);
+    let text = screen(&mut tui);
+    assert!(text.contains("swap  Warm Helm (instead of Old Helm)"), "{text}");
+    assert!(text.contains("Ruled out            Fire Helm"), "{text}");
+
+    // Lock the slot: the row is marked, and the next search keeps the helm.
+    press(&mut tui, KeyCode::Char('l'));
+    assert_eq!(tui.session.form.lock, "head");
+    assert!(screen(&mut tui).contains("L head"));
+    press(&mut tui, KeyCode::Char('s'));
+    finish(&mut tui);
+    assert!(screen(&mut tui).contains("keep (locked)  Old Helm"));
+    press(&mut tui, KeyCode::Char('l'));
+    assert_eq!(tui.session.form.lock, "");
+
+    // Take the helm off the list in the form.
+    press(&mut tui, KeyCode::Tab);
+    go_to(&mut tui, "Ruled out");
+    press(&mut tui, KeyCode::Delete);
+    assert!(tui.session.form.ruled_out.is_empty());
+    assert!(!screen(&mut tui).contains("Ruled out"));
+
+    // The chosen row moves and stays inside the rows.
+    press(&mut tui, KeyCode::Tab);
+    for _ in 0..40 {
+        press(&mut tui, KeyCode::Down);
+    }
+    assert_eq!(tui.row, 13);
+    press(&mut tui, KeyCode::Up);
+    assert_eq!(tui.row, 12);
+}
+
+#[test]
+fn a_message_and_the_changed_saves_show_in_the_status_lines() {
+    let mut tui = tui("tui-status");
+    press(&mut tui, KeyCode::Char('s'));
+    let text = screen(&mut tui);
+    assert!(text.contains("no damage type given"), "{text}");
+    search(&mut tui);
+    tui.session.saves_changed = true;
+    let text = screen(&mut tui);
+    assert!(
+        text.contains("The savegames changed since this search."),
+        "{text}"
+    );
+}
