@@ -71,8 +71,8 @@ pub struct Row {
     pub item: String,
     /// Where the item to put on lies; empty when nothing moves.
     pub place: String,
-    /// The item the proposal puts into the slot, if any.
-    pub key: Option<ItemKey>,
+    /// The item the proposal puts into the slot, if any: its name and key.
+    pub proposed: Option<(String, ItemKey)>,
 }
 
 /// The slot rows of a set with the text that belongs to them.
@@ -478,10 +478,10 @@ fn slot_rows(
             action,
             item,
             place,
-            key: solution
-                .slots
-                .get(slot)
-                .map(|index| pool.items[*index].item.saved.key()),
+            proposed: solution.slots.get(slot).map(|index| {
+                let item = &pool.items[*index].item;
+                (item.name.clone(), item.saved.key())
+            }),
         });
     }
     (rows, swaps, crafts)

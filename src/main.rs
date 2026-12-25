@@ -2,16 +2,13 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use clap::Parser;
-use grimdawnresistor::damage::{Profile, parse_types};
-use grimdawnresistor::optimize::{Mode, WeaponSetup, parse_slots};
+use grimdawnresistor::Result;
+use grimdawnresistor::damage::Profile;
+use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
-use grimdawnresistor::pool::Mules;
-use grimdawnresistor::report::{self, Options};
-use grimdawnresistor::resist::{Difficulty, ResistGoal, parse_base, parse_list};
-use grimdawnresistor::{Error, Result};
+use grimdawnresistor::report;
 
 /// Picks the best equipment for a Grim Dawn character from everything the
 /// characters and stashes hold.
@@ -126,62 +123,32 @@ fn run(cli: &Cli) -> Result<String> {
         ));
     };
 
-    let mut profile = match &cli.profile {
-        Some(file) => Profile::load(file)?,
-        None => Profile::default(),
-    };
-    if let Some(types) = &cli.damage {
-        profile.damage_types = parse_types(types)?;
-    }
-    let mut resist = ResistGoal {
-        difficulty: Difficulty::parse(&cli.difficulty)?,
-        overcap: cli.overcap,
-        target: cli.target,
-        ..ResistGoal::default()
-    };
-    if cli.overcap < 0.0 {
-        return Err(Error::Input("--overcap cannot be negative".to_string()));
-    }
-    if let Some(base) = &cli.base_resist {
-        resist.base = parse_base(base)?;
-    }
-    if let Some(list) = &cli.resistances {
-        resist.resistances = parse_list(list)?;
-    }
-    if cli.second_weapons.is_some() && cli.second_set.is_none() {
-        return Err(Error::Input(
-            "--second-weapons needs --second-set with the mode for the second weapon set".to_string(),
-        ));
-    }
-    let options = Options {
-        character,
-        mode: Mode::parse(&cli.mode)?,
-        resist,
-        damage: profile.goal()?,
-        toughness: profile.toughness,
-        weapons: cli.weapons.as_deref().map(WeaponSetup::parse).transpose()?,
-        locked: cli
-            .lock
-            .as_deref()
-            .map(parse_slots)
-            .transpose()?
+    let text = |value: &Option<String>| value.clone().unwrap_or_default();
+    let form = Form {
+        mode: cli.mode.clone(),
+        damage: text(&cli.damage),
+        profile: cli
+            .profile
+            .as_ref()
+            .map(|file| file.display().to_string())
             .unwrap_or_default(),
-        mules: match &cli.mules {
-            Some(list) => Mules::parse(list)?,
-            None if cli.mules_all => Mules::All,
-            None => Mules::None,
-        },
-        excluded: Vec::new(),
+        difficulty: cli.difficulty.clone(),
+        base_resist: text(&cli.base_resist),
+        overcap: cli.overcap.to_string(),
+        target: cli.target.map(|t| t.to_string()).unwrap_or_default(),
+        resistances: text(&cli.resistances),
+        weapons: text(&cli.weapons),
+        second_set: text(&cli.second_set),
+        second_weapons: text(&cli.second_weapons),
+        mules: text(&cli.mules),
+        mules_all: cli.mules_all,
+        lock: text(&cli.lock),
         replace_components: cli.replace_components,
         respec: cli.respec,
-        second_set: cli.second_set.as_deref().map(Mode::parse).transpose()?,
-        second_weapons: cli
-            .second_weapons
-            .as_deref()
-            .map(WeaponSetup::parse)
-            .transpose()?,
-        time_limit: Duration::from_secs(cli.time_limit),
+        time_limit: cli.time_limit.to_string(),
+        ruled_out: Vec::new(),
     };
+    let options = form.options(&character)?;
     report::run(&paths, &options)
 }
 

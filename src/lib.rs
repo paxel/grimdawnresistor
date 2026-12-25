@@ -8,6 +8,7 @@ pub mod character;
 pub mod damage;
 pub mod error;
 mod expr;
+pub mod form;
 pub mod game;
 pub mod item;
 pub mod optimize;
