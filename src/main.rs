@@ -8,6 +8,7 @@ use clap::Parser;
 use grimdawnresistor::damage::{Profile, parse_types};
 use grimdawnresistor::optimize::{Mode, WeaponSetup, parse_slots};
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
+use grimdawnresistor::pool::Mules;
 use grimdawnresistor::report::{self, Options};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, parse_base, parse_list};
 use grimdawnresistor::{Error, Result};
@@ -69,6 +70,14 @@ struct Cli {
     /// Weapon setup of the second set: shield, offhand, two-hand or dual; default: what it holds
     #[arg(long, value_name = "SETUP")]
     second_weapons: Option<String>,
+
+    /// Other characters whose worn items may be taken too, e.g. "Bank One, Bank2"
+    #[arg(long, value_name = "LIST", conflicts_with = "mules_all")]
+    mules: Option<String>,
+
+    /// What every other character wears may be taken too
+    #[arg(long)]
+    mules_all: bool,
 
     /// Slots that keep their item, e.g. ring1,relic
     #[arg(long)]
@@ -157,6 +166,11 @@ fn run(cli: &Cli) -> Result<String> {
             .map(parse_slots)
             .transpose()?
             .unwrap_or_default(),
+        mules: match &cli.mules {
+            Some(list) => Mules::parse(list)?,
+            None if cli.mules_all => Mules::All,
+            None => Mules::None,
+        },
         replace_components: cli.replace_components,
         respec: cli.respec,
         second_set: cli.second_set.as_deref().map(Mode::parse).transpose()?,

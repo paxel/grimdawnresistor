@@ -5,7 +5,7 @@ use grimdawnresistor::character::Character;
 use grimdawnresistor::game::GameData;
 use grimdawnresistor::item::{ItemKind, Slot, Stats};
 use grimdawnresistor::paths::GamePaths;
-use grimdawnresistor::pool::{Location, Pool};
+use grimdawnresistor::pool::{Location, Mules, Pool};
 use grimdawnresistor::recipes::Recipes;
 use grimdawnresistor::stash::{Materials, SharedStash};
 
@@ -138,6 +138,47 @@ fn the_pool_takes_mule_bags_but_not_what_mules_wear() {
     assert_eq!(pool.equipped(Slot::Head).unwrap().item.name, "Helm");
     assert!(pool.equipped(Slot::Ring1).is_none());
     assert!(matches!(pool.items[4].location, Location::Bag { .. }));
+
+    // What the mule wears joins the pool only when the mule is named.
+    let characters = [parse(&mule), parse(&hero)];
+    let worn_by_mule = |mules: &Mules| -> Vec<(String, String)> {
+        let mut with = pool.clone();
+        with.add_mules(&data, &characters, "hero", mules).unwrap();
+        with.items[pool.items.len()..]
+            .iter()
+            .map(|i| (i.item.name.clone(), i.location.to_string()))
+            .collect()
+    };
+    assert!(worn_by_mule(&Mules::None).is_empty());
+    let expected = vec![
+        ("Helm".to_string(), "Mule, equipped (head)".to_string()),
+        ("Sword".to_string(), "Mule, weapon set 1 (mainhand)".to_string()),
+    ];
+    assert_eq!(worn_by_mule(&Mules::All), expected);
+    // Blanks around a name and its case do not count; a name counts once.
+    assert_eq!(worn_by_mule(&Mules::parse(" mule ,Mule").unwrap()), expected);
+    assert_eq!(
+        Mules::parse("Bank One, Bank2").unwrap(),
+        Mules::Named(vec!["Bank One".to_string(), "Bank2".to_string()])
+    );
+    assert!(Mules::parse(" , ").is_err());
+
+    let refused = |list: &str| {
+        pool.clone()
+            .add_mules(&data, &characters, "hero", &Mules::parse(list).unwrap())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(
+        refused("Nobody").contains("no other character named Nobody; found: Mule"),
+        "{}",
+        refused("Nobody")
+    );
+    assert!(
+        refused("Hero").contains("cannot be a mule"),
+        "{}",
+        refused("Hero")
+    );
 }
 
 #[test]

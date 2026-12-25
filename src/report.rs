@@ -9,7 +9,7 @@ use crate::game::GameData;
 use crate::item::{ATTRIBUTE_NAMES, Points, Slot};
 use crate::optimize::{Evaluation, Hands, Mode, Problem, SecondSet, Solution, WeaponSetup, Wearer};
 use crate::paths::GamePaths;
-use crate::pool::Pool;
+use crate::pool::{Mules, Pool};
 use crate::recipes::Recipes;
 use crate::resist::ResistGoal;
 use crate::skills::SkillGoal;
@@ -38,6 +38,8 @@ pub struct Options {
     pub replace_components: bool,
     /// Whether attribute points may be moved to make a set wearable.
     pub respec: bool,
+    /// The other characters whose worn items may be taken.
+    pub mules: Mules,
     /// The mode by which the hands of the second weapon set are chosen;
     /// `None` leaves that set alone.
     pub second_set: Option<Mode>,
@@ -83,6 +85,7 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         SharedStash::default()
     };
     let mut pool = Pool::build(&data, &characters, &shared, &hero.name)?;
+    pool.add_mules(&data, &characters, &hero.name, &options.mules)?;
     let materials_file = paths.save_dir.join(Materials::file_name(hero.hardcore));
     if materials_file.exists() {
         pool.add_materials(&data, &Materials::open(&materials_file)?)?;

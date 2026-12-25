@@ -18,6 +18,13 @@ pub enum Location {
     /// In that hand of the weapon set the chosen character does not hold
     /// right now.
     WeaponSwap(Slot),
+    /// Worn by another character, in one of its two weapon sets when
+    /// `weapon_set` names it.
+    Mule {
+        owner: String,
+        slot: Slot,
+        weapon_set: Option<usize>,
+    },
     /// In an inventory bag; bag 1 is the main bag.
     Bag {
         owner: String,
@@ -61,6 +68,16 @@ impl fmt::Display for Location {
         match self {
             Location::Equipped(slot) => write!(f, "equipped ({slot})"),
             Location::WeaponSwap(_) => write!(f, "second weapon set"),
+            Location::Mule {
+                owner,
+                slot,
+                weapon_set: None,
+            } => write!(f, "{owner}, equipped ({slot})"),
+            Location::Mule {
+                owner,
+                slot,
+                weapon_set: Some(set),
+            } => write!(f, "{owner}, weapon set {set} ({slot})"),
             Location::Bag { owner, bag, x, y } => {
                 write!(f, "{owner}, bag {bag}, column {} row {}", x + 1, y + 1)
             }
@@ -134,10 +151,101 @@ impl SetBonus {
     }
 }
 
+/// The other characters whose worn items may be taken.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Mules {
+    /// Nobody: what the other characters wear stays with them.
+    #[default]
+    None,
+    /// The characters with these names.
+    Named(Vec<String>),
+    /// Every other character.
+    All,
+}
+
+impl Mules {
+    /// A list of names split at commas; blanks around a name do not count.
+    pub fn parse(list: &str) -> Result<Self> {
+        let names: Vec<String> = list
+            .split(',')
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if names.is_empty() {
+            return Err(Error::Input(
+                "--mules needs at least one character name".to_string(),
+            ));
+        }
+        Ok(Self::Named(names))
+    }
+}
+
 impl Pool {
+    /// Adds what the mules among `characters` wear, both weapon sets
+    /// included. `chosen` is never a mule.
+    pub fn add_mules(
+        &mut self,
+        data: &GameData,
+        characters: &[Character],
+        chosen: &str,
+        mules: &Mules,
+    ) -> Result<()> {
+        let others = || characters.iter().filter(|c| !c.name.eq_ignore_ascii_case(chosen));
+        let picked: Vec<&Character> = match mules {
+            Mules::None => Vec::new(),
+            Mules::All => others().collect(),
+            Mules::Named(names) => {
+                let mut picked: Vec<&Character> = Vec::new();
+                for name in names {
+                    if name.eq_ignore_ascii_case(chosen) {
+                        return Err(Error::Input(format!(
+                            "{name} is the character to equip and cannot be a mule"
+                        )));
+                    }
+                    let mule = others()
+                        .find(|c| c.name.eq_ignore_ascii_case(name))
+                        .ok_or_else(|| {
+                            let known: Vec<&str> = others().map(|c| c.name.as_str()).collect();
+                            Error::Input(format!(
+                                "no other character named {name}; found: {}",
+                                known.join(", ")
+                            ))
+                        })?;
+                    if !picked.iter().any(|c| std::ptr::eq(*c, mule)) {
+                        picked.push(mule);
+                    }
+                }
+                picked
+            }
+        };
+        for mule in picked {
+            for (slot, saved) in Slot::ALL.iter().zip(&mule.gear) {
+                let location = Location::Mule {
+                    owner: mule.name.clone(),
+                    slot: *slot,
+                    weapon_set: None,
+                };
+                self.add(data, saved, location)?;
+            }
+            for (index, set) in mule.weapon_sets.iter().enumerate() {
+                let hands = [(Slot::MainHand, &set.main_hand), (Slot::OffHand, &set.off_hand)];
+                for (slot, saved) in hands {
+                    let location = Location::Mule {
+                        owner: mule.name.clone(),
+                        slot,
+                        weapon_set: Some(index + 1),
+                    };
+                    self.add(data, saved, location)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Collects the pool for `chosen`: what that character wears, carries and
     /// stores, the shared stash, and the bags and personal stashes of the
-    /// other characters. What the others wear stays out.
+    /// other characters. What the others wear stays out, see
+    /// [`Pool::add_mules`].
     pub fn build(
         data: &GameData,
         characters: &[Character],

@@ -8,6 +8,7 @@ use grimdawnresistor::damage::{DamageGoal, DamageType, Weights};
 use grimdawnresistor::item::Slot;
 use grimdawnresistor::optimize::Mode;
 use grimdawnresistor::paths::GamePaths;
+use grimdawnresistor::pool::Mules;
 use grimdawnresistor::report::{self, Options};
 use grimdawnresistor::resist::{Difficulty, ResistGoal, Resistance};
 
@@ -31,6 +32,7 @@ fn options(character: &str) -> Options {
         locked: Vec::new(),
         replace_components: false,
         respec: false,
+        mules: Default::default(),
         second_set: None,
         second_weapons: None,
         time_limit: Duration::from_secs(10),
@@ -603,5 +605,62 @@ fn the_second_weapon_set_gets_its_own_part_of_the_report() {
     assert_eq!(
         line("With the second set"),
         "With the second set in hand, resistance points missing to cap: 160 before, 160 after"
+    );
+}
+
+#[test]
+fn what_a_mule_wears_is_proposed_only_when_the_mule_is_named() {
+    let mut g = game("report-mules");
+    let helm = g.gear(
+        "mulehelm",
+        "ArmorProtective_Head",
+        "Mule Helm",
+        &[("defensiveFire", num(30.0))],
+    );
+    g.write();
+    character("Hero").write(&g.save_dir());
+    let mut mule = character("Bank One");
+    mule.gear[0] = item(&helm);
+    mule.write(&g.save_dir());
+    let paths = GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    };
+
+    let text = report::run(&paths, &options("hero")).unwrap();
+    assert!(!text.contains("Mule Helm"), "{text}");
+
+    for mules in [Mules::All, Mules::parse(" bank one ").unwrap()] {
+        let text = report::run(
+            &paths,
+            &Options {
+                mules,
+                ..options("hero")
+            },
+        )
+        .unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("head"))
+            .unwrap_or_else(|| panic!("no line for the head:\n{text}"))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(line, "head swap Mule Helm Bank One, equipped (head)");
+    }
+
+    let error = report::run(
+        &paths,
+        &Options {
+            mules: Mules::parse("Nobody").unwrap(),
+            ..options("hero")
+        },
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("no other character named Nobody; found: Bank One"),
+        "{error}"
     );
 }

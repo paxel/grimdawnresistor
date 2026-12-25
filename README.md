@@ -56,7 +56,8 @@ No better set exists among these items.
 - the shared stash, and for components also the shared material storage,
 - components and gear the smith can make from a learned recipe with what the material storage
   holds; crafted gear counts with the values of its base item, without the random affixes,
-- the bags and personal stashes of the other characters, but not what they wear.
+- the bags and personal stashes of the other characters, but not what they wear, unless
+  `--mules` or `--mules-all` says so.
 
 Softcore and hardcore are kept apart. Only items the character can wear with its level and
 attributes are suggested. Set bonuses count; components and augments that sit in an item count
@@ -64,28 +65,30 @@ as part of it.
 
 ### Options
 
-| Option                   | Meaning                                                                   | Default                     |
-|--------------------------|---------------------------------------------------------------------------|-----------------------------|
-| `--mode damage`          | Resistances first, then damage, then the levels of the character's skills | yes                         |
-| `--mode skills`          | Resistances first, then the levels of the character's skills, then damage |                             |
-| `--mode tank`            | Resistances first, then toughness, then damage; skills are not rated      |                             |
-| `--damage fire,burn`     | The damage types of the build; `elemental` is fire, cold and lightning    | from the profile            |
-| `--profile FILE`         | A profile file with damage types and the weights of damage and toughness  | built-in weights            |
-| `--print-profile`        | Print the built-in profile as a starting point for a profile file         |                             |
-| `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies      | `ultimate`                  |
-| `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`             | none                        |
-| `--overcap N`            | Points above the cap that still count, against resistance reduction       | `0`                         |
-| `--target N`             | The value that is enough for every counted resistance, e.g. `70`          | the cap                     |
-| `--resistances LIST`     | The resistances that count, e.g. `fire,cold,stun`                         | the nine damage resistances |
-| `--weapons SETUP`        | `shield`, `offhand`, `two-hand` or `dual`                                 | what the character holds    |
-| `--second-set MODE`      | Also propose the hands of the weapon set not in use, by this mode         | off                         |
-| `--second-weapons SETUP` | The weapon setup of the second set, as for `--weapons`                    | what the second set holds   |
-| `--lock LIST`            | Slots that keep their item, e.g. `ring1,relic`                            | none                        |
-| `-R`                     | Long `--replace-components`: loose components may replace inserted ones   | off                         |
-| `--respec`               | The set may ask for attribute points to be moved, so that more items fit  | off                         |
-| `--time-limit SECONDS`   | How long the search may take                                              | `30`                        |
-| `--game-dir DIR`         | The game installation, the folder with `database` and `resources`         | found on its own            |
-| `--save-dir DIR`         | The savegame folder, the one with `main` and `transfer.gst`               | found on its own            |
+| Option                   | Meaning                                                                      | Default                     |
+|--------------------------|------------------------------------------------------------------------------|-----------------------------|
+| `--mode damage`          | Resistances first, then damage, then the levels of the character's skills    | yes                         |
+| `--mode skills`          | Resistances first, then the levels of the character's skills, then damage    |                             |
+| `--mode tank`            | Resistances first, then toughness, then damage; skills are not rated         |                             |
+| `--damage fire,burn`     | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile            |
+| `--profile FILE`         | A profile file with damage types and the weights of damage and toughness     | built-in weights            |
+| `--print-profile`        | Print the built-in profile as a starting point for a profile file            |                             |
+| `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                  |
+| `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                        |
+| `--overcap N`            | Points above the cap that still count, against resistance reduction          | `0`                         |
+| `--target N`             | The value that is enough for every counted resistance, e.g. `70`             | the cap                     |
+| `--resistances LIST`     | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances |
+| `--weapons SETUP`        | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds    |
+| `--second-set MODE`      | Also propose the hands of the weapon set not in use, by this mode            | off                         |
+| `--second-weapons SETUP` | The weapon setup of the second set, as for `--weapons`                       | what the second set holds   |
+| `--mules LIST`           | Other characters whose worn items may be taken too, e.g. `"Bank One, Bank2"` | none                        |
+| `--mules-all`            | What every other character wears may be taken too                            | off                         |
+| `--lock LIST`            | Slots that keep their item, e.g. `ring1,relic`                               | none                        |
+| `-R`                     | Long `--replace-components`: loose components may replace inserted ones      | off                         |
+| `--respec`               | The set may ask for attribute points to be moved, so that more items fit     | off                         |
+| `--time-limit SECONDS`   | How long the search may take                                                 | `30`                        |
+| `--game-dir DIR`         | The game installation, the folder with `database` and `resources`            | found on its own            |
+| `--save-dir DIR`         | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own            |
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
