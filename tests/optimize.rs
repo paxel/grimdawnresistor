@@ -2312,3 +2312,131 @@ fn the_tank_mode_rates_toughness_before_damage_and_leaves_skills_out() {
     assert_eq!(solution.evaluation.toughness, 15.0);
     assert!(solution.proven_optimal);
 }
+
+/// A hero with a sword and a tome in hand, an old sword and an old shield
+/// in the second weapon set, better ones in the stash and one plating.
+fn two_sets(second: bool) -> Pool {
+    let mut items = vec![
+        worn(
+            make(
+                "Fire Sword",
+                ItemKind::OneHand,
+                &[("offensiveFireModifier", 50.0), ("characterLife", 400.0)],
+            ),
+            Slot::MainHand,
+        ),
+        worn(
+            make("Tome", ItemKind::Focus, &[("offensiveFireModifier", 30.0)]),
+            Slot::OffHand,
+        ),
+        worn(
+            make("Helm", ItemKind::Head, &[("defensiveFire", 10.0)]),
+            Slot::Head,
+        ),
+        spare(
+            make("Great Shield", ItemKind::Shield, &[("defensiveBlock", 2000.0)]),
+            0,
+        ),
+        spare(
+            make("Tough Sword", ItemKind::OneHand, &[("characterLife", 200.0)]),
+            1,
+        ),
+    ];
+    if second {
+        items.push(PoolItem {
+            item: make("Old Sword", ItemKind::OneHand, &[]),
+            location: Location::WeaponSwap(Slot::MainHand),
+        });
+        items.push(PoolItem {
+            item: make("Old Shield", ItemKind::Shield, &[("defensiveBlock", 500.0)]),
+            location: Location::WeaponSwap(Slot::OffHand),
+        });
+    }
+    Pool {
+        items,
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: vec![loose(
+            "Plating",
+            &["focus", "shield"],
+            1,
+            &[("defensiveFire", 20.0), ("characterLife", 100.0)],
+        )],
+    }
+}
+
+fn held(pool: &Pool, slots: &BTreeMap<Slot, usize>, slot: Slot) -> Option<String> {
+    slots.get(&slot).map(|index| pool.items[*index].item.name.clone())
+}
+
+#[test]
+fn the_second_set_is_chosen_by_its_own_mode_from_what_the_main_set_leaves() {
+    let pool = two_sets(true);
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = respec_problem(&pool, &resist, &damage, Wearer::unrestricted());
+    let main = problem.solve();
+    assert_eq!(
+        held(&pool, &main.slots, Slot::MainHand).as_deref(),
+        Some("Fire Sword")
+    );
+    assert_eq!(held(&pool, &main.slots, Slot::OffHand).as_deref(), Some("Tome"));
+    // The one plating goes into the tome: resistances come first.
+    assert_eq!(main.components, BTreeMap::from([(Slot::OffHand, 0)]));
+
+    let second = problem.second_set(&main, Mode::Tank, None);
+    let slots = &second.solution.slots;
+    // The fire sword has the most health, but the main set holds it.
+    assert_eq!(held(&pool, slots, Slot::MainHand).as_deref(), Some("Tough Sword"));
+    // The set stays a shield set.
+    assert_eq!(held(&pool, slots, Slot::OffHand).as_deref(), Some("Great Shield"));
+    // The rest of the gear is the main set's.
+    assert_eq!(held(&pool, slots, Slot::Head).as_deref(), Some("Helm"));
+    // The plating is used up.
+    assert!(second.solution.components.is_empty());
+    // 500 block before; 200 health and 2000 block after.
+    assert_eq!(second.before.toughness, 5.0);
+    assert_eq!(second.solution.evaluation.toughness, 30.0);
+    // The main set's weapons give nothing while the second set is in hand.
+    assert_eq!(second.solution.evaluation.damage, 0.0);
+    assert!(second.solution.proven_optimal);
+}
+
+#[test]
+fn a_second_set_that_follows_the_advice_gets_no_new_advice() {
+    let mut pool = two_sets(false);
+    for entry in &mut pool.items {
+        match entry.item.name.as_str() {
+            "Tough Sword" => entry.location = Location::WeaponSwap(Slot::MainHand),
+            "Great Shield" => entry.location = Location::WeaponSwap(Slot::OffHand),
+            _ => {}
+        }
+    }
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = respec_problem(&pool, &resist, &damage, Wearer::unrestricted());
+    let main = problem.solve();
+    let second = problem.second_set(&main, Mode::Tank, None);
+    let slots = &second.solution.slots;
+    assert_eq!(held(&pool, slots, Slot::MainHand).as_deref(), Some("Tough Sword"));
+    assert_eq!(held(&pool, slots, Slot::OffHand).as_deref(), Some("Great Shield"));
+    assert_eq!(second.before.toughness, second.solution.evaluation.toughness);
+}
+
+#[test]
+fn an_empty_second_set_stays_empty_unless_a_setup_is_named() {
+    let pool = two_sets(false);
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = respec_problem(&pool, &resist, &damage, Wearer::unrestricted());
+    let main = problem.solve();
+    let second = problem.second_set(&main, Mode::Tank, None);
+    assert_eq!(held(&pool, &second.solution.slots, Slot::MainHand), None);
+    assert_eq!(held(&pool, &second.solution.slots, Slot::OffHand), None);
+
+    let second = problem.second_set(&main, Mode::Tank, Some(WeaponSetup::Shield));
+    let slots = &second.solution.slots;
+    assert_eq!(held(&pool, slots, Slot::MainHand).as_deref(), Some("Tough Sword"));
+    assert_eq!(held(&pool, slots, Slot::OffHand).as_deref(), Some("Great Shield"));
+}

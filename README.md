@@ -64,26 +64,28 @@ as part of it.
 
 ### Options
 
-| Option                 | Meaning                                                                      | Default                      |
-|------------------------|------------------------------------------------------------------------------|------------------------------|
-| `--mode damage`        | Resistances first, then damage, then the levels of the character's skills    | yes                          |
-| `--mode skills`        | Resistances first, then the levels of the character's skills, then damage    |                              |
-| `--mode tank`          | Resistances first, then toughness, then damage; skills are not rated         |                              |
-| `--damage fire,burn`   | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile             |
-| `--profile FILE`       | A profile file with damage types and the weights of damage and toughness     | built-in weights             |
-| `--print-profile`      | Print the built-in profile as a starting point for a profile file            |                              |
-| `--difficulty NAME`    | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                   |
-| `--base-resist LIST`   | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                         |
-| `--overcap N`          | Points above the cap that still count, against resistance reduction          | `0`                          |
-| `--target N`           | The value that is enough for every counted resistance, e.g. `70`             | the cap                      |
-| `--resistances LIST`   | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances  |
-| `--weapons SETUP`      | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds     |
-| `--lock LIST`          | Slots that keep their item, e.g. `ring1,relic`                               | none                         |
-| `-R`                   | Long `--replace-components`: loose components may replace inserted ones      | off                          |
-| `--respec`             | The set may ask for attribute points to be moved, so that more items fit     | off                          |
-| `--time-limit SECONDS` | How long the search may take                                                 | `30`                         |
-| `--game-dir DIR`       | The game installation, the folder with `database` and `resources`            | found on its own             |
-| `--save-dir DIR`       | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own             |
+| Option                   | Meaning                                                                   | Default                     |
+|--------------------------|---------------------------------------------------------------------------|-----------------------------|
+| `--mode damage`          | Resistances first, then damage, then the levels of the character's skills | yes                         |
+| `--mode skills`          | Resistances first, then the levels of the character's skills, then damage |                             |
+| `--mode tank`            | Resistances first, then toughness, then damage; skills are not rated      |                             |
+| `--damage fire,burn`     | The damage types of the build; `elemental` is fire, cold and lightning    | from the profile            |
+| `--profile FILE`         | A profile file with damage types and the weights of damage and toughness  | built-in weights            |
+| `--print-profile`        | Print the built-in profile as a starting point for a profile file         |                             |
+| `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies      | `ultimate`                  |
+| `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`             | none                        |
+| `--overcap N`            | Points above the cap that still count, against resistance reduction       | `0`                         |
+| `--target N`             | The value that is enough for every counted resistance, e.g. `70`          | the cap                     |
+| `--resistances LIST`     | The resistances that count, e.g. `fire,cold,stun`                         | the nine damage resistances |
+| `--weapons SETUP`        | `shield`, `offhand`, `two-hand` or `dual`                                 | what the character holds    |
+| `--second-set MODE`      | Also propose the hands of the weapon set not in use, by this mode         | off                         |
+| `--second-weapons SETUP` | The weapon setup of the second set, as for `--weapons`                    | what the second set holds   |
+| `--lock LIST`            | Slots that keep their item, e.g. `ring1,relic`                            | none                        |
+| `-R`                     | Long `--replace-components`: loose components may replace inserted ones   | off                         |
+| `--respec`               | The set may ask for attribute points to be moved, so that more items fit  | off                         |
+| `--time-limit SECONDS`   | How long the search may take                                              | `30`                        |
+| `--game-dir DIR`         | The game installation, the folder with `database` and `resources`         | found on its own            |
+| `--save-dir DIR`         | The savegame folder, the one with `main` and `transfer.gst`               | found on its own            |
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
@@ -137,6 +139,18 @@ block 1.
 
 ```sh
 gdr Hero --damage fire --mode tank
+```
+
+### The second weapon set
+
+`gdr` chooses the weapon set the character holds. With `--second-set MODE` it also proposes the
+two hands of the other weapon set, chosen by a mode of its own, for example a shield set to
+fall back on. The rest of the gear stays as proposed for the main set, the main set chooses
+first, and the second set keeps the kind of weapons it holds unless `--second-weapons` names
+another one; an empty second set stays empty unless a setup is named.
+
+```sh
+gdr Hero --damage fire --second-set tank --second-weapons shield
 ```
 
 ### The skills mode

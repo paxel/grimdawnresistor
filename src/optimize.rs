@@ -336,6 +336,16 @@ pub struct Solution {
     pub points: Option<Points>,
 }
 
+/// A proposal for the two hands of the weapon set that is not in use, with
+/// the rest of the gear as the main set has it.
+#[derive(Debug, Clone)]
+pub struct SecondSet {
+    /// The set with the second weapon set as it is now.
+    pub before: Evaluation,
+    /// Item and component numbers are those of the pool of the main set.
+    pub solution: Solution,
+}
+
 /// The values of one item in the dimensions the search works with, as it
 /// is or with a loose component in its socket.
 #[derive(Debug, Clone)]
@@ -712,7 +722,7 @@ impl<'a> Problem<'a> {
     /// Searches the best set.
     pub fn solve(&self) -> Solution {
         if self.wearer.points.is_none() {
-            return self.solve_from(None);
+            return self.solve_from(None, &[]);
         }
         // First the best set with the attribute points where they are: a
         // set that asks to move points must beat it.
@@ -723,15 +733,100 @@ impl<'a> Problem<'a> {
             },
             ..self.clone()
         }
-        .solve_from(None);
-        self.solve_from(Some(&settled))
+        .solve_from(None, &[]);
+        self.solve_from(Some(&settled), &[])
     }
 
-    fn solve_from(&self, start: Option<&Solution>) -> Solution {
+    /// Searches the best hands for the weapon set that is not in use, by
+    /// `mode`, once the advice of `main` is followed: the rest of the gear
+    /// stays as it is then, and what the main set holds or uses up is gone.
+    /// `weapons` names the kind of weapons; `None` keeps the kind the set
+    /// holds now.
+    pub fn second_set(&self, main: &Solution, mode: Mode, weapons: Option<WeaponSetup>) -> SecondSet {
+        const HANDS: [Slot; 2] = [Slot::MainHand, Slot::OffHand];
+        // Any place that is neither worn nor made: only the search reads it.
+        let aside = Location::SharedStash { tab: 0, x: 0, y: 0 };
+        let mut pool = self.pool.clone();
+        let mut in_main_hands = Vec::new();
+        for (index, entry) in pool.items.iter_mut().enumerate() {
+            let slot = main
+                .slots
+                .iter()
+                .find(|(_, chosen)| **chosen == index)
+                .map(|(slot, _)| *slot);
+            match (slot, &entry.location) {
+                (Some(slot), place) => {
+                    for (record, count) in place.needs() {
+                        if let Some(stored) = pool.stock.get_mut(record) {
+                            *stored = stored.saturating_sub(count);
+                        }
+                    }
+                    if HANDS.contains(&slot) {
+                        in_main_hands.push(index);
+                        entry.location = aside.clone();
+                    } else {
+                        entry.location = Location::Equipped(slot);
+                    }
+                }
+                (None, Location::WeaponSwap(slot)) => entry.location = Location::Equipped(*slot),
+                (None, Location::Equipped(_)) => entry.location = aside.clone(),
+                (None, _) => {}
+            }
+        }
+        for (slot, number) in &main.components {
+            let Some(index) = main.slots.get(slot) else {
+                continue;
+            };
+            let loose = &mut pool.components[*number];
+            loose.count = loose.count.saturating_sub(1);
+            for (record, count) in &loose.needs {
+                if let Some(stored) = pool.stock.get_mut(record) {
+                    *stored = stored.saturating_sub(*count);
+                }
+            }
+            let component = loose.component.clone();
+            let item = &mut pool.items[*index].item;
+            item.stats = self.with_component(*index, *number);
+            item.inserted = component.stats;
+            item.saved.component = component.name.clone();
+            item.component = Some(component.name);
+        }
+        // The points stay where the main set put them.
+        let mut wearer = Wearer {
+            points: None,
+            ..self.wearer
+        };
+        if let (Some(now), Some(then)) = (&self.wearer.points, &main.points) {
+            for n in 0..3 {
+                wearer.attributes.flat[n] += (then.spent[n] as f32 - now.spent[n] as f32) * now.step[n];
+            }
+        }
+        let second = Problem {
+            pool: &pool,
+            mode,
+            hands: Hands::of(weapons, &pool),
+            locked: Slot::ALL
+                .iter()
+                .copied()
+                .filter(|slot| !HANDS.contains(slot))
+                .collect(),
+            wearer,
+            ..self.clone()
+        };
+        SecondSet {
+            before: second.evaluate_current(),
+            solution: second.solve_from(None, &in_main_hands),
+        }
+    }
+
+    /// Searches the best set, starting from `start` when there is one;
+    /// the items `excluded` are not there to choose from.
+    fn solve_from(&self, start: Option<&Solution>, excluded: &[usize]) -> Solution {
         // Each thing that comes out of the material storage fits it on its
         // own. When the chosen ones do not fit together, one is left out and
         // the search starts again.
         let mut without = Without {
+            items: excluded.to_vec(),
             tight: self.tight(),
             ..Without::default()
         };
@@ -741,7 +836,7 @@ impl<'a> Problem<'a> {
                 Some(Short::Item(index)) => without.items.push(index),
                 Some(Short::Component(number)) => without.components.push(number),
                 None => {
-                    if !without.items.is_empty() || !without.components.is_empty() {
+                    if without.items.len() > excluded.len() || !without.components.is_empty() {
                         solution.proven_optimal = false;
                         solution.materials_short = true;
                     }

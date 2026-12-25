@@ -31,6 +31,8 @@ fn options(character: &str) -> Options {
         locked: Vec::new(),
         replace_components: false,
         respec: false,
+        second_set: None,
+        second_weapons: None,
         time_limit: Duration::from_secs(10),
     }
 }
@@ -525,4 +527,81 @@ fn the_tank_mode_shows_in_the_report() {
     // The other modes do not show the line.
     let text = report::run(&paths, &options("hero")).unwrap();
     assert!(!text.contains("Toughness score"), "{text}");
+}
+
+/// A hero with a sword in hand and an old shield in the second weapon set;
+/// a tower shield lies in the shared stash.
+fn second_set_installation(name: &str) -> GamePaths {
+    let mut g = game(name);
+    let sword = g.gear(
+        "sword",
+        "WeaponMelee_Sword",
+        "Sword",
+        &[("offensiveFireModifier", num(20.0))],
+    );
+    let old_shield = g.gear(
+        "oldshield",
+        "WeaponArmor_Shield",
+        "Old Shield",
+        &[("defensiveBlock", num(500.0))],
+    );
+    let tower_shield = g.gear(
+        "towershield",
+        "WeaponArmor_Shield",
+        "Tower Shield",
+        &[("defensiveBlock", num(2000.0))],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.weapons[0][0] = item(&sword);
+    hero.weapons[1][1] = item(&old_shield);
+    hero.write(&g.save_dir());
+    common::write_shared_stash(&g.save_dir(), &[vec![item(&tower_shield)]]);
+    GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    }
+}
+
+#[test]
+fn the_second_weapon_set_gets_its_own_part_of_the_report() {
+    let paths = second_set_installation("report-second-set");
+    // Without the option the second set is not mentioned.
+    let text = report::run(&paths, &options("hero")).unwrap();
+    assert!(!text.contains("Second weapon set"), "{text}");
+    assert!(text.contains("keep  Sword"), "{text}");
+
+    let text = report::run(
+        &paths,
+        &Options {
+            second_set: Some(Mode::Tank),
+            ..options("hero")
+        },
+    )
+    .unwrap();
+    println!("{text}");
+    let (main, second) = text
+        .split_once("Second weapon set: resistances first, toughness second, damage third\n")
+        .unwrap_or_else(|| panic!("no part for the second set:\n{text}"));
+    // The main set is as without the option.
+    assert!(main.contains("keep  Sword"), "{text}");
+    let line = |start: &str| {
+        second
+            .lines()
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("no line starting with {start}"))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(line("mainhand"), "mainhand - empty");
+    assert_eq!(
+        line("offhand"),
+        "offhand swap Tower Shield (instead of Old Shield) shared stash tab 1, column 1 row 1"
+    );
+    assert_eq!(line("Toughness score"), "Toughness score: 5 before, 20 after");
+    assert_eq!(
+        line("With the second set"),
+        "With the second set in hand, resistance points missing to cap: 160 before, 160 after"
+    );
 }

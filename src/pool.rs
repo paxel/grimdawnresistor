@@ -15,8 +15,9 @@ use crate::{Error, Result};
 pub enum Location {
     /// Worn by the chosen character.
     Equipped(Slot),
-    /// In the weapon set the chosen character does not hold right now.
-    WeaponSwap,
+    /// In that hand of the weapon set the chosen character does not hold
+    /// right now.
+    WeaponSwap(Slot),
     /// In an inventory bag; bag 1 is the main bag.
     Bag {
         owner: String,
@@ -59,7 +60,7 @@ impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Location::Equipped(slot) => write!(f, "equipped ({slot})"),
-            Location::WeaponSwap => write!(f, "second weapon set"),
+            Location::WeaponSwap(_) => write!(f, "second weapon set"),
             Location::Bag { owner, bag, x, y } => {
                 write!(f, "{owner}, bag {bag}, column {} row {}", x + 1, y + 1)
             }
@@ -159,7 +160,7 @@ impl Pool {
                 let location = if index == active {
                     Location::Equipped(slot)
                 } else {
-                    Location::WeaponSwap
+                    Location::WeaponSwap(slot)
                 };
                 pool.add(data, saved, location)?;
             }

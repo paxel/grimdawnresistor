@@ -7,7 +7,7 @@ use crate::character::Character;
 use crate::damage::DamageGoal;
 use crate::game::GameData;
 use crate::item::{ATTRIBUTE_NAMES, Points, Slot};
-use crate::optimize::{Evaluation, Hands, Mode, Problem, Solution, WeaponSetup, Wearer};
+use crate::optimize::{Evaluation, Hands, Mode, Problem, SecondSet, Solution, WeaponSetup, Wearer};
 use crate::paths::GamePaths;
 use crate::pool::Pool;
 use crate::recipes::Recipes;
@@ -38,6 +38,11 @@ pub struct Options {
     pub replace_components: bool,
     /// Whether attribute points may be moved to make a set wearable.
     pub respec: bool,
+    /// The mode by which the hands of the second weapon set are chosen;
+    /// `None` leaves that set alone.
+    pub second_set: Option<Mode>,
+    /// The weapon setup of the second set; `None` keeps the one it holds.
+    pub second_weapons: Option<WeaponSetup>,
     pub time_limit: Duration,
 }
 
@@ -112,7 +117,7 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
                 let mut points = data.attribute_points(&hero)?;
                 // The other weapon set must stay wearable.
                 for entry in &pool.items {
-                    if entry.location == crate::pool::Location::WeaponSwap {
+                    if matches!(entry.location, crate::pool::Location::WeaponSwap(_)) {
                         let asked = &entry.item.requirements.attributes;
                         points.floor = [0, 1, 2].map(|n| points.floor[n].max(asked[n]));
                     }
@@ -130,7 +135,10 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
     };
     let before = problem.evaluate_current();
     let solution = problem.solve();
-    Ok(render(
+    let second = options
+        .second_set
+        .map(|mode| problem.second_set(&solution, mode, options.second_weapons));
+    let mut text = render(
         &hero,
         options,
         &pool,
@@ -138,7 +146,11 @@ pub fn run(paths: &GamePaths, options: &Options) -> Result<String> {
         problem.wearer.points,
         &before,
         &solution,
-    ))
+    );
+    if let (Some(second), Some(mode)) = (&second, options.second_set) {
+        text.push_str(&second_report(options, mode, &pool, second));
+    }
+    Ok(text)
 }
 
 /// A table with left-aligned columns, two spaces apart.
@@ -185,11 +197,7 @@ fn render(
     solution: &Solution,
 ) -> String {
     let mut out = String::new();
-    let mode = match options.mode {
-        Mode::Damage => "resistances first, damage second, skills third",
-        Mode::Skills => "resistances first, skills second, damage third",
-        Mode::Tank => "resistances first, toughness second, damage third",
-    };
+    let mode = mode_text(options.mode);
     out.push_str(&format!(
         "{}, level {}: {mode}; difficulty {}\n",
         hero.name,
@@ -218,71 +226,10 @@ fn render(
             Some((*slot, index))
         })
         .collect();
-    let name = |index: &usize| pool.items[*index].item.name.clone();
-    let mut rows = vec![vec![
-        "Slot".to_string(),
-        "Do".to_string(),
-        "Item".to_string(),
-        "Where".to_string(),
-    ]];
-    let mut swaps = 0;
-    let mut crafts = 0;
-    for slot in Slot::ALL {
-        let locked = if options.locked.contains(&slot) {
-            " (locked)"
-        } else {
-            ""
-        };
-        let (action, item, place) = match (now.get(&slot), solution.slots.get(&slot)) {
-            (None, None) => ("-".to_string(), "empty".to_string(), String::new()),
-            (Some(old), Some(new)) if old == new => (format!("keep{locked}"), name(new), String::new()),
-            (Some(old), None) => ("take off".to_string(), name(old), String::new()),
-            (old, Some(new)) => {
-                let instead = match old {
-                    Some(old) => format!("{} (instead of {})", name(new), name(old)),
-                    None => name(new),
-                };
-                let place = &pool.items[*new].location;
-                let action = if matches!(place, crate::pool::Location::Craft { .. }) {
-                    crafts += 1;
-                    "craft"
-                } else {
-                    "swap"
-                };
-                (action.to_string(), instead, place.to_string())
-            }
-        };
-        if action == "swap" || action == "craft" || action == "take off" {
-            swaps += 1;
-        }
-        rows.push(vec![slot.to_string(), action, item, place]);
-    }
+    let (rows, swaps, crafts) = slot_rows(pool, &now, solution, &Slot::ALL, &options.locked);
     out.push('\n');
     out.push_str(&table(&rows));
-
-    if !solution.components.is_empty() {
-        out.push_str("\nComponents to insert:\n");
-        let rows: Vec<Vec<String>> = solution
-            .components
-            .iter()
-            .map(|(slot, component)| {
-                let loose = &pool.components[*component];
-                let old = solution
-                    .slots
-                    .get(slot)
-                    .and_then(|index| pool.items[*index].item.component.as_deref());
-                vec![
-                    format!("  {slot}"),
-                    match old {
-                        Some(old) => format!("{} (replaces {old})", loose.component.name),
-                        None => loose.component.name.clone(),
-                    },
-                    loose.location.to_string(),
-                ]
-            })
-            .collect();
-        out.push_str(&table(&rows));
-    }
+    out.push_str(&component_rows(pool, solution, &Slot::ALL));
 
     if let Some(now) = points {
         out.push('\n');
@@ -332,13 +279,7 @@ fn render(
         ]);
     }
     out.push_str(&table(&rows));
-    let target = if let Some(target) = options.resist.target {
-        format!("the target of {}", number(target))
-    } else if options.resist.overcap > 0.0 {
-        format!("cap plus {}", number(options.resist.overcap))
-    } else {
-        "cap".to_string()
-    };
+    let target = limit_text(options);
     out.push_str(&format!(
         "\nResistance points missing to {target}: {} before, {} after\n",
         number(before.missing),
@@ -379,6 +320,148 @@ fn render(
     } else {
         out.push_str(&format!(
             "Not proven optimal: the search hit the time limit of {} seconds; this is the best set found so far.\n",
+            options.time_limit.as_secs()
+        ));
+    }
+    out
+}
+
+/// What the resistances count up to, in words.
+fn limit_text(options: &Options) -> String {
+    if let Some(target) = options.resist.target {
+        format!("the target of {}", number(target))
+    } else if options.resist.overcap > 0.0 {
+        format!("cap plus {}", number(options.resist.overcap))
+    } else {
+        "cap".to_string()
+    }
+}
+
+fn mode_text(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Damage => "resistances first, damage second, skills third",
+        Mode::Skills => "resistances first, skills second, damage third",
+        Mode::Tank => "resistances first, toughness second, damage third",
+    }
+}
+
+/// The rows that say what to do in each of `slots`, with the number of
+/// items to move and of items to craft among them.
+fn slot_rows(
+    pool: &Pool,
+    now: &BTreeMap<Slot, usize>,
+    solution: &Solution,
+    slots: &[Slot],
+    locked: &[Slot],
+) -> (Vec<Vec<String>>, usize, usize) {
+    let name = |index: &usize| pool.items[*index].item.name.clone();
+    let mut rows = vec![vec![
+        "Slot".to_string(),
+        "Do".to_string(),
+        "Item".to_string(),
+        "Where".to_string(),
+    ]];
+    let mut swaps = 0;
+    let mut crafts = 0;
+    for slot in slots {
+        let locked = if locked.contains(slot) { " (locked)" } else { "" };
+        let (action, item, place) = match (now.get(slot), solution.slots.get(slot)) {
+            (None, None) => ("-".to_string(), "empty".to_string(), String::new()),
+            (Some(old), Some(new)) if old == new => (format!("keep{locked}"), name(new), String::new()),
+            (Some(old), None) => ("take off".to_string(), name(old), String::new()),
+            (old, Some(new)) => {
+                let instead = match old {
+                    Some(old) => format!("{} (instead of {})", name(new), name(old)),
+                    None => name(new),
+                };
+                let place = &pool.items[*new].location;
+                let action = if matches!(place, crate::pool::Location::Craft { .. }) {
+                    crafts += 1;
+                    "craft"
+                } else {
+                    "swap"
+                };
+                (action.to_string(), instead, place.to_string())
+            }
+        };
+        if action == "swap" || action == "craft" || action == "take off" {
+            swaps += 1;
+        }
+        rows.push(vec![slot.to_string(), action, item, place]);
+    }
+    (rows, swaps, crafts)
+}
+
+/// The list of components to insert into the items in `slots`, empty when
+/// there is none.
+fn component_rows(pool: &Pool, solution: &Solution, slots: &[Slot]) -> String {
+    let rows: Vec<Vec<String>> = solution
+        .components
+        .iter()
+        .filter(|(slot, _)| slots.contains(slot))
+        .map(|(slot, component)| {
+            let loose = &pool.components[*component];
+            let old = solution
+                .slots
+                .get(slot)
+                .and_then(|index| pool.items[*index].item.component.as_deref());
+            vec![
+                format!("  {slot}"),
+                match old {
+                    Some(old) => format!("{} (replaces {old})", loose.component.name),
+                    None => loose.component.name.clone(),
+                },
+                loose.location.to_string(),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        String::new()
+    } else {
+        format!("\nComponents to insert:\n{}", table(&rows))
+    }
+}
+
+/// What to put into the hands of the weapon set that is not in use.
+fn second_report(options: &Options, mode: Mode, pool: &Pool, second: &SecondSet) -> String {
+    let target = limit_text(options);
+    const HANDS: [Slot; 2] = [Slot::MainHand, Slot::OffHand];
+    let now: BTreeMap<Slot, usize> = pool
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| match entry.location {
+            crate::pool::Location::WeaponSwap(slot) => Some((slot, index)),
+            _ => None,
+        })
+        .collect();
+    let solution = &second.solution;
+    let (rows, _, _) = slot_rows(pool, &now, solution, &HANDS, &[]);
+    let mut out = format!("\nSecond weapon set: {}\n\n", mode_text(mode));
+    out.push_str(&table(&rows));
+    out.push_str(&component_rows(pool, solution, &HANDS));
+    out.push_str(&format!(
+        "\nWith the second set in hand, resistance points missing to {target}: {} before, {} after\n",
+        number(second.before.missing),
+        number(solution.evaluation.missing)
+    ));
+    let (label, before, after) = match mode {
+        Mode::Damage => ("Damage", second.before.damage, solution.evaluation.damage),
+        Mode::Skills => ("Skill", second.before.skills, solution.evaluation.skills),
+        Mode::Tank => (
+            "Toughness",
+            second.before.toughness,
+            solution.evaluation.toughness,
+        ),
+    };
+    out.push_str(&format!(
+        "{label} score: {} before, {} after\n",
+        number(before),
+        number(after)
+    ));
+    if !solution.proven_optimal {
+        out.push_str(&format!(
+            "Not proven optimal: the search for the second set hit the time limit of {} seconds.\n",
             options.time_limit.as_secs()
         ));
     }

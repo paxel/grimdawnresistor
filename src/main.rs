@@ -61,6 +61,15 @@ struct Cli {
     #[arg(long)]
     weapons: Option<String>,
 
+    /// Also propose the hands of the weapon set that is not in use, chosen by this mode:
+    /// damage, skills or tank
+    #[arg(long, value_name = "MODE")]
+    second_set: Option<String>,
+
+    /// Weapon setup of the second set: shield, offhand, two-hand or dual; default: what it holds
+    #[arg(long, value_name = "SETUP")]
+    second_weapons: Option<String>,
+
     /// Slots that keep their item, e.g. ring1,relic
     #[arg(long)]
     lock: Option<String>,
@@ -130,6 +139,11 @@ fn run(cli: &Cli) -> Result<String> {
     if let Some(list) = &cli.resistances {
         resist.resistances = parse_list(list)?;
     }
+    if cli.second_weapons.is_some() && cli.second_set.is_none() {
+        return Err(Error::Input(
+            "--second-weapons needs --second-set with the mode for the second weapon set".to_string(),
+        ));
+    }
     let options = Options {
         character,
         mode: Mode::parse(&cli.mode)?,
@@ -145,6 +159,12 @@ fn run(cli: &Cli) -> Result<String> {
             .unwrap_or_default(),
         replace_components: cli.replace_components,
         respec: cli.respec,
+        second_set: cli.second_set.as_deref().map(Mode::parse).transpose()?,
+        second_weapons: cli
+            .second_weapons
+            .as_deref()
+            .map(WeaponSetup::parse)
+            .transpose()?,
         time_limit: Duration::from_secs(cli.time_limit),
     };
     report::run(&paths, &options)
