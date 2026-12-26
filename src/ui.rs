@@ -64,7 +64,7 @@ pub fn run(given: PathSettings) -> Result<(), String> {
 }
 
 /// Takes in what happened in the background, beeps when auto mode found
-/// a new outfit, and asks to be called again.
+/// a better outfit, and asks to be called again.
 pub fn tick(session: &mut Session, ctx: &egui::Context) {
     session.poll();
     if session.take_beep() {

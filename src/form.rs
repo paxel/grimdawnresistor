@@ -65,7 +65,7 @@ pub struct Form {
     /// Threads the search uses; empty takes half the cores.
     pub threads: String,
     /// Front ends only: search by itself when the savegames change, and
-    /// beep when that brings a new outfit.
+    /// beep when that brings a better outfit.
     pub auto: bool,
     /// Items that must not be chosen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -400,7 +400,7 @@ pub const FIELDS: [Field; 20] = [
     Field {
         id: FieldId::Auto,
         label: "Auto mode",
-        hint: "search when the savegames change, and beep at a new outfit",
+        hint: "search when the savegames change, and beep at a better outfit",
         kind: Kind::Flag,
     },
     Field {

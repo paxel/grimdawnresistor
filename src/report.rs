@@ -8,7 +8,9 @@ use crate::character::Character;
 use crate::damage::DamageGoal;
 use crate::game::GameData;
 use crate::item::{ATTRIBUTE_NAMES, Points, Rarity, Slot};
-use crate::optimize::{Evaluation, Hands, Mode, Problem, SecondSet, Solution, WeaponSetup, Wearer};
+use crate::optimize::{
+    Evaluation, Hands, Mode, Problem, Score, SecondSet, Solution, WeaponSetup, Wearer, better,
+};
 use crate::paths::GamePaths;
 use crate::pool::{Mules, Pool};
 use crate::recipes::Recipes;
@@ -225,6 +227,8 @@ pub struct Proposal {
     pub proven: bool,
     /// True when the search was stopped from outside.
     pub stopped: bool,
+    /// The scores of the main set by goal, then those of the second set.
+    pub scores: Vec<Score>,
 }
 
 impl Part {
@@ -324,6 +328,20 @@ impl Proposal {
     pub fn same_outfit(&self, other: &Proposal) -> bool {
         let second = |proposal: &Proposal| proposal.second.as_ref().map(Part::outfit);
         self.main.outfit() == other.main.outfit() && second(self) == second(other)
+    }
+
+    /// True when the sets are better than sets with the scores `other`:
+    /// the main set first, then the second one.
+    pub fn better_than(&self, other: &[Score]) -> bool {
+        for (mine, theirs) in self.scores.iter().zip(other) {
+            if better(*mine, *theirs) {
+                return true;
+            }
+            if better(*theirs, *mine) {
+                return false;
+            }
+        }
+        false
     }
 
     /// The report as the command line prints it.
@@ -464,6 +482,14 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         &solution,
     );
     let proven = solution.proven_optimal && second.as_ref().is_none_or(|s| s.solution.proven_optimal);
+    let mut scores = vec![problem.ordered(&solution.evaluation)];
+    if let (Some(second), Some(mode)) = (&second, options.second_set) {
+        let by_mode = Problem {
+            mode,
+            ..problem.clone()
+        };
+        scores.push(by_mode.ordered(&second.solution.evaluation));
+    }
     let second = match (&second, options.second_set) {
         (Some(second), Some(mode)) => Some(second_report(options, mode, stopped, &pool, second)),
         _ => None,
@@ -473,6 +499,7 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         second,
         proven,
         stopped,
+        scores,
     })
 }
 

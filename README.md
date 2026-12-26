@@ -220,9 +220,10 @@ line prints.
 - **Changed savegames**: when the game writes the savegames after a search, the front end says
   so; the search is run again when asked.
 - **Auto mode**: with this switch of the form on, a change of the savegames starts a search by
-  itself, and a beep sounds when that search proposes a new outfit. The beep is played with
-  `pw-play`, `paplay` or `aplay`, whichever is there; the terminal front end rings the terminal
-  bell as well.
+  itself, and a beep sounds when that search proposes an outfit that is better than every
+  proposal before it. Another set of the same worth, as a search without proof may give from
+  run to run, is shown without a beep. The beep is played with `pw-play`, `paplay` or `aplay`,
+  whichever is there; the terminal front end rings the terminal bell as well.
 
 The form of each character is remembered in `characters.toml` next to the configuration file
 (`~/.config/gdr/characters.toml` on Linux), ruled-out items included. The game and save folder

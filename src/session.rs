@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut};
 use crate::item::Slot;
+use crate::optimize::Score;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::report::{self, Proposal};
 use crate::save::ItemKey;
@@ -63,8 +64,13 @@ pub struct Session {
     opened_at: Option<SystemTime>,
     /// True while the running search was started by auto mode.
     auto_search: bool,
-    /// True when auto mode found a new outfit and nobody has beeped yet.
+    /// True when auto mode found a better outfit and nobody has beeped yet.
     beep: bool,
+    /// The form the running or last search was started with, auto mode aside.
+    searched: Form,
+    /// What a search of auto mode has to beat to beep: the scores of the
+    /// best proposal so far, and the form they were searched with.
+    mark: Option<(Form, Vec<Score>)>,
     last_check: Instant,
 }
 
@@ -107,6 +113,8 @@ impl Session {
             opened_at: None,
             auto_search: false,
             beep: false,
+            searched: Form::default(),
+            mark: None,
             last_check: Instant::now(),
         };
         let stored = match session.env.config_file().map(|file| PathSettings::load(&file)) {
@@ -241,7 +249,7 @@ impl Session {
         }
     }
 
-    /// True once, when auto mode has found a new outfit: the front end
+    /// True once, when auto mode has found a better outfit: the front end
     /// that asks makes the sound.
     pub fn take_beep(&mut self) -> bool {
         std::mem::take(&mut self.beep)
@@ -284,6 +292,10 @@ impl Session {
             }
         };
         self.remember();
+        self.searched = Form {
+            auto: false,
+            ..self.form.clone()
+        };
         self.searched_at = paths.saves_changed_at();
         self.saves_changed = false;
         let stop = Arc::new(AtomicBool::new(false));
@@ -338,14 +350,7 @@ impl Session {
             self.job = None;
             let automatic = std::mem::take(&mut self.auto_search);
             match result {
-                Ok(proposal) => {
-                    // A new outfit: something to change, and not what was shown already.
-                    let shown = self.proposal.as_ref();
-                    let new =
-                        proposal.changes() > 0 && !shown.is_some_and(|shown| shown.same_outfit(&proposal));
-                    self.beep = automatic && new;
-                    self.proposal = Some(proposal);
-                }
+                Ok(proposal) => self.show(proposal, automatic),
                 Err(error) => self.message = Some(error.to_string()),
             }
             changed = true;
@@ -354,6 +359,28 @@ impl Session {
             changed |= self.check_saves();
         }
         changed
+    }
+
+    /// Takes the proposal of a finished search in; `automatic` says that
+    /// auto mode started that search.
+    pub fn show(&mut self, proposal: Proposal, automatic: bool) {
+        // The scores to beat hold for the form they were searched with.
+        let mark = self.mark.take().filter(|(form, _)| *form == self.searched);
+        let better = mark.as_ref().is_none_or(|(_, best)| proposal.better_than(best));
+        // A better outfit: something to change, not what was shown
+        // already, and better than every proposal before it. A search that
+        // ends unproven gives another set of the same worth, or a worse
+        // one, from run to run; that is no news.
+        let shown = self.proposal.as_ref();
+        let new = proposal.changes() > 0 && !shown.is_some_and(|shown| shown.same_outfit(&proposal));
+        self.beep = automatic && new && better;
+        // A proven proposal is the best there is now, also when it is
+        // worse than one before: something was sold or put away.
+        self.mark = Some(match mark {
+            Some(mark) if !better && !proposal.proven => mark,
+            _ => (self.searched.clone(), proposal.scores.clone()),
+        });
+        self.proposal = Some(proposal);
     }
 
     /// Looks whether the savegames were written since the last search read

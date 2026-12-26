@@ -694,7 +694,7 @@ impl<'a> Problem<'a> {
     }
 
     /// The scores of a set by goal, the first goal of the mode first.
-    fn ordered(&self, evaluation: &Evaluation) -> Score {
+    pub fn ordered(&self, evaluation: &Evaluation) -> Score {
         self.order(
             evaluation.capped as f32,
             evaluation.counted,
@@ -1878,10 +1878,10 @@ fn key(candidate: &Candidate) -> f32 {
 }
 
 /// The scores of a set by goal, the first goal first, all to be maximised.
-type Score = [f32; 4];
+pub type Score = [f32; 4];
 
 /// True when the scores `a` are better than `b`: first goal first.
-fn better(a: Score, b: Score) -> bool {
+pub fn better(a: Score, b: Score) -> bool {
     for n in 0..a.len() {
         if a[n] > b[n] + EPSILON {
             return true;

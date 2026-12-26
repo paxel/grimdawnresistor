@@ -400,4 +400,71 @@ fn auto_mode_beeps_at_a_better_item_and_not_at_useless_loot() {
     finish(&mut session);
     assert_eq!(head(&session), "swap Great Helm (instead of Old Helm)");
     assert!(session.take_beep());
+
+    // The better item is gone again: another outfit, proven and worse. No beep.
+    write_shared_stash(&save_dir, &[vec![helm("firehelm"), helm("warmhelm").at(3, 0)]]);
+    touch_saves(&save_dir, 240);
+    assert!(session.check_saves());
+    finish(&mut session);
+    assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
+    assert!(!session.take_beep());
+
+    // It comes back: better than the proven best of now, and a beep.
+    write_shared_stash(
+        &save_dir,
+        &[vec![
+            helm("firehelm"),
+            helm("warmhelm").at(3, 0),
+            helm("greathelm").at(6, 0),
+        ]],
+    );
+    touch_saves(&save_dir, 300);
+    assert!(session.check_saves());
+    finish(&mut session);
+    assert!(session.take_beep());
+}
+
+/// A proposal without proof that puts `component` into the head, with the
+/// scores `scores`.
+fn unproven(component: &str, scores: [f32; 4]) -> grimdawnresistor::report::Proposal {
+    use grimdawnresistor::report::{Part, Proposal};
+    Proposal {
+        main: Part {
+            header: String::new(),
+            rows: Vec::new(),
+            details: String::new(),
+            changes: 1,
+            components: vec![(Slot::Head, component.to_string())],
+            tasks: Vec::new(),
+        },
+        second: None,
+        proven: false,
+        stopped: false,
+        scores: vec![scores],
+    }
+}
+
+#[test]
+fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
+    let (folders, env) = machine("session-no-better");
+    let mut session = Session::start(env, folders);
+    // The first proposal of auto mode asks for a change: a beep.
+    session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0]), true);
+    assert!(session.take_beep());
+    // Another outfit of the same worth: no beep.
+    session.show(unproven("Quartz", [5.0, 380.0, 100.0, 0.0]), true);
+    assert!(!session.take_beep());
+    // A worse one, and then one as good as the best before: no beep.
+    session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0]), true);
+    assert!(!session.take_beep());
+    session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0]), true);
+    assert!(!session.take_beep());
+    // More damage with the same resistances: a beep.
+    session.show(unproven("Ruby", [5.0, 380.0, 101.0, 0.0]), true);
+    assert!(session.take_beep());
+    // A search by hand never beeps, and auto mode has to beat what it showed.
+    session.show(unproven("Opal", [6.0, 300.0, 50.0, 0.0]), false);
+    assert!(!session.take_beep());
+    session.show(unproven("Ruby", [5.0, 380.0, 101.0, 0.0]), true);
+    assert!(!session.take_beep());
 }

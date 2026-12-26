@@ -162,7 +162,7 @@ impl Tui {
     }
 
     /// Takes in what happened in the background. True when auto mode found
-    /// a new outfit: time to beep.
+    /// a better outfit: time to beep.
     pub fn tick(&mut self) -> bool {
         self.session.poll();
         let rows = self.rows().len();
