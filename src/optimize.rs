@@ -420,6 +420,11 @@ const WORN: f64 = 1e-4;
 const TIE: f64 = 0.005;
 type Row = Vec<(microlp::Variable, f64)>;
 
+/// A lock, also after a thread died holding it.
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The program of the resistances and what its rows are made of.
 struct Drawn<'g> {
     program: microlp::Problem,
@@ -477,6 +482,34 @@ impl Reach<'_> {
             }
         }
         !matches!(program.solve(), Err(microlp::Error::Infeasible))
+    }
+
+    /// The branches that are still open, in their order, told apart on
+    /// `threads` threads.
+    fn sifted(&self, tasks: Vec<Vec<Option<usize>>>, threads: usize) -> Vec<Vec<Option<usize>>> {
+        let next = AtomicUsize::new(0);
+        let shut: Vec<AtomicBool> = tasks.iter().map(|_| AtomicBool::new(false)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads.clamp(1, tasks.len().max(1)) {
+                scope.spawn(|| {
+                    loop {
+                        let number = next.fetch_add(1, Ordering::Relaxed);
+                        let (Some(prefix), Some(shut)) = (tasks.get(number), shut.get(number)) else {
+                            break;
+                        };
+                        if !self.open(prefix) {
+                            shut.store(true, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+        });
+        tasks
+            .into_iter()
+            .zip(shut)
+            .filter(|(_, shut)| !shut.load(Ordering::Relaxed))
+            .map(|(task, _)| task)
+            .collect()
     }
 }
 
@@ -1734,8 +1767,23 @@ impl Problem<'_> {
         use microlp::{ComparisonOp, Problem as Program, Variable};
         // How long the solver runs before it is asked again.
         const STRETCH: Duration = Duration::from_millis(250);
+        // How many programs are solved side by side.
+        const BATCH: usize = 4;
         // A program, what it can reach at most, and the items that have their row.
         type Open = (Program, f64, Vec<(usize, usize)>);
+        // What came of a program.
+        enum Solved {
+            /// No set that beats the best one.
+            Nothing,
+            /// Out of time, stopped or failed.
+            Late,
+            /// The rating does not confirm the solver's count.
+            Wrong,
+            /// A set the character can wear, and its count.
+            Set(Found, f64),
+            /// Programs to solve in its place.
+            More(Vec<Open>),
+        }
 
         let started = Instant::now();
         let Drawn {
@@ -1758,24 +1806,15 @@ impl Problem<'_> {
         options.time_limit = Some(STRETCH);
         // Far below what a worn item adds, so that none of them is missed.
         options.tolerances.prune_epsilon = 1e-11;
-        loop {
-            let reached = best.as_ref().map_or(f64::NEG_INFINITY, |(_, own)| *own);
-            open.retain(|(_, bound, _)| *bound > reached + TIE);
-            let Some(next) = (0..open.len()).max_by(|a, b| open[*a].1.total_cmp(&open[*b].1)) else {
-                return best.map(|(found, _)| found);
-            };
-            let (mut program, _, mut rowed) = open.swap_remove(next);
-            let unproven = |best: Option<(Found, f64)>| {
-                best.map(|(found, _)| Found {
-                    timed_out: true,
-                    ..found
-                })
-            };
-            // In short stretches, to see a stop and the end of the time.
-            let over =
-                || started.elapsed() >= limit || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+        // In short stretches, to see a stop and the end of the time.
+        let over =
+            || started.elapsed() >= limit || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+        // Solves one program. `settled` says that a program before it in
+        // the order has a set that this one cannot beat any more.
+        let solve = |open: Open, reached: f64, settled: &dyn Fn() -> bool| -> Solved {
+            let (mut program, _, mut rowed) = open;
             if over() {
-                return unproven(best);
+                return Solved::Late;
             }
             let mut outcome = program.solve_with(options.clone());
             // The solution, or `Some(None)` when nothing fits this program.
@@ -1783,6 +1822,7 @@ impl Problem<'_> {
                 match outcome {
                     Ok(solved) if solved.is_optimal() => break solved.into_solution().ok().map(Some),
                     Ok(_) if over() => break None,
+                    Ok(_) if settled() => return Solved::Nothing,
                     Ok(solved) => outcome = solved.resume(),
                     Err(microlp::Error::Infeasible) => break Some(None),
                     Err(_) => break None,
@@ -1790,12 +1830,12 @@ impl Problem<'_> {
             };
             let solution = match solution {
                 Some(Some(solution)) => solution,
-                Some(None) => continue,
-                None => return unproven(best),
+                Some(None) => return Solved::Nothing,
+                None => return Solved::Late,
             };
             let objective = solution.objective();
             if objective <= reached + TIE {
-                continue;
+                return Solved::Nothing;
             }
             let taken: Vec<&(Variable, Slot, &Candidate)> = picks
                 .iter()
@@ -1831,10 +1871,9 @@ impl Problem<'_> {
                 // The solver's own count has to be what the rating says.
                 let own = f64::from(score[0]) * CAPPED + f64::from(score[1]);
                 if (objective - own).abs() >= TIE {
-                    return None;
+                    return Solved::Wrong;
                 }
-                best = Some((found, own));
-                continue;
+                return Solved::Set(found, own);
             }
             // An item of the set that asks most of an attribute and has no row yet.
             let (_, needs) = self.attributes_of(&chosen, &socketed);
@@ -1856,8 +1895,7 @@ impl Problem<'_> {
                     })
                     .collect();
                 program.add_constraint(&row[..], ComparisonOp::Le, taken.len() as f64 - 1.0);
-                open.push((program, objective, rowed));
-                continue;
+                return Solved::More(vec![(program, objective, rowed)]);
             };
             let variants: Row = picks
                 .iter()
@@ -1866,7 +1904,7 @@ impl Problem<'_> {
                 .collect();
             let mut out = program.clone();
             out.add_constraint(&variants[..], ComparisonOp::Le, 0.0);
-            open.push((out, objective, rowed.clone()));
+            let out = (out, objective, rowed.clone());
             program.add_constraint(&variants[..], ComparisonOp::Ge, 1.0);
             // The attribute is flat × (100 + percent) / 100. With both
             // between their bounds, it is at most what these two rows say.
@@ -1902,7 +1940,84 @@ impl Problem<'_> {
                 );
             }
             rowed.push((index, n));
-            open.push((program, objective, rowed));
+            Solved::More(vec![out, (program, objective, rowed)])
+        };
+        let unproven = |best: Option<(Found, f64)>| {
+            best.map(|(found, _)| Found {
+                timed_out: true,
+                ..found
+            })
+        };
+        loop {
+            let reached = best.as_ref().map_or(f64::NEG_INFINITY, |(_, own)| *own);
+            open.retain(|(_, bound, _)| *bound > reached + TIE);
+            if open.is_empty() {
+                return best.map(|(found, _)| found);
+            }
+            // The most promising programs, side by side on the threads.
+            // Their number does not depend on the threads, and what comes
+            // of them is taken in their order: the answer is the same
+            // whichever of them is done first.
+            open.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let batch: Vec<Open> = open.drain(..BATCH.min(open.len())).collect();
+            let bounds: Vec<f64> = batch.iter().map(|(_, bound, _)| *bound).collect();
+            let count = batch.len();
+            let waiting: Mutex<Vec<Option<Open>>> = Mutex::new(batch.into_iter().map(Some).collect());
+            // Per program of the batch, the count of the set it found.
+            let sets: Mutex<Vec<Option<f64>>> = Mutex::new(vec![None; count]);
+            let done: Mutex<Vec<Option<Solved>>> = Mutex::new((0..count).map(|_| None).collect());
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..self.threads.clamp(1, count) {
+                    scope.spawn(|| {
+                        loop {
+                            let number = next.fetch_add(1, Ordering::Relaxed);
+                            let taken = locked(&waiting).get_mut(number).and_then(Option::take);
+                            let Some(open) = taken else {
+                                break;
+                            };
+                            let settled = || {
+                                locked(&sets)[..number]
+                                    .iter()
+                                    .flatten()
+                                    .any(|own| own + TIE >= bounds[number])
+                            };
+                            let solved = if settled() {
+                                Solved::Nothing
+                            } else {
+                                solve(open, reached, &settled)
+                            };
+                            if let Solved::Set(_, own) = &solved {
+                                locked(&sets)[number] = Some(*own);
+                            }
+                            locked(&done)[number] = Some(solved);
+                        }
+                    });
+                }
+            });
+            let solved: Vec<Solved> = done
+                .into_inner()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .into_iter()
+                .map(|solved| solved.unwrap_or(Solved::Late))
+                .collect();
+            let mut late = false;
+            for solved in solved {
+                match solved {
+                    Solved::Nothing => {}
+                    Solved::Late => late = true,
+                    Solved::Wrong => return None,
+                    Solved::Set(found, own) => {
+                        if best.as_ref().is_none_or(|(_, reached)| own > reached + TIE) {
+                            best = Some((found, own));
+                        }
+                    }
+                    Solved::More(programs) => open.extend(programs),
+                }
+            }
+            if late {
+                return unproven(best);
+            }
         }
     }
 
@@ -2444,7 +2559,7 @@ impl Shared {
 
 /// How many slots deep a search is cut into branches for its threads.
 const SPLIT: usize = 2;
-/// How many slots deep when the branches that cannot reach the proven
+/// How many slots deep the branches that cannot reach the proven
 /// resistances are left out: each slot more leaves out more of them.
 const SIFTED: usize = 3;
 
@@ -2921,7 +3036,7 @@ impl<'a> Search<'a> {
     /// best set found. The answer is the same for any number of threads
     /// when the search ends on its own.
     fn run(&mut self, threads: usize, reach: Option<&Reach>) {
-        let tasks = self.tasks(reach);
+        let tasks = self.tasks(threads, reach);
         let shared = Arc::new(Shared {
             lead: Mutex::new(self.best.map(|score| Lead {
                 score,
@@ -2957,28 +3072,31 @@ impl<'a> Search<'a> {
 
     /// The branches of the tree, in the order one thread would walk them:
     /// each is the choice for the first slots.
-    fn tasks(&mut self, reach: Option<&Reach>) -> Vec<Vec<Option<usize>>> {
+    fn tasks(&mut self, threads: usize, reach: Option<&Reach>) -> Vec<Vec<Option<usize>>> {
         if self.steps.len() < SPLIT {
             return vec![Vec::new()];
         }
-        let deep = match reach {
-            Some(_) => SIFTED.min(self.steps.len()),
-            None => SPLIT,
+        let Some(reach) = reach else {
+            let mut tasks = Vec::new();
+            self.split(0, &mut Vec::new(), &mut tasks);
+            return tasks;
         };
-        let mut tasks = Vec::new();
-        self.split(deep, reach, &mut Vec::new(), &mut tasks);
+        // Slot by slot: the choices that cannot reach the proven
+        // resistances go, the others are cut up by the next slot. One slot
+        // more than is sifted, so that the branches are small enough for
+        // no thread to run out of them while another still has a big one.
+        let mut tasks = vec![Vec::new()];
+        for depth in 0..(SIFTED + 1).min(self.steps.len()) {
+            tasks = self.grown(&tasks);
+            if depth < SIFTED {
+                tasks = reach.sifted(tasks, threads);
+            }
+        }
         tasks
     }
 
-    fn split(
-        &mut self,
-        deep: usize,
-        reach: Option<&Reach>,
-        prefix: &mut Vec<Option<usize>>,
-        tasks: &mut Vec<Vec<Option<usize>>>,
-    ) {
-        let depth = prefix.len();
-        if depth == deep {
+    fn split(&mut self, depth: usize, prefix: &mut Vec<Option<usize>>, tasks: &mut Vec<Vec<Option<usize>>>) {
+        if depth == SPLIT {
             tasks.push(prefix.clone());
             return;
         }
@@ -2988,20 +3106,60 @@ impl<'a> Search<'a> {
                 continue;
             };
             prefix.push(Some(position));
-            if reach.is_none_or(|reach| reach.open(prefix)) {
-                self.split(deep, reach, prefix, tasks);
-            }
+            self.split(depth + 1, prefix, tasks);
             prefix.pop();
             self.leave(depth, position, needs);
         }
         self.clear(depth);
         if !self.must_fill {
             prefix.push(None);
-            if reach.is_none_or(|reach| reach.open(prefix)) {
-                self.split(deep, reach, prefix, tasks);
-            }
+            self.split(depth + 1, prefix, tasks);
             prefix.pop();
         }
+    }
+
+    /// Every branch with each choice for its next slot, in the order one
+    /// thread would walk them.
+    fn grown(&mut self, tasks: &[Vec<Option<usize>>]) -> Vec<Vec<Option<usize>>> {
+        let mut grown = Vec::new();
+        for prefix in tasks {
+            let mut entered = Vec::new();
+            let mut open = true;
+            for (depth, choice) in prefix.iter().enumerate() {
+                let Some(position) = choice else {
+                    continue;
+                };
+                let (_, taken) = self.range(depth);
+                match self.enter(depth, *position, taken) {
+                    Some(needs) => entered.push((depth, *position, needs)),
+                    None => {
+                        open = false;
+                        break;
+                    }
+                }
+            }
+            let depth = prefix.len();
+            if open {
+                let (from, taken) = self.range(depth);
+                for position in from..self.steps[depth].candidates.len() {
+                    if let Some(needs) = self.enter(depth, position, taken) {
+                        self.leave(depth, position, needs);
+                        grown.push(prefix.iter().copied().chain([Some(position)]).collect());
+                    }
+                }
+                self.clear(depth);
+                if !self.must_fill {
+                    grown.push(prefix.iter().copied().chain([None]).collect());
+                }
+            }
+            for (depth, position, needs) in entered.into_iter().rev() {
+                self.leave(depth, position, needs);
+            }
+            for depth in 0..prefix.len() {
+                self.clear(depth);
+            }
+        }
+        grown
     }
 
     /// Takes branch after branch until none is left or the time is up.
