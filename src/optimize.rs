@@ -425,13 +425,23 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// A choice of the program of the resistances: an item, a loose component
+/// for the item of its group, or an item with its component in one.
+struct Pick {
+    choice: microlp::Variable,
+    /// The number of its group.
+    group: usize,
+    item: Option<usize>,
+    component: Option<usize>,
+}
+
 /// The program of the resistances and what its rows are made of.
-struct Drawn<'g> {
+struct Drawn {
     program: microlp::Problem,
-    /// One choice per candidate, with the first slot of its group.
-    picks: Vec<(microlp::Variable, Slot, &'g Candidate)>,
-    /// The choices per group, in the order of its candidates.
-    places: Vec<Vec<microlp::Variable>>,
+    picks: Vec<Pick>,
+    /// Per group and candidate, in their order, the choices that stand
+    /// for the candidate: one, or its item and its component.
+    places: Vec<Vec<Vec<microlp::Variable>>>,
     flats: Vec<Row>,
     percents: Vec<Row>,
     /// Per attribute, how far the choices can move it: the flat bonus
@@ -447,7 +457,9 @@ struct Drawn<'g> {
 /// were proven: the others hold no set worth finding.
 struct Reach<'a> {
     program: microlp::Problem,
-    places: Vec<Vec<microlp::Variable>>,
+    places: Vec<Vec<Vec<microlp::Variable>>>,
+    /// Every choice of each group.
+    all: Vec<Vec<microlp::Variable>>,
     /// Per step of the search, its group and the number of its slot there.
     of_step: Vec<(usize, usize)>,
     until: Instant,
@@ -469,21 +481,25 @@ impl Reach<'_> {
         }
         let mut program = self.program.clone();
         // Per group: the slots the prefix decides, and the choices it takes.
-        let mut by_group: BTreeMap<usize, (usize, Vec<usize>)> = BTreeMap::new();
+        let mut by_group: BTreeMap<usize, (usize, Vec<microlp::Variable>)> = BTreeMap::new();
         for (choice, (group, _)) in prefix.iter().zip(&self.of_step) {
             let entry = by_group.entry(*group).or_default();
             entry.0 += 1;
-            entry.1.extend(choice);
+            for taken in choice.iter().flat_map(|position| &self.places[*group][*position]) {
+                if !entry.1.contains(taken) {
+                    entry.1.push(*taken);
+                }
+            }
         }
-        for (group, (decided, positions)) in by_group {
-            for position in &positions {
-                program.add_constraint(&[(self.places[group][*position], 1.0)][..], ComparisonOp::Ge, 1.0);
+        for (group, (decided, taken)) in by_group {
+            for choice in &taken {
+                program.add_constraint(&[(*choice, 1.0)][..], ComparisonOp::Ge, 1.0);
             }
             let slots = self.of_step.iter().filter(|(of, _)| *of == group).count();
             if decided == slots {
                 // Nothing else of the group comes.
-                let row: Row = self.places[group].iter().map(|choice| (*choice, 1.0)).collect();
-                program.add_constraint(&row[..], ComparisonOp::Le, positions.len() as f64);
+                let row: Row = self.all[group].iter().map(|choice| (*choice, 1.0)).collect();
+                program.add_constraint(&row[..], ComparisonOp::Le, taken.len() as f64);
             }
         }
         !matches!(program.solve(), Err(microlp::Error::Infeasible))
@@ -1217,6 +1233,12 @@ impl<'a> Problem<'a> {
             Reach {
                 program: drawn.program,
                 places: drawn.places,
+                all: (0..groups.len())
+                    .map(|group| {
+                        let of_group = drawn.picks.iter().filter(|pick| pick.group == group);
+                        of_group.map(|pick| pick.choice).collect()
+                    })
+                    .collect(),
                 of_step: groups
                     .iter()
                     .enumerate()
@@ -1446,14 +1468,14 @@ impl Problem<'_> {
     /// resistances and points a set has to reach, it is the program of the
     /// sets that reach them instead, with every choice free to be taken
     /// in part: what does not fit that program fits no set.
-    fn drawn<'g>(
+    fn drawn(
         &self,
-        groups: &'g [Group],
+        groups: &[Group],
         fixed: &[Candidate],
         tiers: &[Vec<Candidate>],
         without: &Without,
         known: Option<[f32; 2]>,
-    ) -> Drawn<'g> {
+    ) -> Drawn {
         use microlp::{ComparisonOp, OptimizationDirection, Problem as Program, Variable};
         // A choice that is taken or not; in part as well when `whole` is false.
         fn switch(program: &mut Program, whole: bool, worth: f64) -> Variable {
@@ -1461,6 +1483,36 @@ impl Problem<'_> {
                 program.add_binary_var(worth)
             } else {
                 program.add_var(0.0, (0.0, 1.0))
+            }
+        }
+        // Enters what a choice brings into the rows of the sums.
+        fn enter(
+            choice: Variable,
+            brings: &Candidate,
+            gains: &mut [Row],
+            caps: &mut [Row],
+            flats: &mut [Row],
+            percents: &mut [Row],
+            materials: &mut [Row],
+        ) {
+            for (record, count) in &brings.takes {
+                materials[*record].push((choice, f64::from(*count)));
+            }
+            for (r, (gain, cap)) in brings.gain.iter().zip(&brings.cap_gain).enumerate() {
+                if *gain != 0.0 {
+                    gains[r].push((choice, f64::from(*gain)));
+                }
+                if *cap != 0.0 {
+                    caps[r].push((choice, f64::from(*cap)));
+                }
+            }
+            for n in 0..3 {
+                if brings.bonus.flat[n] != 0.0 {
+                    flats[n].push((choice, f64::from(brings.bonus.flat[n])));
+                }
+                if brings.bonus.percent[n] != 0.0 {
+                    percents[n].push((choice, f64::from(brings.bonus.percent[n])));
+                }
             }
         }
         let whole = known.is_none();
@@ -1515,63 +1567,191 @@ impl Problem<'_> {
         let mut pieces: BTreeMap<(usize, usize), Row> = BTreeMap::new();
         // The lowest value each resistance can have, and the highest percent bonus.
         let mut lowest = value.clone();
-        let mut picks: Vec<(Variable, Slot, &Candidate)> = Vec::new();
-        let mut places: Vec<Vec<Variable>> = Vec::new();
+        let mut picks: Vec<Pick> = Vec::new();
+        let mut places: Vec<Vec<Vec<Variable>>> = Vec::new();
         let mut asking: Vec<(Row, Attributes)> = Vec::new();
-        for group in groups {
+        for (number, group) in groups.iter().enumerate() {
             let mut of_group = Vec::new();
             let mut all: Row = Vec::new();
             let mut by_item: BTreeMap<usize, Row> = BTreeMap::new();
-            for candidate in &group.candidates {
-                // Among equal sets the one that keeps most of what is worn.
-                let worn = candidate.component.is_none()
-                    && matches!(self.pool.items[candidate.index].location, Location::Equipped(slot) if group.slots.contains(&slot));
-                let choice = switch(&mut program, whole, if worn { WORN } else { 0.0 });
-                of_group.push(choice);
-                picks.push((choice, group.slots[0], candidate));
-                all.push((choice, 1.0));
-                by_item.entry(candidate.index).or_default().push((choice, 1.0));
-                if let Some(number) = candidate.component {
-                    components.entry(number).or_default().push((choice, 1.0));
+            let count = group.slots.len() as f64;
+            // What the choices of the group bring, and how often each kind
+            // of them can be taken.
+            let mut brought: Vec<(Vec<Candidate>, f64)> = Vec::new();
+            // In a group of one slot an item and the loose component in it
+            // are two choices: what they bring adds up, and the program is
+            // far smaller than with one choice per pair. Not where a
+            // component may replace the one in the socket: there the item
+            // loses what the old one brought.
+            if group.slots.len() == 1 && !self.replace_components {
+                let mut items: Vec<(usize, Variable)> = Vec::new();
+                let mut loose: Vec<(usize, Variable)> = Vec::new();
+                let (mut of_items, mut of_loose) = (Vec::new(), Vec::new());
+                for candidate in &group.candidates {
+                    let known = items.iter().find(|(index, _)| *index == candidate.index);
+                    let item = match known {
+                        Some((_, choice)) => *choice,
+                        None => {
+                            let entry = &self.pool.items[candidate.index];
+                            // Among equal sets the one that keeps most of what is worn.
+                            let worn = matches!(entry.location, Location::Equipped(slot) if group.slots.contains(&slot));
+                            let choice = switch(&mut program, whole, if worn { WORN } else { 0.0 });
+                            let brings = Candidate {
+                                takes: takes(without, entry.location.needs()),
+                                ..self.values(&entry.item.stats)
+                            };
+                            enter(
+                                choice,
+                                &brings,
+                                &mut gains,
+                                &mut caps,
+                                &mut flats,
+                                &mut percents,
+                                &mut materials,
+                            );
+                            all.push((choice, 1.0));
+                            if let Some(piece) = candidate.piece {
+                                pieces.entry(piece).or_default().push((choice, 1.0));
+                            }
+                            picks.push(Pick {
+                                choice,
+                                group: number,
+                                item: Some(candidate.index),
+                                component: None,
+                            });
+                            items.push((candidate.index, choice));
+                            of_items.push(brings);
+                            choice
+                        }
+                    };
+                    let mut stands = vec![item];
+                    if let Some(component) = candidate.component {
+                        let known = loose.iter().find(|(other, _)| *other == component);
+                        stands.push(match known {
+                            Some((_, choice)) => *choice,
+                            None => {
+                                let entry = &self.pool.components[component];
+                                // Among equal sets the one with fewer sockets to fill.
+                                let choice = switch(&mut program, whole, -WORN / 4.0);
+                                let needs = entry.needs.iter();
+                                let brings = Candidate {
+                                    takes: takes(
+                                        without,
+                                        needs.map(|(record, count)| (record.as_str(), *count)).collect(),
+                                    ),
+                                    ..self.values(&entry.component.stats)
+                                };
+                                enter(
+                                    choice,
+                                    &brings,
+                                    &mut gains,
+                                    &mut caps,
+                                    &mut flats,
+                                    &mut percents,
+                                    &mut materials,
+                                );
+                                components.entry(component).or_default().push((choice, 1.0));
+                                picks.push(Pick {
+                                    choice,
+                                    group: number,
+                                    item: None,
+                                    component: Some(component),
+                                });
+                                loose.push((component, choice));
+                                of_loose.push(brings);
+                                choice
+                            }
+                        });
+                    }
+                    of_group.push(stands);
                 }
-                if let Some(piece) = candidate.piece {
-                    pieces.entry(piece).or_default().push((choice, 1.0));
+                // Components go into the items they fit, one into each: no
+                // more of them than the items that take them. Said for the
+                // items of each component and for all of them together,
+                // so that parts of an item hold no more than parts of one
+                // component either.
+                let takers: Vec<Vec<Variable>> = loose
+                    .iter()
+                    .map(|(component, _)| {
+                        let fits = &self.pool.components[*component].component.fits;
+                        let fitting = items.iter().filter(|(index, _)| {
+                            let of = &self.pool.items[*index].item;
+                            of.saved.component.is_empty() && fits.contains(&of.component_slot)
+                        });
+                        fitting.map(|(_, item)| *item).collect()
+                    })
+                    .collect();
+                let mut every: Vec<Variable> = Vec::new();
+                for item in takers.iter().flatten() {
+                    if !every.contains(item) {
+                        every.push(*item);
+                    }
                 }
-                for (record, count) in &candidate.takes {
-                    materials[*record].push((choice, f64::from(*count)));
+                let mut said: Vec<&Vec<Variable>> = Vec::new();
+                for of in takers.iter().chain([&every]) {
+                    if loose.is_empty() || said.contains(&of) {
+                        continue;
+                    }
+                    said.push(of);
+                    let within = loose
+                        .iter()
+                        .zip(&takers)
+                        .filter(|(_, other)| other.iter().all(|item| of.contains(item)));
+                    let mut row: Row = within.map(|((_, choice), _)| (*choice, 1.0)).collect();
+                    row.extend(of.iter().map(|item| (*item, -1.0)));
+                    program.add_constraint(&row[..], ComparisonOp::Le, 0.0);
                 }
+                brought.push((of_items, 1.0));
+                brought.push((of_loose, 1.0));
+            } else {
+                for candidate in &group.candidates {
+                    // Among equal sets the one that keeps most of what is worn.
+                    let worn = candidate.component.is_none()
+                        && matches!(self.pool.items[candidate.index].location, Location::Equipped(slot) if group.slots.contains(&slot));
+                    let choice = switch(&mut program, whole, if worn { WORN } else { 0.0 });
+                    of_group.push(vec![choice]);
+                    picks.push(Pick {
+                        choice,
+                        group: number,
+                        item: Some(candidate.index),
+                        component: candidate.component,
+                    });
+                    all.push((choice, 1.0));
+                    by_item.entry(candidate.index).or_default().push((choice, 1.0));
+                    if let Some(number) = candidate.component {
+                        components.entry(number).or_default().push((choice, 1.0));
+                    }
+                    if let Some(piece) = candidate.piece {
+                        pieces.entry(piece).or_default().push((choice, 1.0));
+                    }
+                    enter(
+                        choice,
+                        candidate,
+                        &mut gains,
+                        &mut caps,
+                        &mut flats,
+                        &mut percents,
+                        &mut materials,
+                    );
+                }
+                brought.push((group.candidates.clone(), count));
+            }
+            for (brings, count) in &brought {
                 for r in 0..dims {
-                    if candidate.gain[r] != 0.0 {
-                        gains[r].push((choice, f64::from(candidate.gain[r])));
-                    }
-                    if candidate.cap_gain[r] != 0.0 {
-                        caps[r].push((choice, f64::from(candidate.cap_gain[r])));
-                    }
+                    let least = brings.iter().map(|c| c.gain[r]).fold(0.0f32, f32::min);
+                    lowest[r] += f64::from(least) * count;
                 }
                 for n in 0..3 {
-                    if candidate.bonus.flat[n] != 0.0 {
-                        flats[n].push((choice, f64::from(candidate.bonus.flat[n])));
+                    let of = |pick: &dyn Fn(&Candidate) -> f32| {
+                        let values = brings.iter().map(pick);
+                        let low = values.clone().fold(0.0f32, f32::min);
+                        let high = values.fold(0.0f32, f32::max);
+                        [f64::from(low) * count, f64::from(high) * count]
+                    };
+                    let (flat, percent) = (of(&|c| c.bonus.flat[n]), of(&|c| c.bonus.percent[n]));
+                    for (sum, add) in span[n].iter_mut().zip(flat.into_iter().chain(percent)) {
+                        *sum += add;
                     }
-                    if candidate.bonus.percent[n] != 0.0 {
-                        percents[n].push((choice, f64::from(candidate.bonus.percent[n])));
-                    }
-                }
-            }
-            let count = group.slots.len() as f64;
-            for r in 0..dims {
-                let least = group.candidates.iter().map(|c| c.gain[r]).fold(0.0f32, f32::min);
-                lowest[r] += f64::from(least) * count;
-            }
-            for n in 0..3 {
-                let of = |pick: &dyn Fn(&Candidate) -> f32| {
-                    let values = group.candidates.iter().map(pick);
-                    let low = values.clone().fold(0.0f32, f32::min);
-                    let high = values.fold(0.0f32, f32::max);
-                    [f64::from(low) * count, f64::from(high) * count]
-                };
-                let (flat, percent) = (of(&|c| c.bonus.flat[n]), of(&|c| c.bonus.percent[n]));
-                for (sum, add) in span[n].iter_mut().zip(flat.into_iter().chain(percent)) {
-                    *sum += add;
                 }
             }
             program.add_constraint(&all[..], ComparisonOp::Le, count);
@@ -1769,7 +1949,7 @@ impl Problem<'_> {
         without: &Without,
         limit: Duration,
     ) -> Option<Found> {
-        use microlp::{ComparisonOp, Problem as Program, Variable};
+        use microlp::{ComparisonOp, Problem as Program};
         // How long the solver runs before it is asked again.
         const STRETCH: Duration = Duration::from_millis(250);
         // How many programs are solved side by side.
@@ -1842,9 +2022,9 @@ impl Problem<'_> {
             if objective <= reached + TIE {
                 return Solved::Nothing;
             }
-            let taken: Vec<&(Variable, Slot, &Candidate)> = picks
+            let taken: Vec<&Pick> = picks
                 .iter()
-                .filter(|(choice, _, _)| solution.var_value(*choice) > 0.5)
+                .filter(|pick| solution.var_value(pick.choice) > 0.5)
                 .collect();
             let mut found = Found {
                 slots: BTreeMap::new(),
@@ -1858,11 +2038,14 @@ impl Problem<'_> {
                     found.slots.insert(slot, item.index);
                 }
             }
-            for group in groups {
-                let of_group = taken.iter().filter(|(_, slot, _)| *slot == group.slots[0]);
-                for (slot, (_, _, candidate)) in group.slots.iter().zip(of_group) {
-                    found.slots.insert(*slot, candidate.index);
-                    if let Some(number) = candidate.component {
+            for (number, group) in groups.iter().enumerate() {
+                let of_group = || taken.iter().filter(|pick| pick.group == number);
+                // A component that is a choice of its own goes into the item of its group.
+                let loose = of_group().find(|pick| pick.item.is_none());
+                let items = of_group().filter_map(|pick| Some((pick.item?, pick.component)));
+                for (slot, (index, component)) in group.slots.iter().zip(items) {
+                    found.slots.insert(*slot, index);
+                    if let Some(number) = component.or(loose.and_then(|pick| pick.component)) {
                         found.components.insert(*slot, number);
                     }
                 }
@@ -1882,21 +2065,19 @@ impl Problem<'_> {
             }
             // An item of the set that asks most of an attribute and has no row yet.
             let (_, needs) = self.attributes_of(&chosen, &socketed);
-            let asks = taken.iter().find_map(|(_, _, candidate)| {
-                let own = self.pool.items[candidate.index].item.requirements.attributes;
+            let asks = taken.iter().filter_map(|pick| pick.item).find_map(|index| {
+                let own = self.pool.items[index].item.requirements.attributes;
                 (0..3)
-                    .find(|n| {
-                        own[*n] > 0.0 && own[*n] >= needs[*n] && !rowed.contains(&(candidate.index, *n))
-                    })
-                    .map(|n| (candidate.index, n, own[n]))
+                    .find(|n| own[*n] > 0.0 && own[*n] >= needs[*n] && !rowed.contains(&(index, *n)))
+                    .map(|n| (index, n, own[n]))
             });
             let Some((index, n, need)) = asks.filter(|_| affordable && listed) else {
                 // Not this set: one of its choices has to go, or another to come.
                 let row: Row = picks
                     .iter()
-                    .map(|(choice, _, _)| {
-                        let part = taken.iter().any(|(other, _, _)| other == choice);
-                        (*choice, if part { 1.0 } else { -1.0 })
+                    .map(|pick| {
+                        let part = taken.iter().any(|other| other.choice == pick.choice);
+                        (pick.choice, if part { 1.0 } else { -1.0 })
                     })
                     .collect();
                 program.add_constraint(&row[..], ComparisonOp::Le, taken.len() as f64 - 1.0);
@@ -1904,8 +2085,8 @@ impl Problem<'_> {
             };
             let variants: Row = picks
                 .iter()
-                .filter(|(_, _, other)| other.index == index)
-                .map(|(choice, _, _)| (*choice, 1.0))
+                .filter(|pick| pick.item == Some(index))
+                .map(|pick| (pick.choice, 1.0))
                 .collect();
             let mut out = program.clone();
             out.add_constraint(&variants[..], ComparisonOp::Le, 0.0);
