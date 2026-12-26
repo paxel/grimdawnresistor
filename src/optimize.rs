@@ -904,8 +904,8 @@ impl<'a> Problem<'a> {
     }
 
     /// The records of the material storage that crafts and sockets can use
-    /// up: those that hold less than every craftable item and a component
-    /// for every socket would take together.
+    /// up: those that hold less than a set could take at most, with a made
+    /// item in every slot and a component in every socket.
     fn tight(&self, spare: &[usize]) -> Vec<String> {
         // A set has one item in each slot: per record, the most a made
         // item of each slot takes.
@@ -935,18 +935,43 @@ impl<'a> Problem<'a> {
                 *demand.entry(record).or_default() += count;
             }
         }
-        let mut sockets: BTreeMap<&str, u32> = BTreeMap::new();
-        for (number, loose) in self.pool.components.iter().enumerate() {
-            if spare.contains(&number) {
-                continue;
-            }
-            for (record, count) in &loose.needs {
-                let most = sockets.entry(record).or_default();
-                *most = (*most).max(*count);
+        // And one component in each slot: per record, the most a component
+        // takes that fits an item of the slot.
+        let mut types: BTreeMap<Slot, Vec<&str>> = BTreeMap::new();
+        for entry in &self.pool.items {
+            let kind = entry.item.kind;
+            let slots = if kind.is_hand() {
+                self.hands.slots(kind)
+            } else {
+                kind.gear_slots().to_vec()
+            };
+            for slot in slots {
+                let types = types.entry(slot).or_default();
+                if !types.contains(&entry.item.component_slot.as_str()) {
+                    types.push(&entry.item.component_slot);
+                }
             }
         }
-        for (record, count) in sockets {
-            *demand.entry(record).or_default() += count * PLENTY;
+        for types in types.values() {
+            let mut most: BTreeMap<&str, u32> = BTreeMap::new();
+            for (number, loose) in self.pool.components.iter().enumerate() {
+                if spare.contains(&number)
+                    || !loose
+                        .component
+                        .fits
+                        .iter()
+                        .any(|fit| types.contains(&fit.as_str()))
+                {
+                    continue;
+                }
+                for (record, count) in &loose.needs {
+                    let most = most.entry(record).or_default();
+                    *most = (*most).max(*count);
+                }
+            }
+            for (record, count) in most {
+                *demand.entry(record).or_default() += count;
+            }
         }
         demand
             .into_iter()
@@ -975,6 +1000,11 @@ impl<'a> Problem<'a> {
     /// storage no longer covers after what was taken before it. The search
     /// keeps the budget itself; this is the check on its result.
     fn unaffordable(&self, solution: &Solution) -> Option<Short> {
+        self.affordable(&solution.slots, &solution.components)
+    }
+
+    /// Like [`Self::unaffordable`], for a set given by its slots.
+    fn affordable(&self, slots: &BTreeMap<Slot, usize>, components: &BTreeMap<Slot, usize>) -> Option<Short> {
         let mut stock = self.pool.stock.clone();
         let mut take = |needs: Vec<(&str, u32)>| {
             needs
@@ -987,12 +1017,12 @@ impl<'a> Problem<'a> {
                     _ => false,
                 })
         };
-        for index in solution.slots.values() {
+        for index in slots.values() {
             if !take(self.pool.items[*index].location.needs()) {
                 return Some(Short::Item(*index));
             }
         }
-        for number in solution.components.values() {
+        for number in components.values() {
             let needs = &self.pool.components[*number].needs;
             if !take(
                 needs
@@ -1048,15 +1078,24 @@ impl<'a> Problem<'a> {
         let started = Instant::now();
         let mut first = groups.clone();
         arrange(&mut first, true);
-        // At most half the time, so that the other goals get their turn
-        // when the resistances cannot be proven.
-        let run = Run {
-            first_only: true,
-            limit: self.time_limit / 2,
-            start: start.iter().collect(),
-            ..Run::default()
+        // A solver for integer programs has the first try, for a quarter
+        // of the time: it proves most of them far sooner than the search.
+        let solved = self.solved_lead(&first, &fixed, &sets.tiers, without, self.time_limit / 4);
+        let lead = match solved {
+            Some(lead) if !lead.timed_out => lead,
+            // Not proven: the search goes on from what the solver has, up
+            // to half the time, so that the other goals get their turn
+            // when the resistances cannot be proven.
+            unproven => {
+                let run = Run {
+                    first_only: true,
+                    limit: (self.time_limit / 2).saturating_sub(started.elapsed()),
+                    start: start.iter().chain(&unproven).collect(),
+                    ..Run::default()
+                };
+                self.search(&first, &fixed, sets.tiers.clone(), without, &run)
+            }
         };
-        let lead = self.search(&first, &fixed, sets.tiers.clone(), without, &run);
         arrange(&mut groups, false);
         let run = Run {
             known_first: (lead.complete && !lead.timed_out).then_some(lead.first),
@@ -1273,6 +1312,439 @@ impl<'a> Problem<'a> {
 }
 
 impl Problem<'_> {
+    /// The best set for the resistances alone, found and proven by a solver
+    /// for integer programs instead of the search. Out of time or failed,
+    /// it gives the best set it has with `timed_out` set, or `None`; `None`
+    /// as well when the rating of this module does not confirm its count.
+    ///
+    /// Items, components, scarce materials, raised caps and set bonuses are
+    /// in the program as they are. What the wearer can wear is not linear;
+    /// the program holds a weaker form of it, and a set that still cannot
+    /// be worn is ruled out and the program solved again.
+    fn solved_lead(
+        &self,
+        groups: &[Group],
+        fixed: &[Candidate],
+        tiers: &[Vec<Candidate>],
+        without: &Without,
+        limit: Duration,
+    ) -> Option<Found> {
+        use microlp::{ComparisonOp, OptimizationDirection, Problem as Program, Variable};
+        // Worth more than all resistance points together.
+        const CAPPED: f64 = 10_000.0;
+        const LOWEST: f64 = -10_000.0;
+        // What a worn item that stays adds to the count: less than any point.
+        const WORN: f64 = 1e-4;
+        // Two counts closer than this are the same.
+        const TIE: f64 = 0.005;
+        type Row = Vec<(Variable, f64)>;
+        // A program, what it can reach at most, and the items that have their row.
+        type Open = (Program, f64, Vec<(usize, usize)>);
+
+        let started = Instant::now();
+        let resist = self.resist;
+        let dims = resist.resistances.len();
+        let mut program = Program::new(OptimizationDirection::Maximize);
+
+        // What the fixed items bring.
+        let mut value: Vec<f64> = resist
+            .resistances
+            .iter()
+            .map(|r| f64::from(resist.start(*r)))
+            .collect();
+        let mut cap = vec![f64::from(crate::resist::BASE_CAP + resist.overcap); dims];
+        let mut flat = self.wearer.attributes.flat.map(f64::from);
+        let mut percent = self.wearer.attributes.percent.map(f64::from);
+        let mut stock: Vec<f64> = without
+            .tight
+            .iter()
+            .map(|record| f64::from(self.pool.stock.get(record).copied().unwrap_or(0)))
+            .collect();
+        let mut owned: Vec<Vec<usize>> = vec![Vec::new(); tiers.len()];
+        for fixed in fixed {
+            for r in 0..dims {
+                value[r] += f64::from(fixed.gain[r]);
+                cap[r] += f64::from(fixed.cap_gain[r]);
+            }
+            for n in 0..3 {
+                flat[n] += f64::from(fixed.bonus.flat[n]);
+                percent[n] += f64::from(fixed.bonus.percent[n]);
+            }
+            for (record, count) in &fixed.takes {
+                stock[*record] -= f64::from(*count);
+            }
+            if let Some((set, piece)) = fixed.piece
+                && !owned[set].contains(&piece)
+            {
+                owned[set].push(piece);
+            }
+        }
+
+        // One choice per candidate. The rows of the sums it is part of:
+        let mut gains: Vec<Row> = vec![Vec::new(); dims];
+        let mut caps: Vec<Row> = vec![Vec::new(); dims];
+        let mut flats: Vec<Row> = vec![Vec::new(); 3];
+        let mut percents: Vec<Row> = vec![Vec::new(); 3];
+        // Per attribute, how far the choices can move it: the flat bonus
+        // down and up, the percent bonus down and up.
+        let mut span = [[0.0f64; 4]; 3];
+        let mut materials: Vec<Row> = vec![Vec::new(); stock.len()];
+        let mut components: BTreeMap<usize, Row> = BTreeMap::new();
+        let mut pieces: BTreeMap<(usize, usize), Row> = BTreeMap::new();
+        // The lowest value each resistance can have, and the highest percent bonus.
+        let mut lowest = value.clone();
+        let mut picks: Vec<(Variable, Slot, &Candidate)> = Vec::new();
+        let mut asking: Vec<(Row, Attributes)> = Vec::new();
+        for group in groups {
+            let mut all: Row = Vec::new();
+            let mut by_item: BTreeMap<usize, Row> = BTreeMap::new();
+            for candidate in &group.candidates {
+                // Among equal sets the one that keeps most of what is worn.
+                let worn = candidate.component.is_none()
+                    && matches!(self.pool.items[candidate.index].location, Location::Equipped(slot) if group.slots.contains(&slot));
+                let choice = program.add_binary_var(if worn { WORN } else { 0.0 });
+                picks.push((choice, group.slots[0], candidate));
+                all.push((choice, 1.0));
+                by_item.entry(candidate.index).or_default().push((choice, 1.0));
+                if let Some(number) = candidate.component {
+                    components.entry(number).or_default().push((choice, 1.0));
+                }
+                if let Some(piece) = candidate.piece {
+                    pieces.entry(piece).or_default().push((choice, 1.0));
+                }
+                for (record, count) in &candidate.takes {
+                    materials[*record].push((choice, f64::from(*count)));
+                }
+                for r in 0..dims {
+                    if candidate.gain[r] != 0.0 {
+                        gains[r].push((choice, f64::from(candidate.gain[r])));
+                    }
+                    if candidate.cap_gain[r] != 0.0 {
+                        caps[r].push((choice, f64::from(candidate.cap_gain[r])));
+                    }
+                }
+                for n in 0..3 {
+                    if candidate.bonus.flat[n] != 0.0 {
+                        flats[n].push((choice, f64::from(candidate.bonus.flat[n])));
+                    }
+                    if candidate.bonus.percent[n] != 0.0 {
+                        percents[n].push((choice, f64::from(candidate.bonus.percent[n])));
+                    }
+                }
+            }
+            let count = group.slots.len() as f64;
+            for r in 0..dims {
+                let least = group.candidates.iter().map(|c| c.gain[r]).fold(0.0f32, f32::min);
+                lowest[r] += f64::from(least) * count;
+            }
+            for n in 0..3 {
+                let of = |pick: &dyn Fn(&Candidate) -> f32| {
+                    let values = group.candidates.iter().map(pick);
+                    let low = values.clone().fold(0.0f32, f32::min);
+                    let high = values.fold(0.0f32, f32::max);
+                    [f64::from(low) * count, f64::from(high) * count]
+                };
+                let (flat, percent) = (of(&|c| c.bonus.flat[n]), of(&|c| c.bonus.percent[n]));
+                for (sum, add) in span[n].iter_mut().zip(flat.into_iter().chain(percent)) {
+                    *sum += add;
+                }
+            }
+            program.add_constraint(&all[..], ComparisonOp::Le, count);
+            for (index, variants) in by_item {
+                if variants.len() > 1 {
+                    program.add_constraint(&variants[..], ComparisonOp::Le, 1.0);
+                }
+                let needs = self.pool.items[index].item.requirements.attributes;
+                if needs.iter().any(|need| *need > 0.0) {
+                    asking.push((variants, needs));
+                }
+            }
+        }
+        for (number, uses) in &components {
+            let count = self.pool.components[*number].count;
+            if (count as usize) < uses.len() {
+                program.add_constraint(&uses[..], ComparisonOp::Le, f64::from(count));
+            }
+        }
+        for (uses, stock) in materials.iter().zip(&stock) {
+            if !uses.is_empty() {
+                program.add_constraint(&uses[..], ComparisonOp::Le, *stock);
+            }
+        }
+
+        // The sets: per set one tier is on, the one for the number of its
+        // different pieces among the choices.
+        for (set, tiers) in tiers.iter().enumerate() {
+            let matters = |tier: &Candidate| {
+                tier.gain.iter().chain(&tier.cap_gain).any(|v| *v != 0.0)
+                    || tier
+                        .bonus
+                        .flat
+                        .iter()
+                        .chain(&tier.bonus.percent)
+                        .any(|v| *v != 0.0)
+            };
+            if !tiers.iter().any(matters) {
+                continue;
+            }
+            // Row of the piece count: the pieces picked, minus the tier's number.
+            let mut count: Row = Vec::new();
+            let mut open = 0usize;
+            for ((of, piece), uses) in &pieces {
+                if *of != set || owned[set].contains(piece) {
+                    continue;
+                }
+                let held = program.add_binary_var(0.0);
+                let mut least = uses.clone();
+                least.push((held, -1.0));
+                program.add_constraint(&least[..], ComparisonOp::Ge, 0.0);
+                let mut most = uses.clone();
+                most.push((held, -(uses.len() as f64)));
+                program.add_constraint(&most[..], ComparisonOp::Le, 0.0);
+                count.push((held, 1.0));
+                open += 1;
+            }
+            let mut one: Row = Vec::new();
+            let top = tiers.len() - 1;
+            for (number, tier) in tiers.iter().enumerate() {
+                let on = program.add_binary_var(0.0);
+                one.push((on, 1.0));
+                if number > 0 {
+                    count.push((on, -(number as f64)));
+                }
+                if number == top && owned[set].len() + open > top {
+                    // More pieces than tiers: the highest tier stays on.
+                    let above = program.add_var(0.0, (0.0, (owned[set].len() + open - top) as f64));
+                    count.push((above, -1.0));
+                    program.add_constraint(
+                        &[(above, 1.0), (on, -((owned[set].len() + open - top) as f64))][..],
+                        ComparisonOp::Le,
+                        0.0,
+                    );
+                }
+                for r in 0..dims {
+                    if tier.gain[r] != 0.0 {
+                        gains[r].push((on, f64::from(tier.gain[r])));
+                    }
+                    if tier.cap_gain[r] != 0.0 {
+                        caps[r].push((on, f64::from(tier.cap_gain[r])));
+                    }
+                }
+                for n in 0..3 {
+                    if tier.bonus.flat[n] != 0.0 {
+                        flats[n].push((on, f64::from(tier.bonus.flat[n])));
+                    }
+                    if tier.bonus.percent[n] != 0.0 {
+                        percents[n].push((on, f64::from(tier.bonus.percent[n])));
+                    }
+                }
+            }
+            program.add_constraint(&one[..], ComparisonOp::Eq, 1.0);
+            program.add_constraint(&count[..], ComparisonOp::Eq, -(owned[set].len() as f64));
+            for r in 0..dims {
+                let least = tiers.iter().map(|t| t.gain[r]).fold(0.0f32, f32::min);
+                lowest[r] += f64::from(least);
+            }
+            for n in 0..3 {
+                let of = |pick: &dyn Fn(&Candidate) -> f32| {
+                    let values = tiers.iter().map(pick);
+                    let low = values.clone().fold(0.0f32, f32::min);
+                    let high = values.fold(0.0f32, f32::max);
+                    [f64::from(low), f64::from(high)]
+                };
+                let (flat, percent) = (of(&|t| t.bonus.flat[n]), of(&|t| t.bonus.percent[n]));
+                for (sum, add) in span[n].iter_mut().zip(flat.into_iter().chain(percent)) {
+                    *sum += add;
+                }
+            }
+        }
+
+        // The goal: the capped resistances first, then the points that count.
+        let capped = resist.prefer == Prefer::Capped;
+        let at = f64::from(resist.capped_at() - EPSILON);
+        let target = resist.target.map_or(f64::INFINITY, f64::from);
+        for r in 0..dims {
+            // No more than the value, no more than the limit.
+            let points = program.add_var(1.0, (LOWEST, target));
+            let mut row = vec![(points, 1.0)];
+            row.extend(gains[r].iter().map(|(choice, gain)| (*choice, -gain)));
+            program.add_constraint(&row[..], ComparisonOp::Le, value[r]);
+            let mut row = vec![(points, 1.0)];
+            row.extend(caps[r].iter().map(|(choice, gain)| (*choice, -gain)));
+            program.add_constraint(&row[..], ComparisonOp::Le, cap[r]);
+            if capped {
+                // On only when the value reaches the cap.
+                let reached = program.add_binary_var(CAPPED);
+                let slack = (at - lowest[r]).max(0.0);
+                let mut row = gains[r].clone();
+                row.push((reached, -slack));
+                program.add_constraint(&row[..], ComparisonOp::Ge, at - slack - value[r]);
+            }
+        }
+
+        // What the items ask of the wearer is not in the program: the
+        // solver is slow with it. A set that cannot be worn splits the
+        // program in two instead, on an item of the set that asks most of
+        // an attribute: one program without the item, one with it and with
+        // a row that asks for the attribute, in a weaker form than it is
+        // (every percent bonus that could be there is taken as there, the
+        // attribute points go wherever they help).
+        let listed = flat.iter().all(|f| f.is_finite());
+        let mut spent: Vec<Option<Variable>> = vec![None; 3];
+        if listed && let Some(points) = &self.wearer.points {
+            let all = points.spent.iter().sum::<u32>() + points.unspent;
+            let mut row: Row = Vec::new();
+            for n in 0..3 {
+                let moved = program.add_var(0.0, (0.0, f64::from(all)));
+                row.push((moved, 1.0));
+                spent[n] = Some(moved);
+                flat[n] -= f64::from(points.spent[n]) * f64::from(points.step[n]);
+            }
+            program.add_constraint(&row[..], ComparisonOp::Le, f64::from(all));
+        }
+        // The programs still to solve: what they can reach at most, and the
+        // items that have their row.
+        let mut open: Vec<Open> = vec![(program, f64::INFINITY, Vec::new())];
+        let mut best: Option<(Found, f64)> = None;
+        loop {
+            let reached = best.as_ref().map_or(f64::NEG_INFINITY, |(_, own)| *own);
+            open.retain(|(_, bound, _)| *bound > reached + TIE);
+            let Some(next) = (0..open.len()).max_by(|a, b| open[*a].1.total_cmp(&open[*b].1)) else {
+                return best.map(|(found, _)| found);
+            };
+            let (mut program, _, mut rowed) = open.swap_remove(next);
+            let unproven = |best: Option<(Found, f64)>| {
+                best.map(|(found, _)| Found {
+                    timed_out: true,
+                    ..found
+                })
+            };
+            let Some(left) = limit.checked_sub(started.elapsed()) else {
+                return unproven(best);
+            };
+            program.set_time_limit(left);
+            let solution = match program.solve() {
+                Ok(outcome) if outcome.is_optimal() => outcome.into_solution().ok(),
+                // Nothing fits this program.
+                Err(microlp::Error::Infeasible) => continue,
+                _ => None,
+            };
+            let Some(solution) = solution else {
+                return unproven(best);
+            };
+            let objective = solution.objective();
+            if objective <= reached + TIE {
+                continue;
+            }
+            let taken: Vec<&(Variable, Slot, &Candidate)> = picks
+                .iter()
+                .filter(|(choice, _, _)| solution.var_value(*choice) > 0.5)
+                .collect();
+            let mut found = Found {
+                slots: BTreeMap::new(),
+                components: BTreeMap::new(),
+                timed_out: false,
+                complete: true,
+                first: [0.0; 2],
+            };
+            for item in fixed {
+                if let Location::Equipped(slot) = self.pool.items[item.index].location {
+                    found.slots.insert(slot, item.index);
+                }
+            }
+            for group in groups {
+                let of_group = taken.iter().filter(|(_, slot, _)| *slot == group.slots[0]);
+                for (slot, (_, _, candidate)) in group.slots.iter().zip(of_group) {
+                    found.slots.insert(*slot, candidate.index);
+                    if let Some(number) = candidate.component {
+                        found.components.insert(*slot, number);
+                    }
+                }
+            }
+            let chosen: Vec<usize> = found.slots.values().copied().collect();
+            let socketed = self.socketed(&found.slots, &found.components);
+            let affordable = self.affordable(&found.slots, &found.components).is_none();
+            if affordable && self.wearable_with(&chosen, &socketed) {
+                let score = self.ordered(&self.rate(&chosen, &socketed));
+                found.first = [score[0], score[1]];
+                // The solver's own count has to be what the rating says.
+                let own = f64::from(score[0]) * CAPPED + f64::from(score[1]);
+                if (objective - own).abs() >= TIE {
+                    return None;
+                }
+                best = Some((found, own));
+                continue;
+            }
+            // An item of the set that asks most of an attribute and has no row yet.
+            let (_, needs) = self.attributes_of(&chosen, &socketed);
+            let asks = taken.iter().find_map(|(_, _, candidate)| {
+                let own = self.pool.items[candidate.index].item.requirements.attributes;
+                (0..3)
+                    .find(|n| {
+                        own[*n] > 0.0 && own[*n] >= needs[*n] && !rowed.contains(&(candidate.index, *n))
+                    })
+                    .map(|n| (candidate.index, n, own[n]))
+            });
+            let Some((index, n, need)) = asks.filter(|_| affordable && listed) else {
+                // Not this set: one of its choices has to go, or another to come.
+                let row: Row = picks
+                    .iter()
+                    .map(|(choice, _, _)| {
+                        let part = taken.iter().any(|(other, _, _)| other == choice);
+                        (*choice, if part { 1.0 } else { -1.0 })
+                    })
+                    .collect();
+                program.add_constraint(&row[..], ComparisonOp::Le, taken.len() as f64 - 1.0);
+                open.push((program, objective, rowed));
+                continue;
+            };
+            let variants: Row = picks
+                .iter()
+                .filter(|(_, _, other)| other.index == index)
+                .map(|(choice, _, _)| (*choice, 1.0))
+                .collect();
+            let mut out = program.clone();
+            out.add_constraint(&variants[..], ComparisonOp::Le, 0.0);
+            open.push((out, objective, rowed.clone()));
+            program.add_constraint(&variants[..], ComparisonOp::Ge, 1.0);
+            // The attribute is flat × (100 + percent) / 100. With both
+            // between their bounds, it is at most what these two rows say.
+            let [flat_low, flat_high, percent_low, percent_high] = span[n];
+            let points = self.wearer.points.as_ref().zip(spent[n]);
+            let step = points.map_or(0.0, |(points, _)| f64::from(points.step[n]));
+            let all = self.wearer.points.as_ref().map_or(0.0, |points| {
+                f64::from(points.spent.iter().sum::<u32>() + points.unspent)
+            });
+            let (flat_low, flat_high) = (flat[n] + flat_low, flat[n] + flat_high + step * all);
+            let (percent_low, percent_high) = (percent[n] + percent_low, percent[n] + percent_high);
+            let need = f64::from(need) - f64::from(ATTRIBUTE_SLACK);
+            for (by_flat, by_percent) in [(percent_low, flat_high), (percent_high, flat_low)] {
+                // (100 + by_flat) × flat + by_percent × percent ≥ 100 × need + by_flat × by_percent
+                let mut row: Row = flats[n]
+                    .iter()
+                    .map(|(choice, bonus)| (*choice, (100.0 + by_flat) * bonus))
+                    .collect();
+                if let Some((_, moved)) = points {
+                    row.push((moved, (100.0 + by_flat) * step));
+                }
+                for (choice, bonus) in &percents[n] {
+                    match row.iter_mut().find(|(other, _)| other == choice) {
+                        Some(entry) => entry.1 += by_percent * bonus,
+                        None => row.push((*choice, by_percent * bonus)),
+                    }
+                }
+                let fixed = (100.0 + by_flat) * flat[n] + by_percent * percent[n];
+                program.add_constraint(
+                    &row[..],
+                    ComparisonOp::Ge,
+                    100.0 * need + by_flat * by_percent - fixed,
+                );
+            }
+            rowed.push((index, n));
+            open.push((program, objective, rowed));
+        }
+    }
+
     /// Puts a worn item back wherever that costs nothing: a swap or an empty
     /// slot that brings no goal forward is no advice worth following.
     fn keep_equal_worn(&self, worn: &[(Slot, usize)], without: &Without, slots: &mut BTreeMap<Slot, usize>) {

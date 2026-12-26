@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - As many resistances at the cap as possible now come first; `--resist-goal balanced` brings back the fewest missing points in total ([gdr-1039](https://github.com/paxel/grimdawnresistor/issues/40)).
 - `gdr` without a character opens the window instead of listing the characters ([gdr-1031](https://github.com/paxel/grimdawnresistor/issues/32)).
+- The best resistances are now found by a solver for integer programs, which proves them within seconds where the search ran out of time ([gdr-1048](https://github.com/paxel/grimdawnresistor/issues/49)).
 - Weapon set 1 is now always the main set and weapon set 2 the second set, whichever is in hand ([gdr-1043](https://github.com/paxel/grimdawnresistor/issues/44)).
 
 ---

@@ -271,6 +271,13 @@ The base game and the installed official expansions are read; mods are not.
 The search is exact: it ends when no better set can exist. If it reaches `--time-limit` first,
 the best set found so far is printed and marked as not proven optimal.
 
+The resistances come first and are searched alone. A solver for integer programs
+([microlp](https://github.com/Specy/microlp/)) has the first try at them, on one core and for a
+quarter of the limit; it usually proves the best resistances within seconds. `gdr` rates the
+solver's set once more itself and takes it only when the numbers agree. When the solver does not
+get there, the search goes on from the best set the solver has. The other goals are always left to
+the search.
+
 The search runs on half the cores, so that the game next to it keeps the other half;
 `--threads` names another number. A search that ends on its own gives the same answer with any
 number of threads. One that runs out of time gives the best set its threads found until then,

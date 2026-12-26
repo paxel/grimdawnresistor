@@ -26,6 +26,8 @@ eframe = "0.37"
 egui = "0.37"
 # The terminal front end (`gdr --tui`), with crossterm as its backend.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+# The solver that finds and proves the best resistances; pure Rust.
+microlp = "0.9.0"
 
 [dev-dependencies]
 egui_kittest = "0.37"
