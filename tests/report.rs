@@ -127,7 +127,8 @@ fn the_report_says_what_to_move_from_where_and_what_it_brings() {
         line("head"),
         "head swap Fire Helm (instead of Old Helm) shared stash tab 2, column 1 row 1"
     );
-    assert_eq!(line("feet"), "feet keep Good Boots");
+    // The boots stay and get a component: that is the work of the row.
+    assert_eq!(line("feet"), "feet socket Good Boots");
     assert_eq!(line("ring1"), "ring1 swap Hot Ring Mule, bag 1, column 3 row 4");
     assert_eq!(line("amulet"), "amulet - empty");
     assert_eq!(line("  feet"), "feet Ember shared stash tab 2, column 1 row 1");
@@ -230,7 +231,8 @@ fn what_the_player_has_to_do_is_marked_and_the_rest_is_faint() {
 
     let painted = proposal.painted();
     assert!(painted.contains("\x1b[1;33;40mswap\x1b[0m"));
-    assert!(painted.contains("\x1b[1;33;40mkeep\x1b[0m"));
+    assert!(painted.contains("\x1b[1;33;40msocket\x1b[0m"));
+    assert!(!painted.contains("mkeep"));
     assert!(painted.contains("  \x1b[1;33;40mfeet\x1b[0m"));
     let amulet = painted.lines().find(|line| line.contains("amulet")).unwrap();
     assert!(amulet.starts_with("\x1b[2mamulet") && amulet.ends_with("empty\x1b[0m"));

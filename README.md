@@ -29,18 +29,18 @@ Without a character `gdr` opens a front end; with one it prints its answer and e
 [front ends](#the-front-ends) offer every option of the command line in a form.
 
 The answer names, per slot, whether to keep or swap the item and where the new one lies, the
-loose components to put into empty sockets, and the resistances and the damage score before and
-after:
+loose components to put into empty sockets (`socket` is an item that stays and gets one), and
+the resistances and the damage score before and after:
 
 ```text
 Hero, level 30: resistances first, damage second, skills third; difficulty ultimate
 Chosen from 4 items and 1 loose components.
 
-Slot       Do    Item                             Where
-head       swap  Fire Helm (instead of Old Helm)  shared stash tab 2, column 1 row 1
-amulet     -     empty
-feet       keep  Good Boots
-ring1      swap  Hot Ring                         Mule, bag 1, column 3 row 4
+Slot       Do      Item                             Where
+head       swap    Fire Helm (instead of Old Helm)  shared stash tab 2, column 1 row 1
+amulet     -       empty
+feet       socket  Good Boots
+ring1      swap    Hot Ring                         Mule, bag 1, column 3 row 4
 ...
 
 Components to insert:

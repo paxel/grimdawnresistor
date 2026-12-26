@@ -741,7 +741,15 @@ fn slot_rows(
         let locked = if locked.contains(slot) { " (locked)" } else { "" };
         let (action, item, place) = match (now.get(slot), solution.slots.get(slot)) {
             (None, None) => ("-".to_string(), "empty".to_string(), String::new()),
-            (Some(old), Some(new)) if old == new => (format!("keep{locked}"), name(new), String::new()),
+            (Some(old), Some(new)) if old == new => {
+                // The item stays; a component that goes into it is the work.
+                let action = if solution.components.contains_key(slot) {
+                    "socket"
+                } else {
+                    "keep"
+                };
+                (format!("{action}{locked}"), name(new), String::new())
+            }
             (Some(old), None) => ("take off".to_string(), name(old), String::new()),
             (old, Some(new)) => {
                 let instead = match old {

@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An auto mode in the front ends that searches when the savegames change and beeps at a better outfit ([gdr-1038](https://github.com/paxel/grimdawnresistor/issues/39), [gdr-1061](https://github.com/paxel/grimdawnresistor/issues/62)).
 - Components and gear of the recipes every smith knows from the start are proposed, and a missing ingredient is crafted first ([gdr-1044](https://github.com/paxel/grimdawnresistor/issues/45)).
 - Item names are shown in the colour of their rarity, the old and the new item ([gdr-1046](https://github.com/paxel/grimdawnresistor/issues/47)).
-- Rows where something is to do are marked in yellow on black and the others are faint, in the front ends and on a terminal ([gdr-1045](https://github.com/paxel/grimdawnresistor/issues/46)).
+- Rows where something is to do are marked in yellow on black and the others are faint, in the front ends and on a terminal; an item that stays and gets a component reads `socket` ([gdr-1045](https://github.com/paxel/grimdawnresistor/issues/46), [gdr-1062](https://github.com/paxel/grimdawnresistor/issues/63)).
 - The search runs on several cores, half of them unless `--threads` names another number ([gdr-1047](https://github.com/paxel/grimdawnresistor/issues/48)).
 
 ### Changed
