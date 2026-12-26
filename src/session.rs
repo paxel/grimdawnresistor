@@ -220,6 +220,7 @@ impl Session {
         self.selected = Some(index);
         self.form = self.settings.form(&self.characters[index]);
         self.proposal = None;
+        self.mark = None;
         self.saves_changed = false;
         self.searched_at = None;
         self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
