@@ -455,11 +455,16 @@ struct Reach<'a> {
 }
 
 impl Reach<'_> {
+    /// Out of time or stopped: no branch is told apart any more.
+    fn over(&self) -> bool {
+        Instant::now() >= self.until || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
+    }
+
     /// False when no set with these first choices reaches the proven
     /// resistances. Out of time, stopped or failed, the branch stays.
     fn open(&self, prefix: &[Option<usize>]) -> bool {
         use microlp::ComparisonOp;
-        if Instant::now() >= self.until || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        if self.over() {
             return true;
         }
         let mut program = self.program.clone();
@@ -2562,6 +2567,8 @@ const SPLIT: usize = 2;
 /// How many slots deep the branches that cannot reach the proven
 /// resistances are left out: each slot more leaves out more of them.
 const SIFTED: usize = 3;
+/// With more branches than this, they are not cut finer.
+const MANY: usize = 10_000;
 
 #[derive(Clone)]
 struct Search<'a> {
@@ -3087,6 +3094,12 @@ impl<'a> Search<'a> {
         // no thread to run out of them while another still has a big one.
         let mut tasks = vec![Vec::new()];
         for depth in 0..(SIFTED + 1).min(self.steps.len()) {
+            // Out of time nothing is sifted any more, and every slot more
+            // multiplies the branches: they stay as fine as they are then,
+            // and so do branches that are many enough already.
+            if depth >= SPLIT && (reach.over() || tasks.len() > MANY) {
+                break;
+            }
             tasks = self.grown(&tasks);
             if depth < SIFTED {
                 tasks = reach.sifted(tasks, threads);
