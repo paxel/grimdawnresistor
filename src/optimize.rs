@@ -1335,6 +1335,8 @@ impl Problem<'_> {
         const LOWEST: f64 = -10_000.0;
         // What a worn item that stays adds to the count: less than any point.
         const WORN: f64 = 1e-4;
+        // How long the solver runs before it is asked again.
+        const STRETCH: Duration = Duration::from_millis(250);
         // Two counts closer than this are the same.
         const TIE: f64 = 0.005;
         type Row = Vec<(Variable, f64)>;
@@ -1606,6 +1608,10 @@ impl Problem<'_> {
         // items that have their row.
         let mut open: Vec<Open> = vec![(program, f64::INFINITY, Vec::new())];
         let mut best: Option<(Found, f64)> = None;
+        let mut options = microlp::SolveOptions::default();
+        options.time_limit = Some(STRETCH);
+        // Far below what a worn item adds, so that none of them is missed.
+        options.tolerances.prune_epsilon = 1e-11;
         loop {
             let reached = best.as_ref().map_or(f64::NEG_INFINITY, |(_, own)| *own);
             open.retain(|(_, bound, _)| *bound > reached + TIE);
@@ -1619,18 +1625,27 @@ impl Problem<'_> {
                     ..found
                 })
             };
-            let Some(left) = limit.checked_sub(started.elapsed()) else {
+            // In short stretches, to see a stop and the end of the time.
+            let over =
+                || started.elapsed() >= limit || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+            if over() {
                 return unproven(best);
+            }
+            let mut outcome = program.solve_with(options.clone());
+            // The solution, or `Some(None)` when nothing fits this program.
+            let solution = loop {
+                match outcome {
+                    Ok(solved) if solved.is_optimal() => break solved.into_solution().ok().map(Some),
+                    Ok(_) if over() => break None,
+                    Ok(solved) => outcome = solved.resume(),
+                    Err(microlp::Error::Infeasible) => break Some(None),
+                    Err(_) => break None,
+                }
             };
-            program.set_time_limit(left);
-            let solution = match program.solve() {
-                Ok(outcome) if outcome.is_optimal() => outcome.into_solution().ok(),
-                // Nothing fits this program.
-                Err(microlp::Error::Infeasible) => continue,
-                _ => None,
-            };
-            let Some(solution) = solution else {
-                return unproven(best);
+            let solution = match solution {
+                Some(Some(solution)) => solution,
+                Some(None) => continue,
+                None => return unproven(best),
             };
             let objective = solution.objective();
             if objective <= reached + TIE {

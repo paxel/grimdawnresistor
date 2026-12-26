@@ -273,7 +273,7 @@ the best set found so far is printed and marked as not proven optimal.
 
 The resistances come first and are searched alone. A solver for integer programs
 ([microlp](https://github.com/Specy/microlp/)) has the first try at them, on one core and for a
-quarter of the limit; it usually proves the best resistances within seconds. `gdr` rates the
+quarter of the limit; for most characters it proves the best resistances sooner than the search. `gdr` rates the
 solver's set once more itself and takes it only when the numbers agree. When the solver does not
 get there, the search goes on from the best set the solver has. The other goals are always left to
 the search.
