@@ -277,7 +277,8 @@ The resistances come first and are searched alone. A solver for integer programs
 quarter of the limit; for most characters it proves the best resistances sooner than the search. `gdr` rates the
 solver's set once more itself and takes it only when the numbers agree. When the solver does not
 get there, the search goes on from the best set the solver has. The other goals are always left to
-the search.
+the search. With the best resistances proven, the same program tells the search beforehand which
+choices for its first three slots cannot reach them any more, and the search leaves those out.
 
 The search runs on half the cores, so that the game next to it keeps the other half;
 `--threads` names another number. A search that ends on its own gives the same answer with any

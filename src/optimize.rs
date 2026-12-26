@@ -336,6 +336,8 @@ struct Run<'a> {
     limit: Duration,
     /// Sets to start from.
     start: Vec<&'a Found>,
+    /// Which branches can still reach `known_first`.
+    reach: Option<&'a Reach<'a>>,
 }
 
 /// The result of a search.
@@ -406,6 +408,76 @@ struct Sets<'a> {
     tiers: Vec<Vec<Candidate>>,
     /// Per set, the base items seen so far; the position is the piece number.
     bases: Vec<Vec<&'a str>>,
+}
+
+/// In the program of the resistances: a capped resistance is worth more
+/// than all resistance points together.
+const CAPPED: f64 = 10_000.0;
+const LOWEST: f64 = -10_000.0;
+/// What a worn item that stays adds to the count: less than any point.
+const WORN: f64 = 1e-4;
+/// Two counts closer than this are the same.
+const TIE: f64 = 0.005;
+type Row = Vec<(microlp::Variable, f64)>;
+
+/// The program of the resistances and what its rows are made of.
+struct Drawn<'g> {
+    program: microlp::Problem,
+    /// One choice per candidate, with the first slot of its group.
+    picks: Vec<(microlp::Variable, Slot, &'g Candidate)>,
+    /// The choices per group, in the order of its candidates.
+    places: Vec<Vec<microlp::Variable>>,
+    flats: Vec<Row>,
+    percents: Vec<Row>,
+    /// Per attribute, how far the choices can move it: the flat bonus
+    /// down and up, the percent bonus down and up.
+    span: [[f64; 4]; 3],
+    flat: [f64; 3],
+    percent: [f64; 3],
+    spent: Vec<Option<microlp::Variable>>,
+    listed: bool,
+}
+
+/// Tells which branches of a search can still reach the resistances that
+/// were proven: the others hold no set worth finding.
+struct Reach<'a> {
+    program: microlp::Problem,
+    places: Vec<Vec<microlp::Variable>>,
+    /// Per step of the search, its group and the number of its slot there.
+    of_step: Vec<(usize, usize)>,
+    until: Instant,
+    stop: Option<&'a AtomicBool>,
+}
+
+impl Reach<'_> {
+    /// False when no set with these first choices reaches the proven
+    /// resistances. Out of time, stopped or failed, the branch stays.
+    fn open(&self, prefix: &[Option<usize>]) -> bool {
+        use microlp::ComparisonOp;
+        if Instant::now() >= self.until || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return true;
+        }
+        let mut program = self.program.clone();
+        // Per group: the slots the prefix decides, and the choices it takes.
+        let mut by_group: BTreeMap<usize, (usize, Vec<usize>)> = BTreeMap::new();
+        for (choice, (group, _)) in prefix.iter().zip(&self.of_step) {
+            let entry = by_group.entry(*group).or_default();
+            entry.0 += 1;
+            entry.1.extend(choice);
+        }
+        for (group, (decided, positions)) in by_group {
+            for position in &positions {
+                program.add_constraint(&[(self.places[group][*position], 1.0)][..], ComparisonOp::Ge, 1.0);
+            }
+            let slots = self.of_step.iter().filter(|(of, _)| *of == group).count();
+            if decided == slots {
+                // Nothing else of the group comes.
+                let row: Row = self.places[group].iter().map(|choice| (*choice, 1.0)).collect();
+                program.add_constraint(&row[..], ComparisonOp::Le, positions.len() as f64);
+            }
+        }
+        !matches!(program.solve(), Err(microlp::Error::Infeasible))
+    }
 }
 
 /// Slots that take the same items, such as the two rings.
@@ -1097,9 +1169,29 @@ impl<'a> Problem<'a> {
             }
         };
         arrange(&mut groups, false);
+        let known_first = (lead.complete && !lead.timed_out).then_some(lead.first);
+        let limit = self.time_limit.saturating_sub(started.elapsed());
+        // With the resistances proven, the branches that cannot reach them
+        // are told apart before the search enters them, for an eighth of
+        // the time at most.
+        let reach = known_first.map(|known| {
+            let drawn = self.drawn(&groups, &fixed, &sets.tiers, without, Some(known));
+            Reach {
+                program: drawn.program,
+                places: drawn.places,
+                of_step: groups
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(number, group)| (0..group.slots.len()).map(move |slot| (number, slot)))
+                    .collect(),
+                until: Instant::now() + limit / 8,
+                stop: self.stop,
+            }
+        });
         let run = Run {
-            known_first: (lead.complete && !lead.timed_out).then_some(lead.first),
-            limit: self.time_limit.saturating_sub(started.elapsed()),
+            known_first,
+            limit,
+            reach: reach.as_ref(),
             // The first one stays when the later one is no better.
             start: start.iter().chain(lead.complete.then_some(&lead)).collect(),
             ..Run::default()
@@ -1184,7 +1276,7 @@ impl<'a> Problem<'a> {
         for start in &run.start {
             search.start_from(fixed, start);
         }
-        search.run(self.threads);
+        search.run(self.threads, run.reach);
         let mut found = Found {
             slots: BTreeMap::new(),
             components: BTreeMap::new(),
@@ -1312,38 +1404,28 @@ impl<'a> Problem<'a> {
 }
 
 impl Problem<'_> {
-    /// The best set for the resistances alone, found and proven by a solver
-    /// for integer programs instead of the search. Out of time or failed,
-    /// it gives the best set it has with `timed_out` set, or `None`; `None`
-    /// as well when the rating of this module does not confirm its count.
-    ///
-    /// Items, components, scarce materials, raised caps and set bonuses are
-    /// in the program as they are. What the wearer can wear is not linear;
-    /// the program holds a weaker form of it, and a set that still cannot
-    /// be worn is ruled out and the program solved again.
-    fn solved_lead(
+    /// The integer program of the resistances. With `known`, the capped
+    /// resistances and points a set has to reach, it is the program of the
+    /// sets that reach them instead, with every choice free to be taken
+    /// in part: what does not fit that program fits no set.
+    fn drawn<'g>(
         &self,
-        groups: &[Group],
+        groups: &'g [Group],
         fixed: &[Candidate],
         tiers: &[Vec<Candidate>],
         without: &Without,
-        limit: Duration,
-    ) -> Option<Found> {
+        known: Option<[f32; 2]>,
+    ) -> Drawn<'g> {
         use microlp::{ComparisonOp, OptimizationDirection, Problem as Program, Variable};
-        // Worth more than all resistance points together.
-        const CAPPED: f64 = 10_000.0;
-        const LOWEST: f64 = -10_000.0;
-        // What a worn item that stays adds to the count: less than any point.
-        const WORN: f64 = 1e-4;
-        // How long the solver runs before it is asked again.
-        const STRETCH: Duration = Duration::from_millis(250);
-        // Two counts closer than this are the same.
-        const TIE: f64 = 0.005;
-        type Row = Vec<(Variable, f64)>;
-        // A program, what it can reach at most, and the items that have their row.
-        type Open = (Program, f64, Vec<(usize, usize)>);
-
-        let started = Instant::now();
+        // A choice that is taken or not; in part as well when `whole` is false.
+        fn switch(program: &mut Program, whole: bool, worth: f64) -> Variable {
+            if whole {
+                program.add_binary_var(worth)
+            } else {
+                program.add_var(0.0, (0.0, 1.0))
+            }
+        }
+        let whole = known.is_none();
         let resist = self.resist;
         let dims = resist.resistances.len();
         let mut program = Program::new(OptimizationDirection::Maximize);
@@ -1396,15 +1478,18 @@ impl Problem<'_> {
         // The lowest value each resistance can have, and the highest percent bonus.
         let mut lowest = value.clone();
         let mut picks: Vec<(Variable, Slot, &Candidate)> = Vec::new();
+        let mut places: Vec<Vec<Variable>> = Vec::new();
         let mut asking: Vec<(Row, Attributes)> = Vec::new();
         for group in groups {
+            let mut of_group = Vec::new();
             let mut all: Row = Vec::new();
             let mut by_item: BTreeMap<usize, Row> = BTreeMap::new();
             for candidate in &group.candidates {
                 // Among equal sets the one that keeps most of what is worn.
                 let worn = candidate.component.is_none()
                     && matches!(self.pool.items[candidate.index].location, Location::Equipped(slot) if group.slots.contains(&slot));
-                let choice = program.add_binary_var(if worn { WORN } else { 0.0 });
+                let choice = switch(&mut program, whole, if worn { WORN } else { 0.0 });
+                of_group.push(choice);
                 picks.push((choice, group.slots[0], candidate));
                 all.push((choice, 1.0));
                 by_item.entry(candidate.index).or_default().push((choice, 1.0));
@@ -1452,6 +1537,7 @@ impl Problem<'_> {
                 }
             }
             program.add_constraint(&all[..], ComparisonOp::Le, count);
+            places.push(of_group);
             for (index, variants) in by_item {
                 if variants.len() > 1 {
                     program.add_constraint(&variants[..], ComparisonOp::Le, 1.0);
@@ -1496,7 +1582,7 @@ impl Problem<'_> {
                 if *of != set || owned[set].contains(piece) {
                     continue;
                 }
-                let held = program.add_binary_var(0.0);
+                let held = switch(&mut program, whole, 0.0);
                 let mut least = uses.clone();
                 least.push((held, -1.0));
                 program.add_constraint(&least[..], ComparisonOp::Ge, 0.0);
@@ -1509,7 +1595,7 @@ impl Problem<'_> {
             let mut one: Row = Vec::new();
             let top = tiers.len() - 1;
             for (number, tier) in tiers.iter().enumerate() {
-                let on = program.add_binary_var(0.0);
+                let on = switch(&mut program, whole, 0.0);
                 one.push((on, 1.0));
                 if number > 0 {
                     count.push((on, -(number as f64)));
@@ -1565,9 +1651,12 @@ impl Problem<'_> {
         let capped = resist.prefer == Prefer::Capped;
         let at = f64::from(resist.capped_at() - EPSILON);
         let target = resist.target.map_or(f64::INFINITY, f64::from);
+        let mut all_points: Row = Vec::new();
+        let mut all_reached: Row = Vec::new();
         for r in 0..dims {
             // No more than the value, no more than the limit.
-            let points = program.add_var(1.0, (LOWEST, target));
+            let points = program.add_var(if whole { 1.0 } else { 0.0 }, (LOWEST, target));
+            all_points.push((points, 1.0));
             let mut row = vec![(points, 1.0)];
             row.extend(gains[r].iter().map(|(choice, gain)| (*choice, -gain)));
             program.add_constraint(&row[..], ComparisonOp::Le, value[r]);
@@ -1576,7 +1665,8 @@ impl Problem<'_> {
             program.add_constraint(&row[..], ComparisonOp::Le, cap[r]);
             if capped {
                 // On only when the value reaches the cap.
-                let reached = program.add_binary_var(CAPPED);
+                let reached = switch(&mut program, whole, CAPPED);
+                all_reached.push((reached, 1.0));
                 let slack = (at - lowest[r]).max(0.0);
                 let mut row = gains[r].clone();
                 row.push((reached, -slack));
@@ -1584,6 +1674,12 @@ impl Problem<'_> {
             }
         }
 
+        if let Some([capped, points]) = known {
+            program.add_constraint(&all_points[..], ComparisonOp::Ge, f64::from(points) - TIE);
+            if !all_reached.is_empty() {
+                program.add_constraint(&all_reached[..], ComparisonOp::Ge, f64::from(capped) - TIE);
+            }
+        }
         // What the items ask of the wearer is not in the program: the
         // solver is slow with it. A set that cannot be worn splits the
         // program in two instead, on an item of the set that asks most of
@@ -1604,6 +1700,56 @@ impl Problem<'_> {
             }
             program.add_constraint(&row[..], ComparisonOp::Le, f64::from(all));
         }
+        Drawn {
+            program,
+            picks,
+            places,
+            flats,
+            percents,
+            span,
+            flat,
+            percent,
+            spent,
+            listed,
+        }
+    }
+
+    /// The best set for the resistances alone, found and proven by a solver
+    /// for integer programs instead of the search. Out of time or failed,
+    /// it gives the best set it has with `timed_out` set, or `None`; `None`
+    /// as well when the rating of this module does not confirm its count.
+    ///
+    /// Items, components, scarce materials, raised caps and set bonuses are
+    /// in the program as they are. What the wearer can wear is not linear;
+    /// the program holds a weaker form of it, and a set that still cannot
+    /// be worn is ruled out and the program solved again.
+    fn solved_lead(
+        &self,
+        groups: &[Group],
+        fixed: &[Candidate],
+        tiers: &[Vec<Candidate>],
+        without: &Without,
+        limit: Duration,
+    ) -> Option<Found> {
+        use microlp::{ComparisonOp, Problem as Program, Variable};
+        // How long the solver runs before it is asked again.
+        const STRETCH: Duration = Duration::from_millis(250);
+        // A program, what it can reach at most, and the items that have their row.
+        type Open = (Program, f64, Vec<(usize, usize)>);
+
+        let started = Instant::now();
+        let Drawn {
+            program,
+            picks,
+            flats,
+            percents,
+            span,
+            flat,
+            percent,
+            spent,
+            listed,
+            ..
+        } = self.drawn(groups, fixed, tiers, without, None);
         // The programs still to solve: what they can reach at most, and the
         // items that have their row.
         let mut open: Vec<Open> = vec![(program, f64::INFINITY, Vec::new())];
@@ -2298,6 +2444,9 @@ impl Shared {
 
 /// How many slots deep a search is cut into branches for its threads.
 const SPLIT: usize = 2;
+/// How many slots deep when the branches that cannot reach the proven
+/// resistances are left out: each slot more leaves out more of them.
+const SIFTED: usize = 3;
 
 #[derive(Clone)]
 struct Search<'a> {
@@ -2771,8 +2920,8 @@ impl<'a> Search<'a> {
     /// first slots; the threads take them in order and tell each other the
     /// best set found. The answer is the same for any number of threads
     /// when the search ends on its own.
-    fn run(&mut self, threads: usize) {
-        let tasks = self.tasks();
+    fn run(&mut self, threads: usize, reach: Option<&Reach>) {
+        let tasks = self.tasks(reach);
         let shared = Arc::new(Shared {
             lead: Mutex::new(self.best.map(|score| Lead {
                 score,
@@ -2808,17 +2957,28 @@ impl<'a> Search<'a> {
 
     /// The branches of the tree, in the order one thread would walk them:
     /// each is the choice for the first slots.
-    fn tasks(&mut self) -> Vec<Vec<Option<usize>>> {
+    fn tasks(&mut self, reach: Option<&Reach>) -> Vec<Vec<Option<usize>>> {
         if self.steps.len() < SPLIT {
             return vec![Vec::new()];
         }
+        let deep = match reach {
+            Some(_) => SIFTED.min(self.steps.len()),
+            None => SPLIT,
+        };
         let mut tasks = Vec::new();
-        self.split(0, &mut Vec::new(), &mut tasks);
+        self.split(deep, reach, &mut Vec::new(), &mut tasks);
         tasks
     }
 
-    fn split(&mut self, depth: usize, prefix: &mut Vec<Option<usize>>, tasks: &mut Vec<Vec<Option<usize>>>) {
-        if depth == SPLIT {
+    fn split(
+        &mut self,
+        deep: usize,
+        reach: Option<&Reach>,
+        prefix: &mut Vec<Option<usize>>,
+        tasks: &mut Vec<Vec<Option<usize>>>,
+    ) {
+        let depth = prefix.len();
+        if depth == deep {
             tasks.push(prefix.clone());
             return;
         }
@@ -2828,14 +2988,18 @@ impl<'a> Search<'a> {
                 continue;
             };
             prefix.push(Some(position));
-            self.split(depth + 1, prefix, tasks);
+            if reach.is_none_or(|reach| reach.open(prefix)) {
+                self.split(deep, reach, prefix, tasks);
+            }
             prefix.pop();
             self.leave(depth, position, needs);
         }
         self.clear(depth);
         if !self.must_fill {
             prefix.push(None);
-            self.split(depth + 1, prefix, tasks);
+            if reach.is_none_or(|reach| reach.open(prefix)) {
+                self.split(deep, reach, prefix, tasks);
+            }
             prefix.pop();
         }
     }
