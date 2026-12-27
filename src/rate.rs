@@ -117,8 +117,11 @@ impl Weighting {
                 } else {
                     OTHER
                 };
+                // Only a shield blocks.
+                let shield = self.answers.weapons == WeaponSetup::Shield;
                 let sum: f32 = fields(*way)
                     .iter()
+                    .filter(|(field, _)| shield || !field.contains("Block"))
                     .map(|(field, worth)| worth * stats.get(field))
                     .sum();
                 share * sum

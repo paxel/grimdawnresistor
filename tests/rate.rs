@@ -57,6 +57,10 @@ fn the_named_ways_of_staying_alive_count_most_and_the_others_a_little() {
     let health = stats(&[("characterLifeModifier", 10.0)]);
     assert!(life.stats(&health) > armor.stats(&health));
     assert!(armor.stats(&health) > 0.0);
+    // Block counts only for a build that holds a shield.
+    let block = stats(&[("defensiveBlockModifier", 10.0)]);
+    assert_eq!(armor.stats(&block), 0.0);
+    assert!(weighting(|q| q.weapons = "shield".to_string()).stats(&block) > 0.0);
     let second = weighting(|q| q.second_survive = "life".to_string());
     assert!(second.stats(&health) > armor.stats(&health));
     assert!(life.stats(&health) > second.stats(&health));
