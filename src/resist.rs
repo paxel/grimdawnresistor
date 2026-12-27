@@ -281,9 +281,11 @@ pub struct ResistGoal {
     /// The share of the second goal, in percent, that may be given up for
     /// resistance points above [`Self::keep`]; `None`: nothing of it.
     pub sacrifice: Option<f32>,
-    /// With [`Self::keep`]: up to where the second goal comes before the
-    /// resistance points above it, as a rule what is worn now reaches of
-    /// it, less [`Self::sacrifice`]. `None`: all of it comes before them.
+    /// Up to where the second goal comes before the resistance points
+    /// above [`Self::keep`], or before all of them with the balanced way:
+    /// as a rule what is worn now reaches of it, less [`Self::sacrifice`].
+    /// `None`: all of it comes before the points above [`Self::keep`], and
+    /// after every point with the balanced way.
     pub floor: Option<f32>,
 }
 
@@ -318,13 +320,20 @@ impl ResistGoal {
         let limit = self.limit(cap);
         match (self.prefer, self.keep.get(&resistance)) {
             (Prefer::Capped, Some(keep)) => limit.min(*keep),
+            // The balanced way keeps no points back from the floor.
+            (Prefer::Balanced, _) if self.floor.is_some() => limit.min(0.0),
             _ => limit,
         }
     }
 
-    /// True when points above [`Self::keep`] only break ties.
+    /// True when not every point comes before the other goals: those
+    /// above [`Self::keep`], or with the balanced way and a
+    /// [`Self::floor`] all of them.
     pub fn keeps(&self) -> bool {
-        self.prefer == Prefer::Capped && !self.keep.is_empty()
+        match self.prefer {
+            Prefer::Capped => !self.keep.is_empty(),
+            Prefer::Balanced => self.floor.is_some(),
+        }
     }
 
     /// Up to where the second goal comes before the points above

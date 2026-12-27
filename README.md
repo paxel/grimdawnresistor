@@ -145,11 +145,11 @@ gdr Hero --damage fire --sacrifice 10
 ```
 
 `--sacrifice 0` gives up nothing of what is worn now, and `--sacrifice 100` puts every
-resistance point before the damage. With `--resist-goal balanced` the share is not looked at:
-there every missing point comes before the damage.
+resistance point before the damage.
 
-`--resist-goal balanced` looks at the missing points alone, before the other goals. It gives up
-a capped resistance when that fills a larger hole somewhere else:
+`--resist-goal balanced` does not count the capped resistances and holds no resistance where it
+is: after the damage that `--sacrifice` protects, the set with the fewest missing points in total
+wins. It gives up a capped resistance when that fills a larger hole somewhere else:
 
 ```sh
 gdr Hero --damage fire --resist-goal balanced

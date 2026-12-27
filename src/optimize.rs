@@ -925,6 +925,7 @@ impl<'a> Problem<'a> {
         let started = Instant::now();
         let every_point = ResistGoal {
             keep: BTreeMap::new(),
+            floor: None,
             ..self.resist.clone()
         };
         let first = Problem {

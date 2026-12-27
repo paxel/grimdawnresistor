@@ -102,7 +102,9 @@ fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Eval
     };
     // The points that come before the other goals: each resistance up to
     // what the goal keeps of it. Those above decide last.
-    let keeps = resist.prefer == Prefer::Capped && !resist.keep.is_empty();
+    // The balanced way with a floor keeps all of them for later.
+    let all_later = resist.prefer == Prefer::Balanced && resist.floor.is_some();
+    let keeps = all_later || (resist.prefer == Prefer::Capped && !resist.keep.is_empty());
     let kept: f32 = e
         .resistances
         .iter()
@@ -110,7 +112,8 @@ fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Eval
             let limit = resist
                 .target
                 .map_or(v.cap + resist.overcap, |t| t.min(v.cap + resist.overcap));
-            let keep = resist.keep.get(&v.resistance).filter(|_| keeps);
+            let keep = resist.keep.get(&v.resistance).filter(|_| keeps && !all_later);
+            let keep = if all_later { Some(&0.0) } else { keep };
             v.value.min(keep.map_or(limit, |keep| limit.min(*keep)))
         })
         .sum();
@@ -3228,13 +3231,17 @@ fn up_to_the_given_share_of_the_damage_goes_for_points_above_what_is_worn() {
         }
     }
     let strict = resist_goal(&[Resistance::Fire]);
-    let chosen = |sacrifice: Option<f32>| {
+    let chosen_by = |prefer: Prefer, sacrifice: Option<f32>| {
         let asked = ResistGoal {
+            prefer,
             sacrifice,
             ..strict.clone()
         };
         let keeping = ResistGoal {
-            keep: problem(&pool, &damage, &asked).worn_values(),
+            keep: match prefer {
+                Prefer::Capped => problem(&pool, &damage, &asked).worn_values(),
+                Prefer::Balanced => BTreeMap::new(),
+            },
             floor: problem(&pool, &damage, &asked).worn_floor(),
             ..asked.clone()
         };
@@ -3242,6 +3249,7 @@ fn up_to_the_given_share_of_the_damage_goes_for_points_above_what_is_worn() {
         assert!(solution.proven_optimal);
         names(&pool, &solution.slots)
     };
+    let chosen = |sacrifice| chosen_by(Prefer::Capped, sacrifice);
     // Nothing of the damage may go: the most damage wins.
     assert_eq!(chosen(None), vec![(Slot::Head, "Hot Helm".to_string())]);
     // Five percent may go: the most points among the sets that keep the
@@ -3252,4 +3260,10 @@ fn up_to_the_given_share_of_the_damage_goes_for_points_above_what_is_worn() {
     assert_eq!(chosen(Some(0.0)), vec![(Slot::Head, "Hot Helm".to_string())]);
     // All of it may go: the most points.
     assert_eq!(chosen(Some(100.0)), vec![(Slot::Head, "Dull Helm".to_string())]);
+    // The balanced way: every point first when nothing is said, and the
+    // same floor when a share is given.
+    let balanced = |sacrifice| chosen_by(Prefer::Balanced, sacrifice);
+    assert_eq!(balanced(None), vec![(Slot::Head, "Dull Helm".to_string())]);
+    assert_eq!(balanced(Some(5.0)), vec![(Slot::Head, "Warm Helm".to_string())]);
+    assert_eq!(balanced(Some(100.0)), vec![(Slot::Head, "Dull Helm".to_string())]);
 }

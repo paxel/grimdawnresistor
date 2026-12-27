@@ -343,7 +343,7 @@ pub const FIELDS: [Field; 21] = [
     Field {
         id: FieldId::Sacrifice,
         label: "Sacrifice",
-        hint: "percent of today's damage that may go for more resistance; not with balanced",
+        hint: "percent of today's damage that may go for more resistance",
         kind: Kind::Text,
     },
     Field {
