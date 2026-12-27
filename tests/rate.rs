@@ -130,6 +130,11 @@ fn pets_count_for_a_pet_build_and_the_play_style_shifts_passives_and_attacks() {
     // A build without pets gives a pet nothing.
     assert_eq!(melee.skill(&pet, 1), 0.0);
     assert!(master.skill(&pet, 2) > master.skill(&pet, 1));
+    // What a pet learns counts with every level, for a pet build only.
+    let learns = node(SkillKind::PetModifier, &[&[], &[]]);
+    assert!(master.skill(&learns, 2) > master.skill(&learns, 1));
+    assert!(master.skill(&learns, 1) > 0.0);
+    assert_eq!(melee.skill(&learns, 2), 0.0);
     // What an item or a skill gives to pets counts for the pet build only.
     let bonus = stats(&[("pet:offensiveTotalDamageModifier", 40.0)]);
     assert!(master.stats(&bonus) > 0.0);

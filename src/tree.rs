@@ -32,6 +32,8 @@ pub enum SkillKind {
     Modifier,
     /// Changes how the skill it hangs on works; one point, on or off.
     Transmuter,
+    /// Gives the pet it hangs on a skill of its own.
+    PetModifier,
 }
 
 impl SkillKind {
@@ -39,6 +41,8 @@ impl SkillKind {
     pub fn of(class: &str) -> Self {
         if class.contains("Transmuter") {
             Self::Transmuter
+        } else if class.contains("PetModifier") {
+            Self::PetModifier
         } else if class == "Skill_Modifier"
             || class == "Skill_ProjectileModifier"
             || class.starts_with("SkillSecondary_")
@@ -145,27 +149,40 @@ impl GameData {
             };
             let mut mastery: Option<Mastery> = None;
             let mut skills: Vec<SkillNode> = Vec::new();
+            // The skills a form brings along: they follow its level.
+            let mut granted: Vec<String> = Vec::new();
+            for slot in 1..=99 {
+                if let Some(name) = tree.text(&format!("skillName{slot}"))
+                    && let Some(record) = self.db.record(name)?
+                {
+                    granted.extend(
+                        record
+                            .texts("grantedSkills")
+                            .into_iter()
+                            .map(crate::arz::normalize),
+                    );
+                }
+            }
             for slot in 1..=99 {
                 let Some(name) = tree.text(&format!("skillName{slot}")) else {
                     continue;
                 };
-                // The game's trees name some records more than once.
+                // The game's trees name some records more than once, and
+                // name skills that another skill gives for no point.
                 let known = crate::arz::normalize(name);
-                if skills.iter().any(|skill: &SkillNode| skill.record == known) {
+                if skills.iter().any(|skill: &SkillNode| skill.record == known) || granted.contains(&known) {
                     continue;
                 }
                 let Some(record) = self.db.record(name)? else {
                     continue;
                 };
                 let class = record.text("Class").unwrap_or_default();
-                // An aura can keep its name and its levels with its buff.
-                let buff = match record.text("buffSkillName") {
-                    Some(buff) => self.db.record(buff)?,
-                    None => None,
-                };
+                // An aura can keep its name and its levels with its buff,
+                // a modifier of a pet with the skill it gives the pet.
+                let behind = self.behind(&record)?;
                 let of_both = |field: &str| {
                     let own = record.get(field).map(|_| &record);
-                    own.or(buff.as_ref().filter(|buff| buff.get(field).is_some()))
+                    own.or(behind.iter().find(|other| other.get(field).is_some()))
                 };
                 let max_level =
                     of_both("skillMaxLevel").map_or(1.0, |r| r.number("skillMaxLevel").max(1.0)) as u32;
@@ -193,7 +210,9 @@ impl GameData {
                 };
                 let kind = SkillKind::of(class);
                 let parent = match kind {
-                    SkillKind::Modifier | SkillKind::Transmuter => self.parent(&record, &skills)?,
+                    SkillKind::Modifier | SkillKind::Transmuter | SkillKind::PetModifier => {
+                        self.parent(&record, &skills)?
+                    }
                     _ => None,
                 };
                 skills.push(self.node(name, shown, kind, parent, &record, max_level)?);
@@ -206,6 +225,25 @@ impl GameData {
         Ok(masteries)
     }
 
+    /// The records a skill keeps part of itself in: its buff, the skill
+    /// it gives a pet, and that skill's buff.
+    fn behind(&self, record: &Record) -> Result<Vec<Record>> {
+        let mut behind = Vec::new();
+        let next = |name: Option<&str>| -> Result<Option<Record>> {
+            match name {
+                Some(name) => self.db.record(name),
+                None => Ok(None),
+            }
+        };
+        let buff = next(record.text("buffSkillName"))?;
+        let pet = next(record.text("petSkillName"))?;
+        let pet_buff = next(pet.as_ref().and_then(|pet| pet.text("buffSkillName")))?;
+        behind.extend(buff);
+        behind.extend(pet);
+        behind.extend(pet_buff);
+        Ok(behind)
+    }
+
     /// The skill a modifier hangs on: the one its record names, or the last
     /// skill before it in the tree that is no modifier itself.
     fn parent(&self, record: &Record, before: &[SkillNode]) -> Result<Option<usize>> {
@@ -215,9 +253,12 @@ impl GameData {
                 return Ok(Some(at));
             }
         }
-        Ok(before
-            .iter()
-            .rposition(|skill| !matches!(skill.kind, SkillKind::Modifier | SkillKind::Transmuter)))
+        Ok(before.iter().rposition(|skill| {
+            !matches!(
+                skill.kind,
+                SkillKind::Modifier | SkillKind::Transmuter | SkillKind::PetModifier
+            )
+        }))
     }
 
     fn node(
@@ -230,24 +271,30 @@ impl GameData {
         max_level: u32,
     ) -> Result<SkillNode> {
         // An aura or a buff keeps what it gives in a record of its own.
-        let buff = match record.text("buffSkillName") {
-            Some(buff) => self.db.record(buff)?,
-            None => None,
+        // What a pet's skill gives, the pet has, not the character.
+        let behind = self.behind(record)?;
+        let buff = match kind {
+            SkillKind::PetModifier => None,
+            _ => behind.first(),
         };
         let mut stats = Vec::new();
         for level in 0..max_level as usize {
             let mut sum = Stats::default();
             self.add_stats(&mut sum, record, level)?;
-            if let Some(buff) = &buff {
+            if let Some(buff) = buff {
                 self.add_stats(&mut sum, buff, level)?;
             }
             stats.push(sum);
         }
         let own = |field: &str| {
             let values = record.numbers(field);
-            match (&buff, values.is_empty()) {
-                (Some(buff), true) => buff.numbers(field),
-                _ => values,
+            match values.is_empty() {
+                true => behind
+                    .iter()
+                    .map(|other| other.numbers(field))
+                    .find(|values| !values.is_empty())
+                    .unwrap_or_default(),
+                false => values,
             }
         };
         let weapon = own("weaponDamagePct");

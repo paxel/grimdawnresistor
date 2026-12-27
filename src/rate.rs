@@ -238,6 +238,8 @@ impl Weighting {
             }
             // A modifier adds to the skill it hangs on: flat damage and
             // weapon damage count as that skill's do.
+            // What a pet learns counts like more levels of the pet.
+            SkillKind::PetModifier => self.pet_share() * PET_LEVEL * level as f32,
             SkillKind::Modifier | SkillKind::Transmuter => {
                 self.stats(stats).max(self.attack(node, stats, weapon))
             }

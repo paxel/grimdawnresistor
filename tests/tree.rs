@@ -10,6 +10,111 @@ fn the_masteries_are_read_with_their_skills_and_the_points_of_the_levels() {
     let mut g = game("tree-read");
     g.wizard_records();
     g.write();
+    read(&g);
+}
+
+#[test]
+fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
+    use common::{int, num, text};
+    let mut g = game("tree-pets");
+    let folder = "records/skills/playerclass03";
+    let name = |id: &str| format!("{folder}/{id}.dbr");
+    g.arz.record(
+        &name("_classtree_class03"),
+        &[
+            ("skillName1", text(&name("_classtraining_class03"))),
+            ("skillName2", text(&name("summon_raven1"))),
+            ("skillName3", text(&name("summon_raven2_petmodifier"))),
+            ("skillName4", text(&name("form1"))),
+            ("skillName5", text(&name("form1_claws"))),
+        ],
+    );
+    g.arz.record(
+        &name("_classtraining_class03"),
+        &[
+            ("Class", text("Skill_Mastery")),
+            ("skillDisplayName", text("tagClass03")),
+            ("skillMaxLevel", int(50)),
+        ],
+    );
+    g.arz.record(
+        &name("summon_raven1"),
+        &[
+            ("Class", text("Skill_SpawnPet")),
+            ("skillDisplayName", text("tagRaven")),
+            ("skillTier", int(1)),
+            ("skillMaxLevel", int(16)),
+        ],
+    );
+    // A modifier of a pet keeps name, tier and levels with the skill it
+    // gives the pet, or with that skill's buff.
+    g.arz.record(
+        &name("summon_raven2_petmodifier"),
+        &[
+            ("Class", text("SkillSecondary_PetModifier")),
+            ("petSkillName", text(&name("pets/heal1"))),
+        ],
+    );
+    g.arz.record(
+        &name("pets/heal1"),
+        &[
+            ("Class", text("Skill_BuffRadius")),
+            ("buffSkillName", text(&name("pets/heal1_buff"))),
+        ],
+    );
+    g.arz.record(
+        &name("pets/heal1_buff"),
+        &[
+            ("Class", text("SkillBuff_Passive")),
+            ("skillDisplayName", text("tagHeal")),
+            ("skillTier", int(3)),
+            ("skillMaxLevel", int(12)),
+            ("characterLifeRegen", num(50.0)),
+        ],
+    );
+    // A form brings an attack along: it takes no points of its own.
+    g.arz.record(
+        &name("form1"),
+        &[
+            ("Class", text("Skill_Shapeshift")),
+            ("skillDisplayName", text("tagForm")),
+            ("skillTier", int(1)),
+            ("skillMaxLevel", int(16)),
+            ("grantedSkills", text(&name("form1_claws"))),
+        ],
+    );
+    g.arz.record(
+        &name("form1_claws"),
+        &[
+            ("Class", text("Skill_AttackWeapon")),
+            ("skillDisplayName", text("tagClaws")),
+            ("skillMaxLevel", int(16)),
+        ],
+    );
+    g.texts
+        .push_str("tagClass03=Occultist\ntagRaven=Raven\ntagHeal=Mend Flesh\ntagForm=Form\ntagClaws=Claws\n");
+    g.write();
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let masteries = data.masteries().unwrap();
+    let skills = &masteries[0].skills;
+    let names: Vec<&str> = skills.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["Raven", "Mend Flesh", "Form"]);
+    let heal = &skills[1];
+    assert_eq!(heal.kind, SkillKind::PetModifier);
+    assert_eq!((heal.tier, heal.max_level, heal.parent), (3, 12, Some(0)));
+    assert_eq!(
+        heal.record,
+        "records/skills/playerclass03/summon_raven2_petmodifier.dbr"
+    );
+    // What the pet's skill gives is the pet's, not the character's.
+    assert_eq!(heal.stats[0].get("characterLifeRegen"), 0.0);
+}
+
+fn read(g: &common::TestGame) {
     let data = GameData::open(&GamePaths {
         game_dir: g.game_dir(),
         save_dir: g.save_dir(),
