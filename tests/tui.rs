@@ -86,6 +86,7 @@ fn tick(tui: &mut Tui, label: &str, name: &str) {
     assert!(tui.menu.is_some(), "{label} opens no menu");
     let field = grimdawnresistor::form::FIELDS
         .iter()
+        .chain(&grimdawnresistor::form::WIZARD_FIELDS)
         .find(|field| field.label == label)
         .unwrap();
     let at = tui
@@ -521,6 +522,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Staying alive, second",
         "Play style",
         "Area or single target",
+        "Skills to keep",
         "Game folder",
         "Answer the questions and plan.",
         "s plan",
@@ -540,13 +542,18 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     press(&mut tui, KeyCode::Enter);
     assert!(chosen_line(&mut tui).contains("yes"));
 
+    // The skills to keep are ticked in a menu of the skills by name.
+    tick(&mut tui, "Skills to keep", "Swing");
+    assert_eq!(tui.session.form.build.keep, "Swing");
+
     // `s` plans: the plan is drawn, turning points and headings apart.
     press(&mut tui, KeyCode::Char('s'));
     assert_eq!(tui.session.message, None);
     let text = screen(&mut tui);
     assert!(text.contains("Build plan for a new character"), "{text}");
+    // The mastery of the skill to keep comes first.
     assert!(
-        text.contains("Masteries: Rogue (proposed) + Soldier (proposed)"),
+        text.contains("Masteries: Soldier (proposed) + Rogue (proposed)"),
         "{text}"
     );
     assert!(

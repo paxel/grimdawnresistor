@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use common::machine;
-use grimdawnresistor::form::Form;
+use grimdawnresistor::form::{Form, WIZARD_FIELDS};
 use grimdawnresistor::item::Slot;
 use grimdawnresistor::paths::PathSettings;
 use grimdawnresistor::session::Session;
@@ -489,11 +489,18 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels.len(), 10);
+    assert_eq!(labels.len(), 11);
     assert_eq!(labels[0], "Masteries");
     assert_ne!(session.entries().len(), gear);
     assert!(session.guide.is_none());
     assert!(!session.plan_changed());
+
+    // The skills to keep are offered by name.
+    let keep = WIZARD_FIELDS
+        .iter()
+        .find(|field| field.label == "Skills to keep")
+        .unwrap();
+    assert_eq!(session.choices(keep), ["Swing", "Thick Skin"]);
 
     // A new character: the masteries are proposed, the plan starts at level 2.
     session.new_character = true;
@@ -531,6 +538,18 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     assert!(session.form.build.planned);
     assert_eq!(session.form.damage, "fire");
     assert_eq!(session.form.weapons, "two-hand");
+
+    // A skill to keep is in the plan from the first point it can have.
+    session.new_character = true;
+    session.form.build.keep = "Swing".to_string();
+    session.plan();
+    assert_eq!(session.message, None);
+    let text = session.guide.as_ref().expect("a plan").text();
+    assert!(
+        text.contains("\nLevel 2: Soldier +1 (1), Swing +2 (2);"),
+        "{text}"
+    );
+    session.new_character = false;
 
     // An answer that is none is said, and the plan stays.
     session.form.build.source = "luck".to_string();

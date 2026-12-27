@@ -478,3 +478,54 @@ fn no_level_takes_out_a_point_it_puts_in() {
     }
     assert!(held.values().sum::<u32>() <= 99);
 }
+
+#[test]
+fn a_skill_the_player_wants_kept_is_filled_first_and_never_taken_out() {
+    let (soldier, rogue) = (soldier(), rogue());
+    let masteries = vec![&soldier, &rogue];
+    let all = points_by(MAX_LEVEL, &points());
+    let empty = Allocation::empty(&masteries);
+    // The fire skill is no use to a physical build: it gets nothing.
+    let (weights, answers) = weights();
+    let plain = Build::new(masteries.clone(), &weights, &answers);
+    assert_eq!(plain.target(&empty, all).skills[0][3], 0);
+    // Named, it is full, and the rest is planned around it.
+    let questions = Questions {
+        keep: "warm hands".to_string(),
+        ..Questions::default()
+    };
+    let answers = questions.answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&answers), &answers);
+    let warm = soldier.skills[3].max_level;
+    let target = build.target(&empty, all);
+    assert_eq!(target.skills[0][3], warm);
+    assert_eq!(target.skills[0][..3], [16, 12, 12]);
+    // With few points it comes before everything else.
+    let few = build.target(&empty, 4);
+    assert_eq!(few.skills[0][3], 4 - few.bars[0]);
+    // The plan fills it as soon as its bar is there, and no step takes it out.
+    let steps = build.steps(&empty, &target, 1, 0, &points());
+    let mut have = 0;
+    let mut others = 0;
+    for step in &steps {
+        for out in &step.take_out {
+            assert_ne!(build.name(out.place), "Warm Hands", "level {}", step.level);
+        }
+        for spend in &step.spend {
+            match build.name(spend.place) {
+                "Warm Hands" => have = spend.total,
+                "Soldier" => {}
+                _ if have < warm => others += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(have, warm);
+    assert_eq!(others, 0, "other skills were taken before the kept one was full");
+    // A character that has the points keeps them.
+    let mut start = empty.clone();
+    start.bars[0] = 10;
+    start.skills[0][3] = 5;
+    let kept = build.target(&start, 20);
+    assert_eq!(kept.skills[0][3], warm);
+}

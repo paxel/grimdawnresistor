@@ -60,6 +60,8 @@ pub struct Session {
     pub guide: Option<Guide>,
     /// What that plan was made from: the answers, and for whom.
     planned: Option<(Questions, Option<String>)>,
+    /// The skills the menu of "Skills to keep" offers, and for whom.
+    skill_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
     /// The result of the last search.
     pub proposal: Option<Proposal>,
     /// What went wrong last, for the user to read.
@@ -123,6 +125,7 @@ impl Session {
             new_character: false,
             guide: None,
             planned: None,
+            skill_names: std::cell::RefCell::new(None),
             proposal: None,
             message: None,
             job: None,
@@ -267,6 +270,19 @@ impl Session {
     /// The names the menu of a pick field offers.
     pub fn choices(&self, field: &Field) -> Vec<String> {
         match field.kind {
+            Kind::Pick(List::Skills) => {
+                let who = self.planned_for();
+                let mut known = self.skill_names.borrow_mut();
+                if known.as_ref().is_none_or(|(of, _)| *of != who) {
+                    let names = self
+                        .paths
+                        .as_ref()
+                        .and_then(|paths| guide::skill_names(paths, who.as_deref()).ok())
+                        .unwrap_or_default();
+                    *known = Some((who, names));
+                }
+                known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
+            }
             Kind::Pick(List::Mules) => self
                 .characters
                 .iter()

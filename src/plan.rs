@@ -11,6 +11,10 @@ use crate::wizard::{Answers, Source, Style, Survive};
 use crate::{Error, Result};
 
 /// The highest level a character reaches.
+/// What a point in a skill the player wants kept counts more than any
+/// other point in the order of the plan.
+const KEPT_FIRST: f32 = 1.0e6;
+
 pub const MAX_LEVEL: u32 = 100;
 /// The level from which a second mastery can be taken.
 pub const SECOND_MASTERY_LEVEL: u32 = 10;
@@ -210,6 +214,8 @@ pub struct Build<'a> {
     attacks: usize,
     /// The attribute of each level's point, the one of level 2 first.
     attributes: Vec<Attribute>,
+    /// The skills the player wants kept and filled.
+    keep: Vec<Place>,
 }
 
 impl<'a> Build<'a> {
@@ -239,6 +245,29 @@ impl<'a> Build<'a> {
                     .collect()
             })
             .collect();
+        let mut keep = Vec::new();
+        // The attacks the player names are buttons the player wants.
+        let mut pressed = Vec::new();
+        for (m, mastery) in masteries.iter().enumerate() {
+            for (s, node) in mastery.skills.iter().enumerate() {
+                if !answers
+                    .keep
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&node.name))
+                {
+                    continue;
+                }
+                keep.push(Place {
+                    mastery: m,
+                    skill: Some(s),
+                });
+                for at in [Some(s), node.parent].into_iter().flatten() {
+                    if mastery.skills[at].kind == SkillKind::Attack && !pressed.contains(&(m, at)) {
+                        pressed.push((m, at));
+                    }
+                }
+            }
+        }
         Self {
             masteries,
             bars,
@@ -246,9 +275,43 @@ impl<'a> Build<'a> {
             attacks: match answers.style {
                 Style::Few => 2,
                 Style::Many => 6,
-            },
+            }
+            .max(pressed.len()),
             attributes: attributes(attribute_shares(answers)),
+            keep,
         }
+    }
+
+    /// The skills of the build the player wants kept.
+    pub fn kept(&self) -> &[Place] {
+        &self.keep
+    }
+
+    /// `start` with the kept skills filled, as far as `points` more points
+    /// go, the first one named in the tree first.
+    fn floor(&self, start: &Allocation, points: u32) -> Allocation {
+        let mut now = start.clone();
+        let budget = start.spent() + points;
+        for place in &self.keep {
+            let Some(skill) = place.skill else {
+                continue;
+            };
+            let node = &self.masteries[place.mastery].skills[skill];
+            let mut levels = node.max_level.saturating_sub(held(&now, *place));
+            let mut next = self.with(&now, place.mastery, skill, levels);
+            let over = next.spent().saturating_sub(budget);
+            if over >= levels {
+                continue;
+            }
+            if over > 0 {
+                levels -= over;
+                next = self.with(&now, place.mastery, skill, levels);
+            }
+            if self.allowed(&next) {
+                now = next;
+            }
+        }
+        now
     }
 
     /// The name of a place.
@@ -405,6 +468,10 @@ impl<'a> Build<'a> {
     /// that makes the build worth more. The moves undo what the first part
     /// took too early: a cheap skill whose points do more in a late one.
     pub fn target(&self, start: &Allocation, points: u32) -> Allocation {
+        // What the player wants kept comes first and is not moved again.
+        let filled = self.floor(start, points);
+        let points = points - (filled.spent() - start.spent());
+        let start = &filled;
         let mut now = self.greedy(start, points);
         loop {
             let worth = self.worth(&now);
@@ -475,7 +542,15 @@ impl<'a> Build<'a> {
                         gain / points as f32
                     })
                     .fold(0.0, f32::max);
-                Some(own + opens)
+                // The bar a kept skill waits for comes first too.
+                let wanted = self.keep.iter().any(|kept| {
+                    kept.mastery == m
+                        && kept.skill.is_some_and(|s| {
+                            target.skills[m][s] > now.skills[m][s]
+                                && mastery.skills[s].mastery_level() > now.bars[m]
+                        })
+                });
+                Some(own + opens + if wanted { KEPT_FIRST } else { 0.0 })
             }
             Some(s) => {
                 let node = &mastery.skills[s];
@@ -501,7 +576,12 @@ impl<'a> Build<'a> {
                         self.worth_at(other, target.skills[m][o]) / (target.skills[m][o] + 1) as f32
                     })
                     .fold(0.0, f32::max);
-                Some(own + hangs)
+                // What the player wants kept is filled before the rest.
+                let wanted = match self.keep.contains(&place) {
+                    true => KEPT_FIRST,
+                    false => 0.0,
+                };
+                Some(own + hangs + wanted)
             }
         }
     }
@@ -799,19 +879,30 @@ pub fn choose<'a>(
                 build.worth(&alone)
             })
             .collect();
-        (build.worth(&target), parts)
+        // The mastery with more of the skills to keep counts as the one
+        // that carries more: it is taken first.
+        let kept = |m: usize| build.kept().iter().filter(|place| place.mastery == m).count();
+        let first = match masteries.len() {
+            2 if kept(0) != kept(1) => usize::from(kept(1) > kept(0)),
+            2 => usize::from(parts[1] > parts[0]),
+            _ => 0,
+        };
+        (build.kept().len(), build.worth(&target), first)
     };
     let open: Vec<&Mastery> = all
         .iter()
         .filter(|mastery| !chosen.iter().any(|have| have.record == mastery.record))
         .collect();
-    let mut best: Option<(f32, Vec<&Mastery>)> = None;
+    // The masteries that hold most of the skills the player wants kept
+    // come first, then the ones worth most.
+    let mut best: Option<((usize, f32), Vec<&Mastery>)> = None;
     let mut offer = |masteries: Vec<&'a Mastery>| {
-        let (total, parts) = worth(&masteries);
+        let (kept, total, first) = worth(&masteries);
+        let total = (kept, total);
         if best.as_ref().is_none_or(|(most, _)| total > *most) {
             let mut ordered = masteries;
             // Only masteries the character does not have yet change places.
-            if fixed.is_empty() && parts.len() == 2 && parts[1] > parts[0] {
+            if fixed.is_empty() && first == 1 {
                 ordered.swap(0, 1);
             }
             best = Some((total, ordered));

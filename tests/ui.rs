@@ -174,6 +174,7 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
         "Staying alive, second",
         "Play style",
         "Area or single target",
+        "Skills to keep",
         "Game folder",
         "Save folder",
     ] {

@@ -337,6 +337,34 @@ pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) ->
     Ok(plan)
 }
 
+/// The names of the skills a plan can keep: the skills of the masteries
+/// the character has, or of all masteries for a new character.
+pub fn skill_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<String>> {
+    let masteries = GameData::open(paths)?.masteries()?;
+    let mut has = Vec::new();
+    if let Some(name) = character {
+        for file in paths.character_files() {
+            let hero = Character::open(&file)?;
+            if hero.name.eq_ignore_ascii_case(name) {
+                has = Standing::of(&hero)?.skills;
+            }
+        }
+    }
+    let own = |mastery: &&Mastery| has.iter().any(|(record, _)| *record == mastery.record);
+    let mut names: Vec<String> = Vec::new();
+    for mastery in masteries
+        .iter()
+        .filter(|mastery| !masteries.iter().any(|m| own(&m)) || own(mastery))
+    {
+        for node in &mastery.skills {
+            if !names.contains(&node.name) {
+                names.push(node.name.clone());
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
@@ -384,6 +412,21 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
 
     // The skills.
     let build = Build::new(masteries.clone(), &weights, answers);
+    for name in &answers.keep {
+        let known = |node: &crate::tree::SkillNode| node.name.eq_ignore_ascii_case(name);
+        if !masteries.iter().any(|mastery| mastery.skills.iter().any(known)) {
+            let names: Vec<&str> = masteries
+                .iter()
+                .flat_map(|mastery| mastery.skills.iter().map(|node| node.name.as_str()))
+                .collect();
+            let of: Vec<&str> = masteries.iter().map(|mastery| mastery.name.as_str()).collect();
+            return Err(Error::Input(format!(
+                "skills to keep: {} has no skill {name}; its skills: {}",
+                of.join(" + "),
+                names.join(", ")
+            )));
+        }
+    }
     let mut start = Allocation::empty(&masteries);
     for (m, mastery) in masteries.iter().enumerate() {
         start.bars[m] = has(&mastery.record).unwrap_or(0).min(mastery.max_level);

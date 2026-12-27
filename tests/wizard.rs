@@ -4,8 +4,8 @@ use grimdawnresistor::optimize::WeaponSetup;
 use grimdawnresistor::wizard::{Focus, Questions, Source, Style, Survive};
 
 #[test]
-fn the_wizard_asks_ten_questions_and_the_default_answers_are_a_build() {
-    assert_eq!(WIZARD_FIELDS.len(), 10);
+fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
+    assert_eq!(WIZARD_FIELDS.len(), 11);
     let answers = Questions::default().answers().unwrap();
     assert!(answers.masteries.is_empty());
     assert_eq!(answers.source, Source::Melee);
@@ -17,13 +17,14 @@ fn the_wizard_asks_ten_questions_and_the_default_answers_are_a_build() {
     assert_eq!(answers.second_survive, None);
     assert_eq!(answers.style, Style::Few);
     assert_eq!(answers.focus, Focus::Area);
+    assert!(answers.keep.is_empty());
 }
 
 #[test]
 fn every_choice_of_every_question_is_an_answer() {
     for field in &WIZARD_FIELDS {
         let Kind::Choice(values) = field.kind else {
-            assert_eq!(field.id, FieldId::BuildMasteries);
+            assert!(matches!(field.id, FieldId::BuildMasteries | FieldId::BuildKeep));
             continue;
         };
         for (value, _) in values {
@@ -49,9 +50,11 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         second_survive: "leech".to_string(),
         style: "many".to_string(),
         focus: "single".to_string(),
+        keep: " Werewolf ,, blood of dreeg".to_string(),
         planned: false,
     };
     let answers = questions.answers().unwrap();
+    assert_eq!(answers.keep, ["Werewolf", "blood of dreeg"]);
     assert_eq!(answers.masteries, ["Soldier", "occultist"]);
     assert_eq!(answers.source, Source::Pets);
     assert_eq!(answers.second_source, None);

@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.5.0]
 
 ### Added
-- A build wizard asks ten questions about a build: masteries, damage sources and types, weapons, ways of staying alive, play style and area or single target ([gdr-1049](https://github.com/paxel/grimdawnresistor/issues/50)).
+- A build wizard asks questions about a build: masteries, damage sources and types, weapons, ways of staying alive, play style and area or single target ([gdr-1049](https://github.com/paxel/grimdawnresistor/issues/50)).
 - The answers are kept with the character and set the damage types and the weapons of the gear search ([gdr-1050](https://github.com/paxel/grimdawnresistor/issues/51)).
 - For a new character the wizard proposes the two masteries, or the second one to a mastery the player names; a character that has masteries keeps them ([gdr-1054](https://github.com/paxel/grimdawnresistor/issues/55)).
 - The wizard plans the skill points of the build to level 100, one line for every level, for the bare character without bonus levels from items ([gdr-1052](https://github.com/paxel/grimdawnresistor/issues/53)).
@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Every level of the plan names the attribute its point goes to: physique, cunning or spirit ([gdr-1058](https://github.com/paxel/grimdawnresistor/issues/59)).
 - For a character with a plan the gear search shows attribute points it wants moved as a deviation from the plan: what the plan says and what the set needs ([gdr-1059](https://github.com/paxel/grimdawnresistor/issues/60)).
 - The wizard is a second mode of gdr next to the gear search: in the window, in the terminal front end (`w`) and on the command line (`--wizard`) ([gdr-1060](https://github.com/paxel/grimdawnresistor/issues/61)).
+- The wizard takes the names of skills to keep: the plan never takes them out and fills them first ([gdr-1069](https://github.com/paxel/grimdawnresistor/issues/70)).
 
 ---
 

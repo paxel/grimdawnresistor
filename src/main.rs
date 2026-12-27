@@ -148,6 +148,10 @@ struct Cli {
     #[arg(long)]
     focus: Option<String>,
 
+    /// Wizard: skills the plan keeps and fills, separated by commas
+    #[arg(long)]
+    keep: Option<String>,
+
     /// Seconds the search may take
     #[arg(long, default_value_t = report::DEFAULT_TIME_LIMIT.as_secs())]
     time_limit: u64,
@@ -188,6 +192,7 @@ fn run(cli: &Cli) -> Result<String> {
         &cli.second_survive,
         &cli.style,
         &cli.focus,
+        &cli.keep,
     ];
     let answered = answers.iter().any(|answer| answer.is_some());
     let build = Questions {
@@ -201,6 +206,7 @@ fn run(cli: &Cli) -> Result<String> {
         second_survive: answer(&cli.second_survive, defaults.second_survive),
         style: answer(&cli.style, defaults.style),
         focus: answer(&cli.focus, defaults.focus),
+        keep: answer(&cli.keep, defaults.keep),
         // A gear search that is given answers is one for a character with a plan.
         planned: answered && !cli.wizard,
     };

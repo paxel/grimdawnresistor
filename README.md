@@ -273,7 +273,7 @@ it can be started from the application menu wherever `gdr` was unpacked.
 
 ### The build wizard
 
-The wizard is the second mode of gdr, next to the gear search. It asks ten questions about a
+The wizard is the second mode of gdr, next to the gear search. It asks questions about a
 build and plans the skill points and the devotion points from the answers. The plan is shown;
 nothing is written into a savegame.
 
@@ -299,6 +299,12 @@ plan for the chosen character, or for a new one with "New character" on.
 | Staying alive, second | `--second-survive` | the same, or none                                  |
 | Play style            | `--style`          | `few` buttons or `many` active skills              |
 | Area or single target | `--focus`          | `area` or `single`                                 |
+| Skills to keep        | `--keep`           | names of skills, e.g. `"Werewolf,Voracity"`        |
+
+A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
+allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the
+build is about when the wizard would spend their points elsewhere. In the front ends the names
+are ticked in a menu. For a new character the mastery of these skills is taken first.
 
 The plan has these parts:
 

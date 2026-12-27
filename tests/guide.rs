@@ -169,6 +169,19 @@ fn the_plan_names_masteries_where_the_points_end_and_every_step() {
     assert_eq!(guide.lines[0].text, "Masteries: Soldier + Rogue (proposed)");
 }
 
+#[test]
+fn a_skill_to_keep_that_the_masteries_do_not_have_is_said() {
+    let questions = Questions {
+        keep: "Fireball".to_string(),
+        ..Questions::default()
+    };
+    let error = guide(&tables(), &questions.answers().unwrap(), &Standing::default()).unwrap_err();
+    let text = error.to_string();
+    assert!(text.starts_with("skills to keep: "), "{text}");
+    assert!(text.contains(" has no skill Fireball; its skills: "), "{text}");
+    assert!(text.contains("Swing"), "{text}");
+}
+
 fn guide_of(questions: &Questions) -> Guide {
     guide(&tables(), &questions.answers().unwrap(), &Standing::default()).unwrap()
 }

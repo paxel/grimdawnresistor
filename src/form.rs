@@ -122,8 +122,8 @@ fn number<T: std::str::FromStr>(what: &str, text: &str) -> Result<T> {
         .map_err(|_| Error::Input(format!("{what}: {text} is not a number")))
 }
 
-/// The ten questions of the build wizard, in the order they are asked.
-pub const WIZARD_FIELDS: [Field; 10] = [
+/// The questions of the build wizard, in the order they are asked.
+pub const WIZARD_FIELDS: [Field; 11] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
@@ -183,6 +183,12 @@ pub const WIZARD_FIELDS: [Field; 10] = [
         label: "Area or single target",
         hint: "what the build is to kill first",
         kind: Kind::Choice(wizard::FOCUS),
+    },
+    Field {
+        id: FieldId::BuildKeep,
+        label: "Skills to keep",
+        hint: "skills the plan never takes out, and fills",
+        kind: Kind::Pick(List::Skills),
     },
 ];
 
@@ -323,6 +329,7 @@ pub enum FieldId {
     BuildSecondSurvive,
     BuildStyle,
     BuildFocus,
+    BuildKeep,
 }
 
 /// How a field is filled in.
@@ -347,6 +354,9 @@ pub enum List {
     Slots,
     /// The other characters; only the session knows them.
     Mules,
+    /// The skills of the masteries a plan can take; only the session
+    /// knows them.
+    Skills,
 }
 
 impl List {
@@ -360,7 +370,7 @@ impl List {
                 .collect(),
             Self::Resistances => Resistance::ALL.iter().map(|r| r.name().to_string()).collect(),
             Self::Slots => Slot::ALL.iter().map(|slot| slot.name().to_string()).collect(),
-            Self::Mules => Vec::new(),
+            Self::Mules | Self::Skills => Vec::new(),
         }
     }
 }
@@ -545,6 +555,7 @@ impl Form {
             FieldId::BuildSecondSurvive => &self.build.second_survive,
             FieldId::BuildStyle => &self.build.style,
             FieldId::BuildFocus => &self.build.focus,
+            FieldId::BuildKeep => &self.build.keep,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
             FieldId::Weapons => &self.weapons,
@@ -579,6 +590,7 @@ impl Form {
             FieldId::BuildSecondSurvive => &mut self.build.second_survive,
             FieldId::BuildStyle => &mut self.build.style,
             FieldId::BuildFocus => &mut self.build.focus,
+            FieldId::BuildKeep => &mut self.build.keep,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
             FieldId::Weapons => &mut self.weapons,
