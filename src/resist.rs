@@ -273,6 +273,11 @@ pub struct ResistGoal {
     pub target: Option<f32>,
     /// Resistance from skills and devotions, given by hand.
     pub base: BTreeMap<Resistance, f32>,
+    /// With [`Prefer::Capped`]: up to where the points of each resistance
+    /// come before the other goals, as a rule its value with what is worn
+    /// now. Points above it only decide between sets that are equal in
+    /// everything else. Empty: every point up to the limit comes first.
+    pub keep: BTreeMap<Resistance, f32>,
 }
 
 impl Default for ResistGoal {
@@ -284,6 +289,7 @@ impl Default for ResistGoal {
             overcap: 0.0,
             target: None,
             base: BTreeMap::new(),
+            keep: BTreeMap::new(),
         }
     }
 }
@@ -294,6 +300,22 @@ impl ResistGoal {
     pub fn limit(&self, cap: f32) -> f32 {
         let limit = cap + self.overcap;
         self.target.map_or(limit, |target| limit.min(target))
+    }
+
+    /// Up to where the points of a resistance with the given cap come
+    /// before the other goals: its limit, or what [`Self::keep`] holds
+    /// for it when that is lower.
+    pub fn kept(&self, resistance: Resistance, cap: f32) -> f32 {
+        let limit = self.limit(cap);
+        match (self.prefer, self.keep.get(&resistance)) {
+            (Prefer::Capped, Some(keep)) => limit.min(*keep),
+            _ => limit,
+        }
+    }
+
+    /// True when points above [`Self::keep`] only break ties.
+    pub fn keeps(&self) -> bool {
+        self.prefer == Prefer::Capped && !self.keep.is_empty()
     }
 
     /// The value a resistance has to reach to count as capped: the cap

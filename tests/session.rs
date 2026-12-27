@@ -426,7 +426,7 @@ fn auto_mode_beeps_at_a_better_item_and_not_at_useless_loot() {
 
 /// A proposal without proof that puts `component` into the head, with the
 /// scores `scores`.
-fn unproven(component: &str, scores: [f32; 4]) -> grimdawnresistor::report::Proposal {
+fn unproven(component: &str, scores: [f32; 5]) -> grimdawnresistor::report::Proposal {
     use grimdawnresistor::report::{Part, Proposal};
     Proposal {
         main: Part {
@@ -449,26 +449,26 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
     let (folders, env) = machine("session-no-better");
     let mut session = Session::start(env, folders);
     // The first proposal of auto mode asks for a change: a beep.
-    session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0]), true);
+    session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
     // Another outfit of the same worth: no beep.
-    session.show(unproven("Quartz", [5.0, 380.0, 100.0, 0.0]), true);
+    session.show(unproven("Quartz", [5.0, 380.0, 100.0, 0.0, 0.0]), true);
     assert!(!session.take_beep());
     // A worse one, and then one as good as the best before: no beep.
-    session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0]), true);
+    session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0, 0.0]), true);
     assert!(!session.take_beep());
-    session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0]), true);
+    session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0, 0.0]), true);
     assert!(!session.take_beep());
     // More damage with the same resistances: a beep.
-    session.show(unproven("Ruby", [5.0, 380.0, 101.0, 0.0]), true);
+    session.show(unproven("Ruby", [5.0, 380.0, 101.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
     // A search by hand never beeps, and auto mode has to beat what it showed.
-    session.show(unproven("Opal", [6.0, 300.0, 50.0, 0.0]), false);
+    session.show(unproven("Opal", [6.0, 300.0, 50.0, 0.0, 0.0]), false);
     assert!(!session.take_beep());
-    session.show(unproven("Ruby", [5.0, 380.0, 101.0, 0.0]), true);
+    session.show(unproven("Ruby", [5.0, 380.0, 101.0, 0.0, 0.0]), true);
     assert!(!session.take_beep());
     // Another character starts anew, also with the same form.
     session.select(1);
-    session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0]), true);
+    session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
 }

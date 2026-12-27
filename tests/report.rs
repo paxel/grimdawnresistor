@@ -23,6 +23,7 @@ fn options(character: &str) -> Options {
             overcap: 0.0,
             target: None,
             base: BTreeMap::new(),
+            keep: BTreeMap::new(),
         },
         damage: DamageGoal {
             types: vec![DamageType::Fire],

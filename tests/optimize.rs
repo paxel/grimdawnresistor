@@ -71,6 +71,7 @@ pub fn resist_goal(list: &[Resistance]) -> ResistGoal {
         overcap: 0.0,
         target: None,
         base: BTreeMap::new(),
+        keep: BTreeMap::new(),
     }
 }
 
@@ -89,7 +90,7 @@ const FIRST_MASTERY: &str = "mastery:records/skills/playerclass01";
 const ALL_SKILLS: &str = "skill:*";
 
 /// The goals of a set in the order of the mode.
-fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Evaluation) -> [f32; 4] {
+fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Evaluation) -> [f32; 5] {
     // Counted by hand, not taken from the evaluation: capped means 80, or
     // the target when that is lower, whatever an item did to the cap.
     let line = resist.target.map_or(80.0, |target| target.min(80.0));
@@ -97,10 +98,25 @@ fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Eval
         Prefer::Capped => e.resistances.iter().filter(|v| v.value >= line - 1e-3).count() as f32,
         Prefer::Balanced => 0.0,
     };
+    // The points that come before the other goals: each resistance up to
+    // what the goal keeps of it. Those above decide last.
+    let keeps = resist.prefer == Prefer::Capped && !resist.keep.is_empty();
+    let kept: f32 = e
+        .resistances
+        .iter()
+        .map(|v| {
+            let limit = resist
+                .target
+                .map_or(v.cap + resist.overcap, |t| t.min(v.cap + resist.overcap));
+            let keep = resist.keep.get(&v.resistance).filter(|_| keeps);
+            v.value.min(keep.map_or(limit, |keep| limit.min(*keep)))
+        })
+        .sum();
+    let last = if keeps { e.counted } else { 0.0 };
     match mode {
-        Mode::Damage => [capped, e.counted, e.damage, e.skills],
-        Mode::Skills => [capped, e.counted, e.skills, e.damage],
-        Mode::Tank => [capped, e.counted, e.toughness, e.damage],
+        Mode::Damage => [capped, kept, e.damage, e.skills, last],
+        Mode::Skills => [capped, kept, e.skills, e.damage, last],
+        Mode::Tank => [capped, kept, e.toughness, e.damage, last],
     }
 }
 
@@ -439,7 +455,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
 }
 
 /// Every way to fill the slots, to check the search against.
-fn brute_force(problem: &Problem) -> [f32; 4] {
+fn brute_force(problem: &Problem) -> [f32; 5] {
     let kinds = [
         ItemKind::Head,
         ItemKind::Chest,
@@ -495,7 +511,7 @@ fn brute_force(problem: &Problem) -> [f32; 4] {
         }
         options.push(picks);
     }
-    let mut best: Option<[f32; 4]> = None;
+    let mut best: Option<[f32; 5]> = None;
     let mut counter = vec![0usize; options.len()];
     loop {
         let chosen: Vec<usize> = fixed
@@ -504,8 +520,8 @@ fn brute_force(problem: &Problem) -> [f32; 4] {
             .chain(counter.iter().zip(&options).flat_map(|(c, o)| o[*c].clone()))
             .collect();
         let score = ordered(problem.resist, problem.mode, &problem.evaluate(&chosen));
-        let beats = |b: [f32; 4]| {
-            for n in 0..4 {
+        let beats = |b: [f32; 5]| {
+            for n in 0..5 {
                 if (score[n] - b[n]).abs() > 1e-3 {
                     return score[n] > b[n];
                 }
@@ -519,7 +535,7 @@ fn brute_force(problem: &Problem) -> [f32; 4] {
         let mut n = 0;
         loop {
             if n == counter.len() {
-                return best.unwrap_or([f32::MIN; 4]);
+                return best.unwrap_or([f32::MIN; 5]);
             }
             counter[n] += 1;
             if counter[n] < options[n].len() {
@@ -1924,7 +1940,7 @@ fn the_components_count_when_the_items_are_chosen() {
 }
 
 /// Every way to pick items and to put the loose components into them.
-fn brute_force_with_components(problem: &Problem) -> [f32; 4] {
+fn brute_force_with_components(problem: &Problem) -> [f32; 5] {
     let pool = problem.pool;
     let of_kind = |kind: ItemKind| -> Vec<usize> {
         (0..pool.items.len())
@@ -1947,7 +1963,7 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 4] {
             wider.extend(sets.iter().map(|set| [set.as_slice(), &[*a, *b]].concat()));
         }
     }
-    let mut best: Option<[f32; 4]> = None;
+    let mut best: Option<[f32; 5]> = None;
     for chosen in &wider {
         // Per item of the set: no component, or the number of one plus 1.
         let mut choice = vec![0usize; chosen.len()];
@@ -1981,8 +1997,8 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 4] {
                     problem.mode,
                     &problem.evaluate_with(chosen, &components),
                 );
-                let beats = |b: [f32; 4]| {
-                    for n in 0..4 {
+                let beats = |b: [f32; 5]| {
+                    for n in 0..5 {
                         if (score[n] - b[n]).abs() > 1e-3 {
                             return score[n] > b[n];
                         }
@@ -2007,7 +2023,7 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 4] {
             }
         }
     }
-    best.unwrap_or([f32::MIN; 4])
+    best.unwrap_or([f32::MIN; 5])
 }
 
 #[test]
@@ -2084,6 +2100,13 @@ fn the_search_finds_what_trying_every_item_and_component_finds() {
         let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
         if round % 4 == 3 {
             resist.target = Some(60.0);
+        }
+        // In some rounds the points above a level come after the other goals.
+        if round % 3 == 2 {
+            resist.keep = [Resistance::Fire, Resistance::Cold]
+                .into_iter()
+                .map(|r| (r, next(9) as f32 * 10.0))
+                .collect();
         }
         let damage = DamageGoal {
             weights: Weights {
@@ -2913,4 +2936,161 @@ fn with_a_target_a_resistance_is_capped_when_it_reaches_the_target() {
     let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
     resist.target = Some(60.0);
     assert_eq!(head_of(&pool, &resist), "Narrow Helm");
+}
+
+#[test]
+fn no_damage_is_given_up_for_points_above_what_is_worn() {
+    // No helm caps the fire resistance. The Warm Helm brings more of it
+    // than what is worn, the Hot Helm as much and damage on top.
+    let pool = Pool {
+        items: vec![
+            worn(
+                make("Old Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+                Slot::Head,
+            ),
+            spare(make("Warm Helm", ItemKind::Head, &[("defensiveFire", 60.0)]), 0),
+            spare(
+                make(
+                    "Hot Helm",
+                    ItemKind::Head,
+                    &[("defensiveFire", 30.0), ("offensiveFireModifier", 90.0)],
+                ),
+                1,
+            ),
+            spare(
+                make(
+                    "Cool Helm",
+                    ItemKind::Head,
+                    &[("defensiveFire", 20.0), ("offensiveFireModifier", 200.0)],
+                ),
+                2,
+            ),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let damage = fire_goal();
+    let problem = |resist| Problem {
+        pool: &pool,
+        resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        toughness: Toughness::default(),
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+        threads: 1,
+    };
+    // Every point first: the Warm Helm.
+    let strict = resist_goal(&[Resistance::Fire]);
+    let solution = problem(&strict).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Warm Helm".to_string())]
+    );
+    // What is worn kept: the Hot Helm, and not the Cool Helm, which has
+    // the most damage and less fire resistance than the Old Helm.
+    let keeping = ResistGoal {
+        keep: problem(&strict).worn_values(),
+        ..strict.clone()
+    };
+    assert_eq!(keeping.keep, [(Resistance::Fire, 30.0)].into_iter().collect());
+    let solution = problem(&keeping).solve();
+    assert!(solution.proven_optimal);
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Hot Helm".to_string())]
+    );
+    // The balanced goal does not keep anything back.
+    let balanced = ResistGoal {
+        prefer: Prefer::Balanced,
+        ..keeping.clone()
+    };
+    let solution = problem(&balanced).solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![(Slot::Head, "Warm Helm".to_string())]
+    );
+}
+
+#[test]
+fn the_points_above_what_is_worn_decide_between_equal_sets_and_a_capped_resistance_beats_them() {
+    let pool = Pool {
+        items: vec![
+            worn(
+                make("Old Helm", ItemKind::Head, &[("defensiveFire", 30.0)]),
+                Slot::Head,
+            ),
+            spare(make("Warm Helm", ItemKind::Head, &[("defensiveFire", 60.0)]), 0),
+            spare(make("Mild Helm", ItemKind::Head, &[("defensiveFire", 40.0)]), 1),
+            worn(
+                make(
+                    "Old Boots",
+                    ItemKind::Feet,
+                    &[("defensiveCold", 50.0), ("offensiveFireModifier", 10.0)],
+                ),
+                Slot::Feet,
+            ),
+            // Caps the fire resistance with the Warm Helm, at the price of
+            // the cold resistance that is worn and of the damage.
+            spare(make("Fire Boots", ItemKind::Feet, &[("defensiveFire", 20.0)]), 2),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let damage = fire_goal();
+    let problem = |resist| Problem {
+        pool: &pool,
+        resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        toughness: Toughness::default(),
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+        threads: 1,
+    };
+    let strict = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+    let keeping = ResistGoal {
+        keep: problem(&strict).worn_values(),
+        ..strict.clone()
+    };
+    let solution = problem(&keeping).solve();
+    assert!(solution.proven_optimal);
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Warm Helm".to_string()),
+            (Slot::Feet, "Fire Boots".to_string())
+        ]
+    );
+    // Without the boots that cap it, the helm with the most points wins
+    // among the two that are equal in everything else.
+    let without = Problem {
+        excluded: vec![4],
+        ..problem(&keeping)
+    };
+    let solution = without.solve();
+    assert!(solution.proven_optimal);
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Warm Helm".to_string()),
+            (Slot::Feet, "Old Boots".to_string())
+        ]
+    );
 }

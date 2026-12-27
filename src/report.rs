@@ -14,7 +14,7 @@ use crate::optimize::{
 use crate::paths::GamePaths;
 use crate::pool::{Mules, Pool};
 use crate::recipes::Recipes;
-use crate::resist::ResistGoal;
+use crate::resist::{Prefer, ResistGoal};
 use crate::save::ItemKey;
 use crate::skills::SkillGoal;
 use crate::stash::{Materials, SharedStash};
@@ -465,6 +465,19 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         time_limit: options.time_limit,
         threads: options.threads.max(1),
     };
+    // With the capped resistances first, no resistance falls below what is
+    // worn now, and the points above that come after the other goals.
+    let resist = ResistGoal {
+        keep: match options.resist.prefer {
+            Prefer::Capped => problem.worn_values(),
+            Prefer::Balanced => BTreeMap::new(),
+        },
+        ..options.resist.clone()
+    };
+    let problem = Problem {
+        resist: &resist,
+        ..problem
+    };
     let before = problem.evaluate_current();
     let solution = problem.solve();
     let second = options
@@ -489,6 +502,13 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
             ..problem.clone()
         };
         scores.push(by_mode.ordered(&second.solution.evaluation));
+    }
+    // What is kept moves with what is worn, so it says nothing about a
+    // proposal against an earlier one.
+    if resist.keeps() {
+        for score in &mut scores {
+            score[1] = 0.0;
+        }
     }
     let second = match (&second, options.second_set) {
         (Some(second), Some(mode)) => Some(second_report(options, mode, stopped, &pool, second)),

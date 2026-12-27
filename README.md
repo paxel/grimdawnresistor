@@ -128,12 +128,16 @@ gdr Hero --profile fire.toml
 ### Capped or balanced
 
 Among the resistances, as many as possible at the cap of 80 come first: a set with five capped
-resistances beats one with four, however many points the four have. Among sets with as many
-capped, the one with fewer points missing in total wins. A resistance counts as capped at 80,
-or at `--target` when that is lower.
+resistances beats one with four, however many points the four have. A resistance counts as
+capped at 80, or at `--target` when that is lower.
 
-`--resist-goal balanced` looks at the missing points alone. It gives up a capped resistance when
-that fills a larger hole somewhere else:
+Among sets with as many capped, no resistance falls below what the character wears now. After
+that the other goals decide: damage, skills or toughness. The points a resistance gains above
+what is worn only decide between sets that are equal in everything else, so no damage is given
+up for a few points on a resistance that stays below the cap anyway.
+
+`--resist-goal balanced` looks at the missing points alone, before the other goals. It gives up
+a capped resistance when that fills a larger hole somewhere else:
 
 ```sh
 gdr Hero --damage fire --resist-goal balanced
@@ -141,7 +145,7 @@ gdr Hero --damage fire --resist-goal balanced
 
 ### Less than the cap
 
-Resistances always come first, up to the cap of 80. When less will do, say so with `--target`:
+Capped resistances always come first, up to the cap of 80. When less will do, say so with `--target`:
 with `--target 70` every counted resistance counts up to 70 and no further, so slots that only
 added the last points are free for damage or skills.
 
@@ -279,6 +283,11 @@ solver's set once more itself and takes it only when the numbers agree. When the
 get there, the search goes on from the best set the solver has. The other goals are always left to
 the search. With the best resistances proven, the same program tells the search beforehand which
 choices for its first three slots cannot reach them any more, and the search leaves those out.
+
+With the goal `capped`, far more sets are equal in the resistances, because the points above what
+is worn are kept for the end. The search for the other goals is then seldom through within the
+time limit and says so. To give no worse a set for it, `gdr` first searches the set with every
+resistance point first, for half the time at most, and goes on from that one.
 
 The search runs on half the cores, so that the game next to it keeps the other half;
 `--threads` names another number. A search that ends on its own gives the same answer with any
