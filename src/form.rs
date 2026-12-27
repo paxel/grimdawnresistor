@@ -14,6 +14,7 @@ use crate::pool::Mules;
 use crate::report::{DEFAULT_TIME_LIMIT, Options, default_threads};
 use crate::resist::{Difficulty, Prefer, ResistGoal, Resistance, parse_base, parse_list};
 use crate::save::ItemKey;
+use crate::wizard::{self, Questions};
 use crate::{Error, Result};
 
 /// An item that must not be chosen, with the name it is listed under.
@@ -75,6 +76,8 @@ pub struct Form {
     /// Items that must not be chosen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ruled_out: Vec<RuledOut>,
+    /// The answers to the build wizard's questions.
+    pub build: Questions,
 }
 
 impl Default for Form {
@@ -102,6 +105,7 @@ impl Default for Form {
             threads: String::new(),
             auto: false,
             ruled_out: Vec::new(),
+            build: Questions::default(),
         }
     }
 }
@@ -117,6 +121,70 @@ fn number<T: std::str::FromStr>(what: &str, text: &str) -> Result<T> {
         .parse()
         .map_err(|_| Error::Input(format!("{what}: {text} is not a number")))
 }
+
+/// The ten questions of the build wizard, in the order they are asked.
+pub const WIZARD_FIELDS: [Field; 10] = [
+    Field {
+        id: FieldId::BuildMasteries,
+        label: "Masteries",
+        hint: "new character only: one or two masteries, e.g. soldier,occultist, or propose",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::BuildSource,
+        label: "Main damage source",
+        hint: "where most of the damage comes from",
+        kind: Kind::Choice(wizard::SOURCES),
+    },
+    Field {
+        id: FieldId::BuildSecondSource,
+        label: "Second damage source",
+        hint: "what helps the main source, if anything",
+        kind: Kind::Choice(wizard::SECOND_SOURCES),
+    },
+    Field {
+        id: FieldId::BuildWeapons,
+        label: "Build weapons",
+        hint: "what the build holds in its hands",
+        kind: Kind::Choice(wizard::BUILD_WEAPONS),
+    },
+    Field {
+        id: FieldId::BuildDamage,
+        label: "Main damage type",
+        hint: "the damage type the build is about",
+        kind: Kind::Choice(wizard::DAMAGE),
+    },
+    Field {
+        id: FieldId::BuildSecondDamage,
+        label: "Second damage type",
+        hint: "a damage type that comes along, if any",
+        kind: Kind::Choice(wizard::SECOND_DAMAGE),
+    },
+    Field {
+        id: FieldId::BuildSurvive,
+        label: "Staying alive",
+        hint: "the first way of staying alive",
+        kind: Kind::Choice(wizard::SURVIVE),
+    },
+    Field {
+        id: FieldId::BuildSecondSurvive,
+        label: "Staying alive, second",
+        hint: "a second way of staying alive, if any",
+        kind: Kind::Choice(wizard::SECOND_SURVIVE),
+    },
+    Field {
+        id: FieldId::BuildStyle,
+        label: "Play style",
+        hint: "few buttons, or many active skills",
+        kind: Kind::Choice(wizard::STYLES),
+    },
+    Field {
+        id: FieldId::BuildFocus,
+        label: "Area or single target",
+        hint: "what the build is to kill first",
+        kind: Kind::Choice(wizard::FOCUS),
+    },
+];
 
 impl Form {
     /// What a run for `character` is asked to do with these options.
@@ -232,6 +300,16 @@ pub enum FieldId {
     Threads,
     Auto,
     ResistGoal,
+    BuildMasteries,
+    BuildSource,
+    BuildSecondSource,
+    BuildWeapons,
+    BuildDamage,
+    BuildSecondDamage,
+    BuildSurvive,
+    BuildSecondSurvive,
+    BuildStyle,
+    BuildFocus,
 }
 
 /// How a field is filled in.
@@ -444,6 +522,16 @@ impl Form {
             FieldId::BaseResist => &self.base_resist,
             FieldId::Overcap => &self.overcap,
             FieldId::Sacrifice => &self.sacrifice,
+            FieldId::BuildMasteries => &self.build.masteries,
+            FieldId::BuildSource => &self.build.source,
+            FieldId::BuildSecondSource => &self.build.second_source,
+            FieldId::BuildWeapons => &self.build.weapons,
+            FieldId::BuildDamage => &self.build.damage,
+            FieldId::BuildSecondDamage => &self.build.second_damage,
+            FieldId::BuildSurvive => &self.build.survive,
+            FieldId::BuildSecondSurvive => &self.build.second_survive,
+            FieldId::BuildStyle => &self.build.style,
+            FieldId::BuildFocus => &self.build.focus,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
             FieldId::Weapons => &self.weapons,
@@ -468,6 +556,16 @@ impl Form {
             FieldId::BaseResist => &mut self.base_resist,
             FieldId::Overcap => &mut self.overcap,
             FieldId::Sacrifice => &mut self.sacrifice,
+            FieldId::BuildMasteries => &mut self.build.masteries,
+            FieldId::BuildSource => &mut self.build.source,
+            FieldId::BuildSecondSource => &mut self.build.second_source,
+            FieldId::BuildWeapons => &mut self.build.weapons,
+            FieldId::BuildDamage => &mut self.build.damage,
+            FieldId::BuildSecondDamage => &mut self.build.second_damage,
+            FieldId::BuildSurvive => &mut self.build.survive,
+            FieldId::BuildSecondSurvive => &mut self.build.second_survive,
+            FieldId::BuildStyle => &mut self.build.style,
+            FieldId::BuildFocus => &mut self.build.focus,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
             FieldId::Weapons => &mut self.weapons,

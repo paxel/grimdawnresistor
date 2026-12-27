@@ -155,6 +155,7 @@ fn run(cli: &Cli) -> Result<String> {
         threads: cli.threads.map(|n| n.to_string()).unwrap_or_default(),
         auto: false,
         ruled_out: Vec::new(),
+        build: Default::default(),
     };
     let Some(character) = cli.character.clone() else {
         // The front ends take their options from their form.

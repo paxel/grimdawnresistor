@@ -1,0 +1,296 @@
+//! The build wizard: ten questions about a build, and the answers to them.
+//!
+//! The answers are all a plan is made from: the same answers give the same
+//! plan, and a changed answer gives a new one.
+
+use serde::{Deserialize, Serialize};
+
+use crate::damage::DamageType;
+use crate::optimize::WeaponSetup;
+use crate::{Error, Result};
+
+/// Where the damage of a build comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    Melee,
+    Ranged,
+    Spells,
+    Pets,
+}
+
+/// A way of staying alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Survive {
+    /// Armor and shield block.
+    Armor,
+    /// A large pool of health.
+    Life,
+    /// Health regeneration.
+    Regeneration,
+    /// Health taken back from the damage dealt.
+    Leech,
+    /// Dodged and deflected attacks.
+    Dodge,
+}
+
+/// How many skills the player wants to press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// Few buttons: passive skills and auras before active ones.
+    Few,
+    /// Many active skills.
+    Many,
+}
+
+/// What the build is to kill first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// Groups of enemies.
+    Area,
+    /// One strong enemy.
+    Single,
+}
+
+/// The values a question takes, each with the words it is shown as.
+pub type Choices = &'static [(&'static str, &'static str)];
+
+pub const SOURCES: Choices = &[
+    ("melee", "melee"),
+    ("ranged", "ranged"),
+    ("spells", "spells"),
+    ("pets", "pets"),
+];
+pub const SECOND_SOURCES: Choices = &[
+    ("", "none"),
+    ("melee", "melee"),
+    ("ranged", "ranged"),
+    ("spells", "spells"),
+    ("pets", "pets"),
+];
+pub const BUILD_WEAPONS: Choices = &[
+    ("two-hand", "two-handed"),
+    ("shield", "one-handed and shield"),
+    ("dual", "two one-handed"),
+    ("offhand", "caster off-hand"),
+];
+pub const DAMAGE: Choices = &[
+    ("physical", "physical"),
+    ("pierce", "pierce"),
+    ("fire", "fire"),
+    ("cold", "cold"),
+    ("lightning", "lightning"),
+    ("acid", "acid"),
+    ("vitality", "vitality"),
+    ("aether", "aether"),
+    ("chaos", "chaos"),
+    ("internal-trauma", "internal trauma"),
+    ("bleeding", "bleeding"),
+    ("burn", "burn"),
+    ("frostburn", "frostburn"),
+    ("electrocute", "electrocute"),
+    ("poison", "poison"),
+    ("vitality-decay", "vitality decay"),
+];
+pub const SECOND_DAMAGE: Choices = &[
+    ("", "none"),
+    ("physical", "physical"),
+    ("pierce", "pierce"),
+    ("fire", "fire"),
+    ("cold", "cold"),
+    ("lightning", "lightning"),
+    ("acid", "acid"),
+    ("vitality", "vitality"),
+    ("aether", "aether"),
+    ("chaos", "chaos"),
+    ("internal-trauma", "internal trauma"),
+    ("bleeding", "bleeding"),
+    ("burn", "burn"),
+    ("frostburn", "frostburn"),
+    ("electrocute", "electrocute"),
+    ("poison", "poison"),
+    ("vitality-decay", "vitality decay"),
+];
+pub const SURVIVE: Choices = &[
+    ("armor", "armor and block"),
+    ("life", "life"),
+    ("regeneration", "regeneration"),
+    ("leech", "leech"),
+    ("dodge", "dodge and deflect"),
+];
+pub const SECOND_SURVIVE: Choices = &[
+    ("", "none"),
+    ("armor", "armor and block"),
+    ("life", "life"),
+    ("regeneration", "regeneration"),
+    ("leech", "leech"),
+    ("dodge", "dodge and deflect"),
+];
+pub const STYLES: Choices = &[("few", "few buttons"), ("many", "many active skills")];
+pub const FOCUS: Choices = &[("area", "area first"), ("single", "single target first")];
+
+/// The word for "let the wizard choose" in the question for the masteries.
+pub const PROPOSE: &str = "propose";
+
+/// The ten answers as the player types or picks them, kept with the form
+/// of the character.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Questions {
+    /// For a new character: the two masteries, e.g. `soldier,occultist`,
+    /// one of them, or `propose`. A character that has masteries keeps them.
+    pub masteries: String,
+    /// `melee`, `ranged`, `spells` or `pets`.
+    pub source: String,
+    /// The same, or empty for none.
+    pub second_source: String,
+    /// `two-hand`, `shield`, `dual` or `offhand`.
+    pub weapons: String,
+    /// A damage type the gear search knows, without the pets.
+    pub damage: String,
+    /// The same, or empty for none.
+    pub second_damage: String,
+    /// `armor`, `life`, `regeneration`, `leech` or `dodge`.
+    pub survive: String,
+    /// The same, or empty for none.
+    pub second_survive: String,
+    /// `few` or `many`.
+    pub style: String,
+    /// `area` or `single`.
+    pub focus: String,
+}
+
+impl Default for Questions {
+    fn default() -> Self {
+        Self {
+            masteries: PROPOSE.to_string(),
+            source: "melee".to_string(),
+            second_source: String::new(),
+            weapons: "two-hand".to_string(),
+            damage: "physical".to_string(),
+            second_damage: String::new(),
+            survive: "armor".to_string(),
+            second_survive: String::new(),
+            style: "few".to_string(),
+            focus: "area".to_string(),
+        }
+    }
+}
+
+/// The ten answers, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answers {
+    /// The masteries the player named, as typed; empty lets the wizard
+    /// propose them.
+    pub masteries: Vec<String>,
+    pub source: Source,
+    pub second_source: Option<Source>,
+    pub weapons: WeaponSetup,
+    pub damage: DamageType,
+    pub second_damage: Option<DamageType>,
+    pub survive: Survive,
+    pub second_survive: Option<Survive>,
+    pub style: Style,
+    pub focus: Focus,
+}
+
+fn known(what: &str, text: &str, choices: Choices) -> Result<&'static str> {
+    let wanted = text.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+    choices
+        .iter()
+        .map(|(value, _)| *value)
+        .find(|value| *value == wanted)
+        .ok_or_else(|| {
+            let names: Vec<&str> = choices
+                .iter()
+                .map(|(value, _)| if value.is_empty() { "none" } else { value })
+                .collect();
+            Error::Input(format!(
+                "{what}: unknown answer {text}; known: {}",
+                names.join(", ")
+            ))
+        })
+}
+
+fn source(name: &str) -> Source {
+    match name {
+        "ranged" => Source::Ranged,
+        "spells" => Source::Spells,
+        "pets" => Source::Pets,
+        _ => Source::Melee,
+    }
+}
+
+fn survive(name: &str) -> Survive {
+    match name {
+        "life" => Survive::Life,
+        "regeneration" => Survive::Regeneration,
+        "leech" => Survive::Leech,
+        "dodge" => Survive::Dodge,
+        _ => Survive::Armor,
+    }
+}
+
+fn damage(what: &str, name: &str) -> Result<DamageType> {
+    match DamageType::parse(name)?.as_slice() {
+        [one] => Ok(*one),
+        _ => Err(Error::Input(format!(
+            "{what}: {name} is more than one damage type"
+        ))),
+    }
+}
+
+impl Questions {
+    /// The answers behind the texts, or what is wrong with one of them.
+    pub fn answers(&self) -> Result<Answers> {
+        let masteries: Vec<String> = self
+            .masteries
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case(PROPOSE))
+            .map(str::to_string)
+            .collect();
+        if masteries.len() > 2 {
+            return Err(Error::Input(
+                "masteries: a character has two masteries at most".to_string(),
+            ));
+        }
+        let first = source(known("main damage source", &self.source, SOURCES)?);
+        let second = known("second damage source", &self.second_source, SECOND_SOURCES)?;
+        let second_source = (!second.is_empty())
+            .then(|| source(second))
+            .filter(|s| *s != first);
+        let main = damage(
+            "main damage type",
+            known("main damage type", &self.damage, DAMAGE)?,
+        )?;
+        let other = known("second damage type", &self.second_damage, SECOND_DAMAGE)?;
+        let second_damage = match other {
+            "" => None,
+            name => Some(damage("second damage type", name)?).filter(|kind| *kind != main),
+        };
+        let alive = survive(known("first way of staying alive", &self.survive, SURVIVE)?);
+        let also = known(
+            "second way of staying alive",
+            &self.second_survive,
+            SECOND_SURVIVE,
+        )?;
+        Ok(Answers {
+            masteries,
+            source: first,
+            second_source,
+            weapons: WeaponSetup::parse(known("weapons", &self.weapons, BUILD_WEAPONS)?)?,
+            damage: main,
+            second_damage,
+            survive: alive,
+            second_survive: (!also.is_empty()).then(|| survive(also)).filter(|s| *s != alive),
+            style: match known("play style", &self.style, STYLES)? {
+                "many" => Style::Many,
+                _ => Style::Few,
+            },
+            focus: match known("area or single target", &self.focus, FOCUS)? {
+                "single" => Focus::Single,
+                _ => Focus::Area,
+            },
+        })
+    }
+}

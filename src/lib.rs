@@ -28,6 +28,7 @@ pub mod stash;
 pub mod tough;
 pub mod tui;
 pub mod ui;
+pub mod wizard;
 
 pub use error::Error;
 
