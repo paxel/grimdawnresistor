@@ -245,30 +245,89 @@ The form of each character is remembered in `characters.toml` next to the config
 (`~/.config/gdr/characters.toml` on Linux), ruled-out items included. The game and save folder
 set in the form are written to the configuration file.
 
-| Key in `gdr --tui`      | Does                                               |
-|-------------------------|----------------------------------------------------|
-| `Tab`                   | switch between the form and the proposal           |
-| `Up`, `Down`            | move to another line or row                        |
-| `Enter`                 | edit a text, `Enter` again ends it; open a menu    |
-| space                   | tick a name in a menu; `Esc` closes the menu       |
-| `Tab` while typing      | complete a path: profile file, game or save folder |
-| `Left`, `Right`, space  | change a choice or a switch, or the character      |
-| `s`                     | search                                             |
-| `x`                     | stop the search                                    |
-| `l`                     | lock or unlock the slot of the row                 |
-| `o`                     | rule out the item of the row                       |
-| `Del`                   | take a ruled-out item off the list (in the form)   |
-| `PgUp`, `PgDn`          | scroll the proposal                                |
-| `q`                     | quit                                               |
+| Key in `gdr --tui`     | Does                                                |
+|------------------------|-----------------------------------------------------|
+| `Tab`                  | switch between the form and the proposal            |
+| `Up`, `Down`           | move to another line or row                         |
+| `Enter`                | edit a text, `Enter` again ends it; open a menu     |
+| space                  | tick a name in a menu; `Esc` closes the menu        |
+| `Tab` while typing     | complete a path: profile file, game or save folder  |
+| `Left`, `Right`, space | change a choice or a switch, or the character       |
+| `s`                    | search; in the build wizard: plan                   |
+| `w`                    | switch between the gear search and the build wizard |
+| `x`                    | stop the search                                     |
+| `l`                    | lock or unlock the slot of the row                  |
+| `o`                    | rule out the item of the row                        |
+| `Del`                  | take a ruled-out item off the list (in the form)    |
+| `PgUp`, `PgDn`         | scroll the proposal                                 |
+| `q`                    | quit                                                |
 
 The terminal front end also takes the mouse: a click chooses a line of the form or a row of the
 proposal, and a second click on a chosen line acts like `Enter`. The wheel scrolls what is under
 the pointer. In a menu a click ticks a name, and a click beside the menu closes it. In front of
-each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `other half` and
-`quit` on the bottom line can be clicked.
+each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `build wizard`,
+`other half` and `quit` on the bottom line can be clicked.
 
 On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
 it can be started from the application menu wherever `gdr` was unpacked.
+
+### The build wizard
+
+The wizard is the second mode of gdr, next to the gear search. It asks ten questions about a
+build and plans the skill points and the devotion points from the answers. The plan is shown;
+nothing is written into a savegame.
+
+```sh
+gdr --wizard                                   # a new character, default answers
+gdr --wizard --source spells --main-damage fire --survive life --build-weapons offhand
+gdr "My Character" --wizard --main-damage pierce --build-weapons dual
+```
+
+In the window the mode is chosen with "Gear search" and "Build wizard" above the form, in the
+terminal front end with `w`. The questions take the place of the options; "Plan" (`s`) makes the
+plan for the chosen character, or for a new one with "New character" on.
+
+| Question              | Option             | Answers                                            |
+|-----------------------|--------------------|----------------------------------------------------|
+| Masteries             | `--masteries`      | one or two names, or `propose`; new character only |
+| Main damage source    | `--source`         | `melee`, `ranged`, `spells`, `pets`                |
+| Second damage source  | `--second-source`  | the same, or none                                  |
+| Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
+| Main damage type      | `--main-damage`    | a damage type of the gear search, e.g. `physical`  |
+| Second damage type    | `--second-damage`  | the same, or none                                  |
+| Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
+| Staying alive, second | `--second-survive` | the same, or none                                  |
+| Play style            | `--style`          | `few` buttons or `many` active skills              |
+| Area or single target | `--focus`          | `area` or `single`                                 |
+
+The plan has these parts:
+
+- **Masteries**: a character keeps the ones it has. For a new character the wizard proposes
+  the pair that serves the answers best, or the second one to a mastery that is named.
+- **Skills at level 100**: where the points end, for the bare character without bonus levels
+  from items.
+- **Devotion at 55 points**: the constellations the build ends with.
+- **Skill points, level by level**: one line for every level, with the attribute its point goes
+  to. A character that exists gets the steps from the points it has; its points stay where they
+  are unless the build is worth clearly more with them elsewhere.
+- **Devotion points, point by point**: one line for every point, with the level it is expected
+  around. Shrines give these points, so the level is an estimate.
+- **Turning points** are marked like the tasks of a proposal: `respec now: take out A; put in
+  B`. A helper skill or a constellation taken for its affinity comes out when its points do
+  more elsewhere.
+- **Celestial powers**: the line that brings a power names the skill to bind it to, and a later
+  line says when it moves to a better skill.
+
+Skills and stars are rated by weighted sums, the way the gear search rates items: every value a
+skill gives times a weight the answers decide. Nothing is simulated, so the plan is a sound
+starting point, not a proven best build. Two limits to know: a star's value does not look at
+the weapon its constellation asks for, and skill points from quests are not counted.
+
+For a character with a plan the answers set the damage types and the weapons of the gear
+search. When the gear search then wants attribute points moved (`--respec`), it shows the move
+as a deviation from the plan: what the plan says and what the set needs. On the command line a
+gear search counts as one for a character with a plan when it is given answers of the wizard,
+for example `gdr "My Character" --respec --main-damage pierce`.
 
 ### Where the game is
 

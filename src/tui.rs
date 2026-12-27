@@ -13,9 +13,10 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use crate::form::{Field, FieldId, Kind};
+use crate::guide::LineKind;
 use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
 use crate::report::{Paint, Part, Row};
@@ -36,8 +37,10 @@ pub enum Pane {
 /// What a click on the bottom line does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
-    /// Search, or stop while a search runs.
+    /// Search, or stop while a search runs; plan in the wizard.
     Search,
+    /// From the gear search to the build wizard and back.
+    Mode,
     OtherHalf,
     Quit,
 }
@@ -222,7 +225,8 @@ impl Tui {
                 .map(|(_, _, button)| *button);
             match button {
                 Some(Button::Search) if self.session.searching().is_some() => self.session.stop(),
-                Some(Button::Search) => self.session.search(),
+                Some(Button::Search) => self.act(),
+                Some(Button::Mode) => self.switch_mode(),
                 Some(Button::OtherHalf) => {
                     self.pane = match self.pane {
                         Pane::Form => Pane::Proposal,
@@ -283,13 +287,31 @@ impl Tui {
                     Pane::Proposal => Pane::Form,
                 };
             }
-            KeyCode::Char('s') | KeyCode::F(5) => self.session.search(),
+            KeyCode::Char('s') | KeyCode::F(5) => self.act(),
+            KeyCode::Char('w') => self.switch_mode(),
             KeyCode::Char('x') => self.session.stop(),
             code => match self.pane {
                 Pane::Form => self.form_key(code),
                 Pane::Proposal => self.proposal_key(code),
             },
         }
+    }
+
+    /// What `s` does: the search, or in the wizard the plan.
+    fn act(&mut self) {
+        if self.session.wizard {
+            self.session.plan();
+            self.scroll = 0;
+        } else {
+            self.session.search();
+        }
+    }
+
+    /// Goes from the gear search to the build wizard, or back.
+    fn switch_mode(&mut self) {
+        self.session.wizard = !self.session.wizard;
+        self.line = 0;
+        self.scroll = 0;
     }
 
     /// Whether the chosen line holds a path, and whether it has to be a folder.
@@ -392,6 +414,11 @@ impl Tui {
                             self.session.restore(index);
                         }
                     }
+                    Entry::NewCharacter => {
+                        if code != KeyCode::Delete {
+                            self.session.new_character = !self.session.new_character;
+                        }
+                    }
                     Entry::GameDir | Entry::SaveDir => self.editing = matches!(code, KeyCode::Enter),
                 }
             }
@@ -405,6 +432,10 @@ impl Tui {
         let last = rows.len().saturating_sub(1);
         let page = self.height.max(2) - 1;
         match code {
+            // The plan of the wizard has no rows to choose: it scrolls.
+            KeyCode::Up if self.session.wizard => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::Down if self.session.wizard => self.scroll = self.scroll.saturating_add(1),
+            KeyCode::Char('l' | 'o') if self.session.wizard => {}
             KeyCode::Up => self.row = self.row.saturating_sub(1),
             KeyCode::Down => self.row = (self.row + 1).min(last),
             KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(page),
@@ -424,7 +455,7 @@ impl Tui {
             }
             _ => {}
         }
-        if matches!(code, KeyCode::Up | KeyCode::Down) {
+        if matches!(code, KeyCode::Up | KeyCode::Down) && !self.session.wizard {
             self.follow_row();
         }
     }
@@ -472,6 +503,21 @@ impl Tui {
 
     fn draw_status(&self, frame: &mut Frame, area: Rect) {
         let session = &self.session;
+        if session.wizard {
+            let first = if let Some(message) = &session.message {
+                Line::from(message.clone()).fg(Color::Red)
+            } else if !self.matches.is_empty() {
+                Line::from(self.matches.join("  "))
+            } else if session.plan_changed() {
+                Line::from("The answers changed since this plan. Plan again to take them in.")
+            } else if session.guide.is_none() {
+                Line::from("Answer the questions and plan.")
+            } else {
+                Line::from("The plan is shown, nothing is written into a savegame.")
+            };
+            frame.render_widget(Paragraph::new(vec![first, Line::from("")]), area);
+            return;
+        }
         let first = if let Some(message) = &session.message {
             Line::from(message.clone()).fg(Color::Red)
         } else if !self.matches.is_empty() {
@@ -506,6 +552,10 @@ impl Tui {
                     "Ruled out".to_string(),
                     session.form.ruled_out[index].name.clone(),
                 ),
+                Entry::NewCharacter => (
+                    "New character".to_string(),
+                    if session.new_character { "yes" } else { "no" }.to_string(),
+                ),
                 Entry::GameDir => ("Game folder".to_string(), session.game_dir.clone()),
                 Entry::SaveDir => ("Save folder".to_string(), session.save_dir.clone()),
             };
@@ -516,7 +566,11 @@ impl Tui {
         }
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
-        let block = Block::bordered().title(" Form ");
+        let block = Block::bordered().title(if self.session.wizard {
+            " Build wizard "
+        } else {
+            " Form "
+        });
         self.areas.form = block.inner(area);
         self.areas.form_skip = skip;
         frame.render_widget(
@@ -561,7 +615,22 @@ impl Tui {
         self.height = area.height.saturating_sub(2);
         let mut lines: Vec<Line> = Vec::new();
         let mut drawn = Vec::new();
-        if let Some(proposal) = &self.session.proposal {
+        if self.session.wizard {
+            for line in self.session.guide.iter().flat_map(|guide| &guide.lines) {
+                let text = Line::from(line.text.clone());
+                match line.kind {
+                    LineKind::Title => {
+                        if !lines.is_empty() {
+                            lines.push(Line::from(""));
+                        }
+                        lines.push(text.bold());
+                    }
+                    LineKind::Turn => lines.push(text.style(style_of(Paint::Task))),
+                    LineKind::Note => lines.push(text.style(style_of(Paint::Dim))),
+                    LineKind::Step => lines.push(text),
+                }
+            }
+        } else if let Some(proposal) = &self.session.proposal {
             let locked = self.session.locked();
             let mut number = 0;
             let parts = [(false, Some(&proposal.main)), (true, proposal.second.as_ref())];
@@ -620,19 +689,35 @@ impl Tui {
         }
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
-        let block = Block::bordered().title(" Proposal ");
+        let block = Block::bordered().title(if self.session.wizard {
+            " Build plan "
+        } else {
+            " Proposal "
+        });
         self.areas.proposal = block.inner(area);
         self.areas.rows = drawn;
-        frame.render_widget(Paragraph::new(lines).block(block).scroll((self.scroll, 0)), area);
+        let mut text = Paragraph::new(lines).block(block).scroll((self.scroll, 0));
+        if self.session.wizard {
+            // The lines of a plan are long: they wrap, the rows of a proposal do not.
+            text = text.wrap(Wrap { trim: false });
+        }
+        frame.render_widget(text, area);
     }
 
     /// The keys that do something right now. The first three can be
     /// clicked, and where they are drawn is noted for the mouse.
     fn keys(&mut self, area: Rect) -> Line<'static> {
-        let search = if self.session.searching().is_some() {
+        let search = if self.session.wizard {
+            "s plan"
+        } else if self.session.searching().is_some() {
             "x stop"
         } else {
             "s search"
+        };
+        let mode = if self.session.wizard {
+            "w gear search"
+        } else {
+            "w build wizard"
         };
         let pane = if self.editing {
             match self.path_line() {
@@ -646,11 +731,13 @@ impl Tui {
                 Pane::Form => {
                     "Up/Down line  Enter edit or switch  Left/Right change  Del restore".to_string()
                 }
+                Pane::Proposal if self.session.wizard => "Up/Down, PgUp/PgDn scroll".to_string(),
                 Pane::Proposal => "Up/Down row  l lock  o rule out  PgUp/PgDn scroll".to_string(),
             }
         };
         let buttons = [
             (search, Button::Search),
+            (mode, Button::Mode),
             ("Tab other half", Button::OtherHalf),
             ("q quit", Button::Quit),
         ];

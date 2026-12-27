@@ -472,3 +472,72 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
     session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
 }
+
+#[test]
+fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
+    let (folders, env) = machine("session-wizard");
+    let mut session = Session::start(env, folders);
+    // The wizard is a second mode: its questions take the place of the
+    // options of the gear search.
+    let gear = session.entries().len();
+    session.wizard = true;
+    let labels: Vec<&str> = session
+        .entries()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            grimdawnresistor::session::Entry::Field(field) => Some(field.label),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels.len(), 10);
+    assert_eq!(labels[0], "Masteries");
+    assert_ne!(session.entries().len(), gear);
+    assert!(session.guide.is_none());
+    assert!(!session.plan_changed());
+
+    // A new character: the masteries are proposed, the plan starts at level 2.
+    session.new_character = true;
+    session.plan();
+    assert_eq!(session.message, None);
+    let text = session.guide.as_ref().expect("a plan").text();
+    assert!(text.starts_with("Build plan for a new character\n"), "{text}");
+    assert!(
+        text.contains("Masteries: Rogue (proposed) + Soldier (proposed)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nLevel 2: Rogue +1 (1), Thick Skin +2 (2); physique +1\n"),
+        "{text}"
+    );
+    assert!(text.contains("; bind Twin Fangs to Swing"), "{text}");
+    // A plan for a new character is not the chosen character's plan.
+    assert!(!session.form.build.planned);
+
+    // A changed answer wants a new plan.
+    session.form.build.damage = "fire".to_string();
+    assert!(session.plan_changed());
+    session.plan();
+    assert!(!session.plan_changed());
+
+    // The chosen character: its level, and the answers set the gear search.
+    session.new_character = false;
+    assert!(session.plan_changed());
+    session.plan();
+    assert_eq!(session.message, None);
+    let text = session.guide.as_ref().expect("a plan").text();
+    assert!(text.starts_with("Build plan for Hero, level 30\n"), "{text}");
+    assert!(text.contains("\nLevel 31: "), "{text}");
+    assert!(!text.contains("\nLevel 2: "), "{text}");
+    assert!(session.form.build.planned);
+    assert_eq!(session.form.damage, "fire");
+    assert_eq!(session.form.weapons, "two-hand");
+
+    // An answer that is none is said, and the plan stays.
+    session.form.build.source = "luck".to_string();
+    session.plan();
+    assert_eq!(
+        session.message.as_deref(),
+        Some("main damage source: unknown answer luck; known: melee, ranged, spells, pets")
+    );
+    assert!(session.guide.is_some());
+}

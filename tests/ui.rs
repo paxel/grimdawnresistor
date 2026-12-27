@@ -154,3 +154,50 @@ fn known_names_are_ticked_in_a_menu() {
     click(&mut harness, "burn", 0);
     assert_eq!(harness.state().form.damage, "cold");
 }
+
+#[test]
+fn the_window_has_the_build_wizard_as_a_second_mode() {
+    let mut harness = window("ui-wizard");
+    harness.get_by_label("Gear search");
+    click(&mut harness, "Build wizard", 0);
+    assert!(harness.state().wizard);
+    for label in [
+        "Character",
+        "New character",
+        "Masteries",
+        "Main damage source",
+        "Second damage source",
+        "Build weapons",
+        "Main damage type",
+        "Second damage type",
+        "Staying alive",
+        "Staying alive, second",
+        "Play style",
+        "Area or single target",
+        "Game folder",
+        "Save folder",
+    ] {
+        assert!(
+            harness.get_all_by_label(label).count() > 0,
+            "no {label} in the window"
+        );
+    }
+    assert_eq!(harness.query_all_by_label("Resistance goal").count(), 0);
+    harness.get_by_label("Answer the questions and plan.");
+
+    // The plan for the chosen character.
+    click(&mut harness, "Plan", 0);
+    assert_eq!(harness.state().message, None);
+    harness.get_by_label("Build plan for Hero, level 30");
+    harness.get_by_label_contains("Masteries: ");
+    harness.get_by_label_contains("Level 31: ");
+    harness.get_by_label("The plan is shown, nothing is written into a savegame.");
+    assert!(harness.state().form.build.planned);
+
+    // Back in the gear search the answers have set its options.
+    click(&mut harness, "Gear search", 0);
+    assert!(!harness.state().wizard);
+    assert!(harness.get_all_by_label("Resistance goal").count() > 0);
+    assert_eq!(harness.state().form.damage, "physical");
+    assert_eq!(harness.state().form.weapons, "two-hand");
+}

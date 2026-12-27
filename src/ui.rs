@@ -7,6 +7,7 @@ use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Color32, PopupCloseBehavior, RichText};
 
 use crate::form::{Field, Kind};
+use crate::guide::LineKind;
 use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
 use crate::report::{Paint, Part, Proposal};
@@ -89,14 +90,31 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
     egui::CentralPanel::default().show(ui, |ui| {
         status(session, ui);
         ui.separator();
-        egui::ScrollArea::both().show(ui, |ui| proposal(session, ui));
+        egui::ScrollArea::both().show(ui, |ui| match session.wizard {
+            true => plan(session, ui),
+            false => proposal(session, ui),
+        });
     });
 }
 
 fn form(session: &mut Session, ui: &mut egui::Ui) {
     let searching = session.searching().is_some();
     ui.horizontal(|ui| {
-        if searching {
+        ui.selectable_value(&mut session.wizard, false, "Gear search")
+            .on_hover_text("propose the best equipment");
+        ui.selectable_value(&mut session.wizard, true, "Build wizard")
+            .on_hover_text("plan skills and devotions from ten answers");
+    });
+    ui.horizontal(|ui| {
+        if session.wizard {
+            if ui
+                .button("Plan")
+                .on_hover_text("the plan is shown, nothing is written into a savegame")
+                .clicked()
+            {
+                session.plan();
+            }
+        } else if searching {
             if ui.button("Stop").clicked() {
                 session.stop();
             }
@@ -130,6 +148,12 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
                         }
                         ui.label(name);
                     });
+                }
+                Entry::NewCharacter => {
+                    let label = ui
+                        .label("New character")
+                        .on_hover_text("plan for a new character, not for the chosen one");
+                    ui.checkbox(&mut session.new_character, "").labelled_by(label.id);
                 }
                 Entry::GameDir => {
                     let label = ui
@@ -236,6 +260,16 @@ fn status(session: &Session, ui: &mut egui::Ui) {
     if let Some(message) = &session.message {
         ui.colored_label(Color32::from_rgb(0xE0, 0x60, 0x50), message);
     }
+    if session.wizard {
+        if session.plan_changed() {
+            ui.label("The answers changed since this plan. Plan again to take them in.");
+        } else if session.guide.is_none() && session.message.is_none() {
+            ui.label("Answer the questions and plan.");
+        } else if session.guide.is_some() {
+            ui.label("The plan is shown, nothing is written into a savegame.");
+        }
+        return;
+    }
     if let Some(time) = session.searching() {
         ui.label(format!("Searching, {} s", time.as_secs()));
     } else if session.saves_changed {
@@ -260,6 +294,31 @@ pub fn verdict(proposal: &Proposal, took: Option<Duration>) -> String {
     match took {
         Some(took) => format!("{verdict} Searched for {} s.", took.as_secs()),
         None => verdict.to_string(),
+    }
+}
+
+/// The plan of the wizard: headings strong, turning points marked like
+/// the tasks of a proposal.
+fn plan(session: &Session, ui: &mut egui::Ui) {
+    let Some(guide) = &session.guide else {
+        return;
+    };
+    for line in &guide.lines {
+        match line.kind {
+            LineKind::Title => {
+                ui.add_space(8.0);
+                ui.label(RichText::new(&line.text).strong());
+            }
+            LineKind::Turn => {
+                ui.label(job(ui, false, vec![(line.text.clone(), Paint::Task)]));
+            }
+            LineKind::Note => {
+                ui.label(job(ui, false, vec![(line.text.clone(), Paint::Dim)]));
+            }
+            LineKind::Step => {
+                ui.label(job(ui, false, vec![(line.text.clone(), Paint::Plain)]));
+            }
+        }
     }
 }
 

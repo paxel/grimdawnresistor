@@ -9,13 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut};
+use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut, WIZARD_FIELDS};
+use crate::guide::{self, Guide};
 use crate::item::Slot;
 use crate::optimize::Score;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::report::{self, Proposal};
 use crate::save::ItemKey;
 use crate::settings::Settings;
+use crate::wizard::Questions;
 use crate::{Error, Result};
 
 /// How often the savegames are looked at for changes.
@@ -50,6 +52,14 @@ pub struct Session {
     settings_usable: bool,
     /// The same for the configuration file.
     config_usable: bool,
+    /// True while the build wizard is shown in place of the gear search.
+    pub wizard: bool,
+    /// True when the wizard plans for a new character, not the chosen one.
+    pub new_character: bool,
+    /// The plan the wizard made last.
+    pub guide: Option<Guide>,
+    /// What that plan was made from: the answers, and for whom.
+    planned: Option<(Questions, Option<String>)>,
     /// The result of the last search.
     pub proposal: Option<Proposal>,
     /// What went wrong last, for the user to read.
@@ -85,6 +95,8 @@ pub enum Entry {
     Field(&'static Field),
     /// The ruled-out item with that number.
     RuledOut(usize),
+    /// Whether the wizard plans for a new character.
+    NewCharacter,
     /// The game installation.
     GameDir,
     /// The savegame folder.
@@ -107,6 +119,10 @@ impl Session {
             settings: Settings::default(),
             settings_usable: true,
             config_usable: true,
+            wizard: false,
+            new_character: false,
+            guide: None,
+            planned: None,
             proposal: None,
             message: None,
             job: None,
@@ -223,6 +239,8 @@ impl Session {
         self.selected = Some(index);
         self.form = self.settings.form(&self.characters[index]);
         self.proposal = None;
+        self.guide = None;
+        self.planned = None;
         self.mark = None;
         self.saves_changed = false;
         self.searched_at = None;
@@ -231,6 +249,13 @@ impl Session {
 
     /// The lines of the form, in the order both front ends show them.
     pub fn entries(&self) -> Vec<Entry> {
+        if self.wizard {
+            let mut entries = vec![Entry::Character, Entry::NewCharacter];
+            entries.extend(WIZARD_FIELDS.iter().map(Entry::Field));
+            entries.push(Entry::GameDir);
+            entries.push(Entry::SaveDir);
+            return entries;
+        }
         let mut entries = vec![Entry::Character];
         entries.extend(FIELDS.iter().map(Entry::Field));
         entries.extend((0..self.form.ruled_out.len()).map(Entry::RuledOut));
@@ -276,6 +301,53 @@ impl Session {
         {
             self.message = Some(error.to_string());
         }
+    }
+
+    /// For whom the wizard plans: the chosen character, or nobody for a
+    /// new one.
+    fn planned_for(&self) -> Option<String> {
+        match self.new_character {
+            true => None,
+            false => self.character().map(str::to_string),
+        }
+    }
+
+    /// Makes the plan of the build from the answers of the form: for the
+    /// chosen character, or for a new one. For a character the answers
+    /// then set the gear search too, and are kept.
+    pub fn plan(&mut self) {
+        self.message = None;
+        let Some(paths) = self.paths.clone() else {
+            self.message = Some("no game to read the skills from".to_string());
+            return;
+        };
+        let name = self.planned_for();
+        match guide::run(&paths, &self.form.build, name.as_deref()) {
+            Ok(guide) => {
+                self.guide = Some(guide);
+                if name.is_some() {
+                    self.form.build.planned = true;
+                    if let Err(error) = self.form.take_build() {
+                        self.message = Some(error.to_string());
+                    }
+                    self.remember();
+                }
+                self.planned = Some((self.form.build.clone(), name));
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    /// True when the answers, or for whom they are, changed since the plan
+    /// that is shown was made.
+    pub fn plan_changed(&self) -> bool {
+        self.planned.as_ref().is_some_and(|(answers, name)| {
+            let same = Questions {
+                planned: answers.planned,
+                ..self.form.build.clone()
+            };
+            same != *answers || *name != self.planned_for()
+        })
     }
 
     /// Starts the search for the chosen character with the form as it is.

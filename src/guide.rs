@@ -7,10 +7,11 @@ use crate::character::Character;
 use crate::devote::{DevotionStep, Sky, StarRef, Taken};
 use crate::devotion::{Constellation, Trigger};
 use crate::game::GameData;
+use crate::paths::GamePaths;
 use crate::plan::{Allocation, Build, LevelStep, MAX_LEVEL, Place, Spend, choose, points_by};
 use crate::rate::Weighting;
 use crate::tree::{Mastery, SkillKind};
-use crate::wizard::Answers;
+use crate::wizard::{Answers, Questions};
 use crate::{Error, Result};
 
 /// What a line of the plan is, for how it is shown.
@@ -45,6 +46,29 @@ impl Guide {
             kind,
             text: text.into(),
         });
+    }
+
+    /// The plan with colours for a terminal: headings bold, turning
+    /// points like the tasks of the gear search, notes faint.
+    pub fn painted(&self) -> String {
+        let mut text = String::new();
+        for line in &self.lines {
+            if line.kind == LineKind::Title && !text.is_empty() {
+                text.push('\n');
+            }
+            let on = match line.kind {
+                LineKind::Title => "\x1b[1m",
+                LineKind::Turn => "\x1b[1;33;40m",
+                LineKind::Note => "\x1b[2m",
+                LineKind::Step => "",
+            };
+            match on {
+                "" => text.push_str(&line.text),
+                on => text.push_str(&format!("{on}{}\x1b[0m", line.text)),
+            }
+            text.push('\n');
+        }
+        text
     }
 
     /// The plan as plain text, a line each.
@@ -275,6 +299,42 @@ fn devotion_line(sky: &Sky, step: &DevotionStep, level: u32, binds: &[String]) -
         },
         text,
     }
+}
+
+/// Reads the game and makes the plan from the answers: for the character
+/// of that name, or for a new one. Nothing is written into a save.
+pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) -> Result<Guide> {
+    let answers = questions.answers()?;
+    let tables = Tables::read(&GameData::open(paths)?)?;
+    let (title, standing) = match character {
+        Some(name) => {
+            let mut characters = Vec::new();
+            for file in paths.character_files() {
+                characters.push(Character::open(&file)?);
+            }
+            let Some(hero) = characters.iter().find(|c| c.name.eq_ignore_ascii_case(name)) else {
+                let names: Vec<&str> = characters.iter().map(|c| c.name.as_str()).collect();
+                return Err(Error::Input(format!(
+                    "no character named {name}; found: {}",
+                    names.join(", ")
+                )));
+            };
+            (
+                format!("Build plan for {}, level {}", hero.name, hero.level),
+                Standing::of(hero)?,
+            )
+        }
+        None => ("Build plan for a new character".to_string(), Standing::default()),
+    };
+    let mut plan = guide(&tables, &answers, &standing)?;
+    plan.lines.insert(
+        0,
+        Line {
+            kind: LineKind::Title,
+            text: title,
+        },
+    );
+    Ok(plan)
 }
 
 /// Makes the plan of a build from the answers, for a character that

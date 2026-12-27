@@ -494,3 +494,81 @@ fn rows_with_something_to_do_stand_out() {
     // Nothing happens to the empty amulet slot: the row is faint.
     assert_eq!(style("amulet").fg, Some(ratatui::style::Color::DarkGray));
 }
+
+#[test]
+fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
+    let mut tui = tui("tui-wizard");
+    let text = screen(&mut tui);
+    assert!(text.contains(" Form "), "{text}");
+    assert!(text.contains("w build wizard"), "{text}");
+
+    // `w` shows the questions in place of the options of the gear search.
+    press(&mut tui, KeyCode::Char('w'));
+    assert!(tui.session.wizard);
+    let text = screen(&mut tui);
+    for label in [
+        " Build wizard ",
+        " Build plan ",
+        "Character",
+        "New character",
+        "Masteries",
+        "Main damage source",
+        "Second damage source",
+        "Build weapons",
+        "Main damage type",
+        "Second damage type",
+        "Staying alive",
+        "Staying alive, second",
+        "Play style",
+        "Area or single target",
+        "Game folder",
+        "Answer the questions and plan.",
+        "s plan",
+        "w gear search",
+    ] {
+        assert!(text.contains(label), "no {label} on the screen:\n{text}");
+    }
+    assert!(!text.contains("Resistance goal"), "{text}");
+
+    // A choice steps, the switch for a new character switches.
+    go_to(&mut tui, "Main damage source");
+    press(&mut tui, KeyCode::Right);
+    assert_eq!(tui.session.form.build.source, "ranged");
+    press(&mut tui, KeyCode::Left);
+    go_to(&mut tui, "New character");
+    assert!(chosen_line(&mut tui).contains("no"));
+    press(&mut tui, KeyCode::Enter);
+    assert!(chosen_line(&mut tui).contains("yes"));
+
+    // `s` plans: the plan is drawn, turning points and headings apart.
+    press(&mut tui, KeyCode::Char('s'));
+    assert_eq!(tui.session.message, None);
+    let text = screen(&mut tui);
+    assert!(text.contains("Build plan for a new character"), "{text}");
+    assert!(
+        text.contains("Masteries: Rogue (proposed) + Soldier (proposed)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The plan is shown, nothing is written into a savegame."),
+        "{text}"
+    );
+
+    // The plan scrolls with the keys of the other half.
+    press(&mut tui, KeyCode::Tab);
+    press(&mut tui, KeyCode::PageDown);
+    let text = screen(&mut tui);
+    assert!(!text.contains("Build plan for a new character"), "{text}");
+    assert!(text.contains("Level "), "{text}");
+
+    // A changed answer is said; `w` goes back to the gear search.
+    press(&mut tui, KeyCode::Tab);
+    go_to(&mut tui, "Play style");
+    press(&mut tui, KeyCode::Right);
+    let text = screen(&mut tui);
+    assert!(text.contains("The answers changed since this plan."), "{text}");
+    press(&mut tui, KeyCode::Char('w'));
+    let text = screen(&mut tui);
+    assert!(text.contains("Resistance goal"), "{text}");
+    assert!(!text.contains("Main damage source"), "{text}");
+}

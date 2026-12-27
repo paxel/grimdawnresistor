@@ -8,7 +8,8 @@ use grimdawnresistor::damage::Profile;
 use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
 use grimdawnresistor::report;
-use grimdawnresistor::{Error, Result, tui, ui};
+use grimdawnresistor::wizard::Questions;
+use grimdawnresistor::{Error, Result, guide, tui, ui};
 use std::io::IsTerminal;
 
 /// Picks the best equipment for a Grim Dawn character from everything the
@@ -102,6 +103,51 @@ struct Cli {
     #[arg(long)]
     respec: bool,
 
+    /// Print the build plan for skills and devotions in place of the gear
+    /// search: for the character, or without one for a new character
+    #[arg(long, conflicts_with = "tui")]
+    wizard: bool,
+
+    /// Wizard: one or two masteries of a new character, e.g. soldier,occultist; default: proposed
+    #[arg(long, value_name = "NAMES")]
+    masteries: Option<String>,
+
+    /// Wizard: main damage source: melee, ranged, spells or pets
+    #[arg(long, value_name = "SOURCE")]
+    source: Option<String>,
+
+    /// Wizard: second damage source
+    #[arg(long, value_name = "SOURCE")]
+    second_source: Option<String>,
+
+    /// Wizard: the weapons of the build: two-hand, shield, dual or offhand
+    #[arg(long, value_name = "SETUP")]
+    build_weapons: Option<String>,
+
+    /// Wizard: main damage type, e.g. physical
+    #[arg(long, value_name = "TYPE")]
+    main_damage: Option<String>,
+
+    /// Wizard: second damage type
+    #[arg(long, value_name = "TYPE")]
+    second_damage: Option<String>,
+
+    /// Wizard: first way of staying alive: armor, life, regeneration, leech or dodge
+    #[arg(long, value_name = "WAY")]
+    survive: Option<String>,
+
+    /// Wizard: second way of staying alive
+    #[arg(long, value_name = "WAY")]
+    second_survive: Option<String>,
+
+    /// Wizard: play style: few (buttons) or many (active skills)
+    #[arg(long)]
+    style: Option<String>,
+
+    /// Wizard: what comes first: area or single (target)
+    #[arg(long)]
+    focus: Option<String>,
+
     /// Seconds the search may take
     #[arg(long, default_value_t = report::DEFAULT_TIME_LIMIT.as_secs())]
     time_limit: u64,
@@ -128,7 +174,37 @@ fn run(cli: &Cli) -> Result<String> {
         save_dir: cli.save_dir.clone(),
     };
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
-    let form = Form {
+    // The answers for the wizard: what is not given keeps its default.
+    let answer = |given: &Option<String>, default: String| given.clone().unwrap_or(default);
+    let defaults = Questions::default();
+    let answers = [
+        &cli.masteries,
+        &cli.source,
+        &cli.second_source,
+        &cli.build_weapons,
+        &cli.main_damage,
+        &cli.second_damage,
+        &cli.survive,
+        &cli.second_survive,
+        &cli.style,
+        &cli.focus,
+    ];
+    let answered = answers.iter().any(|answer| answer.is_some());
+    let build = Questions {
+        masteries: answer(&cli.masteries, defaults.masteries),
+        source: answer(&cli.source, defaults.source),
+        second_source: answer(&cli.second_source, defaults.second_source),
+        weapons: answer(&cli.build_weapons, defaults.weapons),
+        damage: answer(&cli.main_damage, defaults.damage),
+        second_damage: answer(&cli.second_damage, defaults.second_damage),
+        survive: answer(&cli.survive, defaults.survive),
+        second_survive: answer(&cli.second_survive, defaults.second_survive),
+        style: answer(&cli.style, defaults.style),
+        focus: answer(&cli.focus, defaults.focus),
+        // A gear search that is given answers is one for a character with a plan.
+        planned: answered && !cli.wizard,
+    };
+    let mut form = Form {
         mode: cli.mode.clone(),
         damage: text(&cli.damage),
         profile: cli
@@ -155,8 +231,23 @@ fn run(cli: &Cli) -> Result<String> {
         threads: cli.threads.map(|n| n.to_string()).unwrap_or_default(),
         auto: false,
         ruled_out: Vec::new(),
-        build: Default::default(),
+        build,
     };
+    let env = Environment::current();
+    let locate = || {
+        let settings = match env.config_file() {
+            Some(file) => given.clone().or(PathSettings::load(&file)?),
+            None => given.clone(),
+        };
+        GamePaths::locate(&settings, &env)
+    };
+    if cli.wizard {
+        let plan = guide::run(&locate()?, &form.build, cli.character.as_deref())?;
+        return Ok(match std::io::stdout().is_terminal() {
+            true => plan.painted(),
+            false => plan.text(),
+        });
+    }
     let Some(character) = cli.character.clone() else {
         // The front ends take their options from their form.
         if form != Form::default() {
@@ -176,12 +267,17 @@ fn run(cli: &Cli) -> Result<String> {
         }
         return Ok(String::new());
     };
-    let env = Environment::current();
-    let settings = match env.config_file() {
-        Some(file) => given.or(PathSettings::load(&file)?),
-        None => given,
-    };
-    let paths = GamePaths::locate(&settings, &env)?;
+    // The answers set what the gear search was not told itself.
+    if answered {
+        let answers = form.build.answers()?;
+        if cli.damage.is_none() {
+            form.damage = answers.gear_damage().join(",");
+        }
+        if cli.weapons.is_none() {
+            form.weapons = answers.weapons.name().to_string();
+        }
+    }
+    let paths = locate()?;
     let options = form.options(&character)?;
     // Colours only where somebody looks at them: a file or a pipe gets plain text.
     if std::io::stdout().is_terminal() {

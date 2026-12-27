@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The plan names the skill to bind each celestial power to, and says when a power moves to a better skill ([gdr-1057](https://github.com/paxel/grimdawnresistor/issues/58)).
 - Every level of the plan names the attribute its point goes to: physique, cunning or spirit ([gdr-1058](https://github.com/paxel/grimdawnresistor/issues/59)).
 - For a character with a plan the gear search shows attribute points it wants moved as a deviation from the plan: what the plan says and what the set needs ([gdr-1059](https://github.com/paxel/grimdawnresistor/issues/60)).
+- The wizard is a second mode of gdr next to the gear search: in the window, in the terminal front end (`w`) and on the command line (`--wizard`) ([gdr-1060](https://github.com/paxel/grimdawnresistor/issues/61)).
 
 ---
 

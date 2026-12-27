@@ -648,6 +648,108 @@ impl TestGame {
         record
     }
 
+    /// Adds what the build wizard reads: two masteries with a skill each,
+    /// the points of the levels, and a constellation that ends in a power.
+    pub fn wizard_records(&mut self) {
+        let masteries = [
+            (
+                "01",
+                "Soldier",
+                "swing",
+                "Swing",
+                "Skill_AttackWeapon",
+                "offensivePhysicalMin",
+            ),
+            (
+                "02",
+                "Rogue",
+                "skin",
+                "Thick Skin",
+                "Skill_Passive",
+                "defensiveProtectionModifier",
+            ),
+        ];
+        for (number, name, id, skill, class, field) in masteries {
+            let folder = format!("records/skills/playerclass{number}");
+            let training = format!("{folder}/_classtraining_class{number}.dbr");
+            let record = format!("{folder}/{id}.dbr");
+            self.arz.record(
+                &format!("{folder}/_classtree_class{number}.dbr"),
+                &[
+                    ("Class", text("SkillTree")),
+                    ("skillName1", text(&training)),
+                    ("skillName2", text(&record)),
+                ],
+            );
+            self.arz.record(
+                &training,
+                &[
+                    ("Class", text("Skill_Mastery")),
+                    ("skillDisplayName", text(&format!("tagClass{number}"))),
+                    ("skillMaxLevel", int(50)),
+                    ("characterLife", num(20.0)),
+                ],
+            );
+            self.arz.record(
+                &record,
+                &[
+                    ("Class", text(class)),
+                    ("skillDisplayName", text(&format!("tag_{id}"))),
+                    ("skillTier", int(1)),
+                    ("skillMaxLevel", int(10)),
+                    ("weaponDamagePct", num(120.0)),
+                    (
+                        field,
+                        Field::Float((1..=10).map(|level| 10.0 * level as f32).collect()),
+                    ),
+                ],
+            );
+            self.texts
+                .push_str(&format!("tagClass{number}={name}\ntag_{id}={skill}\n"));
+        }
+        self.arz.record(
+            "records/creatures/pc/playerlevels.dbr",
+            &[
+                ("skillModifierPoints", Field::Int(vec![3; 99])),
+                ("maxDevotionPoints", int(55)),
+            ],
+        );
+        let stars = [
+            ("a", "Skill_Passive", None),
+            ("b", "Skill_AttackProjectile", Some("Twin Fangs")),
+        ];
+        let mut constellation = vec![
+            ("constellationDisplayTag", text("tagBat")),
+            ("devotionLinks2", int(1)),
+        ];
+        let buttons: Vec<String> = stars
+            .iter()
+            .map(|(id, _, _)| format!("records/ui/skills/devotion/bat_{id}.dbr"))
+            .collect();
+        constellation.push(("devotionButton1", text(&buttons[0])));
+        constellation.push(("devotionButton2", text(&buttons[1])));
+        self.arz.record(
+            "records/ui/skills/devotion/constellations/constellation01.dbr",
+            &constellation,
+        );
+        self.texts.push_str("tagBat=Bat\n");
+        for ((id, class, power), button) in stars.iter().zip(&buttons) {
+            let star = format!("records/skills/devotion/bat_{id}.dbr");
+            self.arz.record(button, &[("skillName", text(&star))]);
+            let mut fields = vec![("Class", text(class)), ("offensivePhysicalModifier", num(20.0))];
+            if let Some(name) = power {
+                fields.push((
+                    "templateAutoCast",
+                    text("records/controllers/itemskills/cast_@enemyonattack_20%.dbr"),
+                ));
+                fields.push(("skillDisplayName", text("tagFangs")));
+                fields.push(("offensivePhysicalMin", num(100.0)));
+                self.texts.push_str(&format!("tagFangs={name}\n"));
+            }
+            self.arz.record(&star, &fields);
+        }
+    }
+
     /// Writes database and text archive; call after the last record was added.
     pub fn write(&self) {
         self.arz.write(&self.game_dir().join("database/database.arz"));
@@ -690,6 +792,7 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
         "Great Helm",
         &[("defensiveFire", num(60.0))],
     );
+    g.wizard_records();
     g.write();
     let mut hero = character("Hero");
     hero.level = 30;
