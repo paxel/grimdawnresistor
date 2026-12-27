@@ -36,6 +36,7 @@ fn options(character: &str) -> Options {
         locked: Vec::new(),
         replace_components: false,
         respec: false,
+        plan: None,
         mules: Default::default(),
         excluded: Vec::new(),
         second_set: None,
@@ -575,6 +576,33 @@ fn respec_allows_an_item_out_of_reach_and_says_which_points_to_move() {
     assert_eq!(line("  cunning"), "cunning 20 17 -3");
     assert_eq!(line("  spirit"), "spirit 0 0 +0");
     assert_eq!(line("  not spent"), "not spent 2 0 -2");
+
+    assert!(!text.contains("build plan"), "{text}");
+
+    // A character with a build plan: the move is shown as a deviation.
+    // The 27 points by the plan's shares are 14, 13 and none.
+    let text = report::run(
+        &paths,
+        &Options {
+            respec: true,
+            plan: Some([0.5, 0.5, 0.0]),
+            ..options("hero")
+        },
+    )
+    .unwrap();
+    assert!(text.contains("This deviates from the build plan:"), "{text}");
+    let said = |start: &str| {
+        let found = text.lines().find(|l| l.starts_with(start)).unwrap();
+        found.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        said("  the plan says"),
+        "the plan says 14 physique, 13 cunning, 0 spirit"
+    );
+    assert_eq!(
+        said("  the set needs"),
+        "the set needs 10 physique, 17 cunning, 0 spirit"
+    );
 
     // The attributes whose points move are marked, the one that stays is not.
     let proposal = report::propose(

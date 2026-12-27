@@ -157,6 +157,10 @@ pub struct Questions {
     pub style: String,
     /// `area` or `single`.
     pub focus: String,
+    /// True once the wizard made a plan from these answers: from then on
+    /// the gear search shows attribute moves as deviations from the plan.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub planned: bool,
 }
 
 impl Default for Questions {
@@ -172,6 +176,7 @@ impl Default for Questions {
             second_survive: String::new(),
             style: "few".to_string(),
             focus: "area".to_string(),
+            planned: false,
         }
     }
 }

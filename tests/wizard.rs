@@ -49,6 +49,7 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         second_survive: "leech".to_string(),
         style: "many".to_string(),
         focus: "single".to_string(),
+        planned: false,
     };
     let answers = questions.answers().unwrap();
     assert_eq!(answers.masteries, ["Soldier", "occultist"]);
@@ -113,4 +114,23 @@ fn the_answers_are_kept_with_the_form_and_set_the_gear_search() {
     form.build.focus = "everything".to_string();
     assert!(form.take_build().is_err());
     assert_eq!(form.damage, "pets");
+}
+
+#[test]
+fn a_form_with_a_plan_tells_the_gear_search_the_plan_for_the_attributes() {
+    let mut form = Form::default();
+    form.take_build().unwrap();
+    assert_eq!(form.options("hero").unwrap().plan, None);
+    form.build.planned = true;
+    let shares = form.options("hero").unwrap().plan.unwrap();
+    // Physical melee: physique and cunning, no spirit.
+    assert!(shares[0] > shares[1] && shares[1] > 0.0);
+    assert_eq!(shares[2], 0.0);
+    assert!((shares.iter().sum::<f32>() - 1.0).abs() < 0.001);
+    // The mark is kept with the form, and left out while there is no plan.
+    let written = toml::to_string(&form).unwrap();
+    assert!(written.contains("planned = true"), "{written}");
+    assert_eq!(toml::from_str::<Form>(&written).unwrap(), form);
+    form.build.planned = false;
+    assert!(!toml::to_string(&form).unwrap().contains("planned"));
 }

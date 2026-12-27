@@ -114,6 +114,23 @@ pub fn attribute_shares(answers: &Answers) -> [f32; 3] {
     [physique / all, cunning / all, spirit / all]
 }
 
+/// How `points` attribute points lie by the shares, in whole points.
+pub fn attribute_split(shares: [f32; 3], points: u32) -> [u32; 3] {
+    let mut split = [0; 3];
+    let mut given = 0;
+    for n in 0..3 {
+        split[n] = (shares[n] * points as f32).floor() as u32;
+        given += split[n];
+    }
+    // The points the rounding left go to the attributes that lost most.
+    for _ in given..points {
+        let owed = |n: usize| shares[n] * points as f32 - split[n] as f32;
+        let next = (0..3).fold(0, |best, n| if owed(n) > owed(best) { n } else { best });
+        split[next] += 1;
+    }
+    split
+}
+
 /// The attribute of the point of each level from 2 on, so that at every
 /// level the points lie as close to the shares as whole points can.
 pub fn attributes(shares: [f32; 3]) -> Vec<Attribute> {

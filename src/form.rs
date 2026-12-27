@@ -277,6 +277,10 @@ impl Form {
             excluded: self.ruled_out.iter().map(|r| r.key.clone()).collect(),
             replace_components: self.replace_components,
             respec: self.respec,
+            plan: match self.build.planned {
+                true => Some(crate::plan::attribute_shares(&self.build.answers()?)),
+                false => None,
+            },
             second_set,
             second_weapons: given(&self.second_weapons).map(WeaponSetup::parse).transpose()?,
             time_limit: Duration::from_secs(seconds),

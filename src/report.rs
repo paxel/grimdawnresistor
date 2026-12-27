@@ -49,6 +49,10 @@ pub struct Options {
     pub replace_components: bool,
     /// Whether attribute points may be moved to make a set wearable.
     pub respec: bool,
+    /// The share of the attribute points the build plan gives to physique,
+    /// cunning and spirit, for a character with a plan: a move of points
+    /// is then shown as a deviation from it.
+    pub plan: Option<[f32; 3]>,
     /// The other characters whose worn items may be taken.
     pub mules: Mules,
     /// Items that must not be chosen. An item in a locked slot stays.
@@ -657,6 +661,23 @@ fn render(
                     format!("{:+}", i64::from(next.unspent) - i64::from(now.unspent)),
                 ]);
                 out.push_str(&table(&rows));
+                if let Some(shares) = options.plan {
+                    let all = next.spent.iter().sum::<u32>() + next.unspent;
+                    let plan = crate::plan::attribute_split(shares, all);
+                    let list = |points: [u32; 3]| {
+                        format!(
+                            "{} physique, {} cunning, {} spirit",
+                            points[0], points[1], points[2]
+                        )
+                    };
+                    if plan == next.spent {
+                        out.push_str("This is what the build plan says for these points.\n");
+                    } else {
+                        out.push_str("This deviates from the build plan:\n");
+                        out.push_str(&format!("  the plan says  {}\n", list(plan)));
+                        out.push_str(&format!("  the set needs  {}\n", list(next.spent)));
+                    }
+                }
             }
             None => out.push_str("No attribute point has to move for this set.\n"),
         }

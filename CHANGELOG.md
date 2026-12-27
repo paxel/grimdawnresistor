@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Points that are spent move only at turning points of the plan, each one step: "respec now: take out A, put in B" ([gdr-1056](https://github.com/paxel/grimdawnresistor/issues/57)).
 - The plan names the skill to bind each celestial power to, and says when a power moves to a better skill ([gdr-1057](https://github.com/paxel/grimdawnresistor/issues/58)).
 - Every level of the plan names the attribute its point goes to: physique, cunning or spirit ([gdr-1058](https://github.com/paxel/grimdawnresistor/issues/59)).
+- For a character with a plan the gear search shows attribute points it wants moved as a deviation from the plan: what the plan says and what the set needs ([gdr-1059](https://github.com/paxel/grimdawnresistor/issues/60)).
 
 ---
 
