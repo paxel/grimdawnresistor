@@ -1,0 +1,256 @@
+//! The skill trees of the masteries, as the game database has them.
+
+use crate::Result;
+use crate::arz::Record;
+use crate::game::GameData;
+use crate::item::Stats;
+
+/// The mastery level each tier of skills asks for; tier 1 comes first.
+pub const TIER_LEVELS: [u32; 9] = [1, 5, 10, 15, 20, 25, 32, 40, 50];
+
+/// The weapon flags a skill record can carry: with one or more of them
+/// set, the skill works only with such a weapon.
+pub const WEAPON_FLAGS: [&str; 14] = [
+    "Axe", "Mace", "Sword", "Dagger", "Scepter", "Axe2h", "Mace2h", "Sword2h", "Spear2h", "Ranged1h",
+    "Ranged2h", "Shield", "Offhand", "Spear",
+];
+
+/// What kind of thing a skill is for a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillKind {
+    /// Pressed to deal damage.
+    Attack,
+    /// Always on once it has a point.
+    Passive,
+    /// Switched on once and left on.
+    Aura,
+    /// Pressed now and then for a buff or a debuff.
+    Buff,
+    /// Summons a pet.
+    Pet,
+    /// Changes the skill it hangs on, at no cost of its own to use.
+    Modifier,
+    /// Changes how the skill it hangs on works; one point, on or off.
+    Transmuter,
+}
+
+impl SkillKind {
+    /// The kind behind the class of a skill record.
+    pub fn of(class: &str) -> Self {
+        if class.contains("Transmuter") {
+            Self::Transmuter
+        } else if class == "Skill_Modifier"
+            || class == "Skill_ProjectileModifier"
+            || class.starts_with("SkillSecondary_")
+        {
+            Self::Modifier
+        } else if class.contains("SpawnPet") {
+            Self::Pet
+        } else if class.starts_with("Skill_Passive")
+            || class.starts_with("Skill_WPAttack")
+            || class == "SkillBuff_Passive"
+        {
+            Self::Passive
+        } else if class.ends_with("Toggled") {
+            Self::Aura
+        } else if class.starts_with("Skill_Buff")
+            || class.starts_with("SkillBuff_")
+            || class == "Skill_DispelMagic"
+            || class == "Skill_Shapeshift"
+        {
+            Self::Buff
+        } else {
+            Self::Attack
+        }
+    }
+}
+
+/// One skill of a mastery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillNode {
+    /// The database record of the skill.
+    pub record: String,
+    pub name: String,
+    pub kind: SkillKind,
+    /// 1 to 9; [`TIER_LEVELS`] says which mastery level that asks for.
+    pub tier: u32,
+    /// The most points the skill takes.
+    pub max_level: u32,
+    /// The skill this one hangs on and that needs a point first, as an
+    /// index into the skills of the mastery.
+    pub parent: Option<usize>,
+    /// What the skill gives at each level, the first level first; with the
+    /// values of its buff and of what it gives to pets.
+    pub stats: Vec<Stats>,
+    /// The share of the weapon's damage an attack deals, in percent, by level.
+    pub weapon_damage: Vec<f32>,
+    /// The seconds between two uses.
+    pub cooldown: f32,
+    /// How far around its target the skill reaches, in metres.
+    pub radius: f32,
+    /// The weapon flags of the record that are set; empty: any weapon.
+    pub weapons: Vec<&'static str>,
+    /// Works only with two one-handed weapons.
+    pub dual_only: bool,
+}
+
+impl SkillNode {
+    /// The mastery level the skill asks for.
+    pub fn mastery_level(&self) -> u32 {
+        let tier = self.tier.clamp(1, TIER_LEVELS.len() as u32);
+        TIER_LEVELS[tier as usize - 1]
+    }
+}
+
+/// A mastery with its skills.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mastery {
+    /// The database record of the mastery bar.
+    pub record: String,
+    pub name: String,
+    /// The most points the bar takes.
+    pub max_level: u32,
+    /// What the bar gives at each level, the first level first.
+    pub bar: Vec<Stats>,
+    /// The skills in the order of the game's tree.
+    pub skills: Vec<SkillNode>,
+}
+
+fn at(values: &[f32], index: usize) -> f32 {
+    values.get(index).or(values.last()).copied().unwrap_or(0.0)
+}
+
+impl GameData {
+    /// The masteries of the game with their skills.
+    pub fn masteries(&self) -> Result<Vec<Mastery>> {
+        let mut masteries = Vec::new();
+        for number in 1..=30 {
+            let tree = format!("records/skills/playerclass{number:02}/_classtree_class{number:02}.dbr");
+            let Some(tree) = self.db.record(&tree)? else {
+                continue;
+            };
+            let mut mastery: Option<Mastery> = None;
+            let mut skills: Vec<SkillNode> = Vec::new();
+            for slot in 1..=99 {
+                let Some(name) = tree.text(&format!("skillName{slot}")) else {
+                    continue;
+                };
+                let Some(record) = self.db.record(name)? else {
+                    continue;
+                };
+                let class = record.text("Class").unwrap_or_default();
+                // An aura can keep its name and its levels with its buff.
+                let buff = match record.text("buffSkillName") {
+                    Some(buff) => self.db.record(buff)?,
+                    None => None,
+                };
+                let of_both = |field: &str| {
+                    let own = record.get(field).map(|_| &record);
+                    own.or(buff.as_ref().filter(|buff| buff.get(field).is_some()))
+                };
+                let max_level =
+                    of_both("skillMaxLevel").map_or(1.0, |r| r.number("skillMaxLevel").max(1.0)) as u32;
+                let shown = of_both("skillDisplayName")
+                    .and_then(|r| r.text("skillDisplayName"))
+                    .map(|tag| self.text(tag));
+                if class == "Skill_Mastery" {
+                    let mut bar = Vec::new();
+                    for level in 0..max_level as usize {
+                        let mut stats = Stats::default();
+                        stats.add_record(&record, level);
+                        bar.push(stats);
+                    }
+                    mastery = Some(Mastery {
+                        record: crate::arz::normalize(name),
+                        name: shown.unwrap_or_else(|| name.to_string()),
+                        max_level,
+                        bar,
+                        skills: Vec::new(),
+                    });
+                    continue;
+                }
+                let Some(shown) = shown else {
+                    continue;
+                };
+                let kind = SkillKind::of(class);
+                let parent = match kind {
+                    SkillKind::Modifier | SkillKind::Transmuter => self.parent(&record, &skills)?,
+                    _ => None,
+                };
+                skills.push(self.node(name, shown, kind, parent, &record, max_level)?);
+            }
+            if let Some(mut mastery) = mastery {
+                mastery.skills = skills;
+                masteries.push(mastery);
+            }
+        }
+        Ok(masteries)
+    }
+
+    /// The skill a modifier hangs on: the one its record names, or the last
+    /// skill before it in the tree that is no modifier itself.
+    fn parent(&self, record: &Record, before: &[SkillNode]) -> Result<Option<usize>> {
+        if let Some(named) = record.text("skillDependancy") {
+            let named = crate::arz::normalize(named);
+            if let Some(at) = before.iter().position(|skill| skill.record == named) {
+                return Ok(Some(at));
+            }
+        }
+        Ok(before
+            .iter()
+            .rposition(|skill| !matches!(skill.kind, SkillKind::Modifier | SkillKind::Transmuter)))
+    }
+
+    fn node(
+        &self,
+        name: &str,
+        shown: String,
+        kind: SkillKind,
+        parent: Option<usize>,
+        record: &Record,
+        max_level: u32,
+    ) -> Result<SkillNode> {
+        // An aura or a buff keeps what it gives in a record of its own.
+        let buff = match record.text("buffSkillName") {
+            Some(buff) => self.db.record(buff)?,
+            None => None,
+        };
+        let mut stats = Vec::new();
+        for level in 0..max_level as usize {
+            let mut sum = Stats::default();
+            self.add_stats(&mut sum, record, level)?;
+            if let Some(buff) = &buff {
+                self.add_stats(&mut sum, buff, level)?;
+            }
+            stats.push(sum);
+        }
+        let own = |field: &str| {
+            let values = record.numbers(field);
+            match (&buff, values.is_empty()) {
+                (Some(buff), true) => buff.numbers(field),
+                _ => values,
+            }
+        };
+        let weapon = own("weaponDamagePct");
+        let radius = at(&own("skillTargetRadius"), max_level as usize)
+            .max(at(&own("projectileExplosionRadius"), max_level as usize));
+        Ok(SkillNode {
+            record: crate::arz::normalize(name),
+            name: shown,
+            kind,
+            tier: record.number("skillTier").max(1.0) as u32,
+            max_level,
+            parent,
+            stats,
+            weapon_damage: (0..max_level as usize).map(|level| at(&weapon, level)).collect(),
+            cooldown: at(&own("skillCooldownTime"), 0),
+            radius,
+            weapons: WEAPON_FLAGS
+                .iter()
+                .copied()
+                .filter(|flag| record.number(flag) > 0.0)
+                .collect(),
+            dual_only: record.number("dualWieldOnly") > 0.0,
+        })
+    }
+}
