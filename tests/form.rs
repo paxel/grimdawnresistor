@@ -1,4 +1,4 @@
-use grimdawnresistor::form::{FIELDS, FieldId, Form, Kind};
+use grimdawnresistor::form::{FIELDS, FieldId, Form, Kind, WIZARD_FIELDS};
 use grimdawnresistor::optimize::{Mode, WeaponSetup};
 use grimdawnresistor::pool::Mules;
 
@@ -87,7 +87,9 @@ fn stepping_goes_round_the_values_of_a_choice_and_switches_a_flag() {
 #[test]
 fn every_field_reads_and_writes_its_own_part_of_the_form() {
     let mut form = Form::default();
-    for (n, field) in FIELDS.iter().enumerate() {
+    // The fields of the gear search and the questions of the build wizard.
+    let fields: Vec<_> = FIELDS.iter().chain(&WIZARD_FIELDS).collect();
+    for (n, field) in fields.iter().enumerate() {
         match field.kind {
             Kind::Flag => {
                 assert!(form.text_mut(field.id).is_none());
@@ -100,7 +102,7 @@ fn every_field_reads_and_writes_its_own_part_of_the_form() {
         }
     }
     // Nothing overwrote anything else.
-    for (n, field) in FIELDS.iter().enumerate() {
+    for (n, field) in fields.iter().enumerate() {
         match field.kind {
             Kind::Flag => assert!(form.flag(field.id), "{}", field.label),
             Kind::Text | Kind::Choice(_) | Kind::Pick(_) => {
