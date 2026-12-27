@@ -26,6 +26,7 @@ fn node(kind: SkillKind, levels: &[&[(&str, f32)]]) -> SkillNode {
         weapons: Vec::new(),
         dual_only: false,
         exclusive: false,
+        gives: Vec::new(),
     }
 }
 
@@ -130,6 +131,25 @@ fn pets_count_for_a_pet_build_and_the_play_style_shifts_passives_and_attacks() {
     // A build without pets gives a pet nothing.
     assert_eq!(melee.skill(&pet, 1), 0.0);
     assert!(master.skill(&pet, 2) > master.skill(&pet, 1));
+    // A form holds nothing itself: it counts with the best attack it gives.
+    let mut form = node(SkillKind::Buff, &[&[], &[]]);
+    assert_eq!(melee.skill(&form, 2), 0.0);
+    let mut claws = node(
+        SkillKind::Attack,
+        &[
+            &[("offensivePhysicalMin", 10.0)],
+            &[("offensivePhysicalMin", 30.0)],
+        ],
+    );
+    claws.weapon_damage = vec![70.0, 77.0];
+    let mut charge = node(SkillKind::Attack, &[&[], &[]]);
+    charge.weapon_damage = vec![20.0, 22.0];
+    form.gives = vec![charge.clone(), claws.clone()];
+    assert_eq!(melee.skill(&form, 1), melee.skill(&claws, 1));
+    assert_eq!(melee.skill(&form, 2), melee.skill(&claws, 2));
+    assert!(melee.skill(&form, 2) > melee.skill(&form, 1));
+    assert!(melee.skill(&claws, 2) > melee.skill(&charge, 2));
+
     // What a pet learns counts with every level, for a pet build only.
     let learns = node(SkillKind::PetModifier, &[&[], &[]]);
     assert!(master.skill(&learns, 2) > master.skill(&learns, 1));

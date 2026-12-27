@@ -89,6 +89,7 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
             ("Class", text("Skill_AttackWeapon")),
             ("skillDisplayName", text("tagClaws")),
             ("skillMaxLevel", int(16)),
+            ("weaponDamagePct", num(70.0)),
         ],
     );
     g.texts
@@ -103,6 +104,12 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
     let skills = &masteries[0].skills;
     let names: Vec<&str> = skills.iter().map(|skill| skill.name.as_str()).collect();
     assert_eq!(names, ["Raven", "Mend Flesh", "Form"]);
+    // The attack the form gives is kept with it, at the form's levels.
+    let form = &skills[2];
+    assert_eq!(form.gives.len(), 1);
+    assert_eq!(form.gives[0].name, "Claws");
+    assert_eq!(form.gives[0].kind, SkillKind::Attack);
+    assert_eq!(form.gives[0].weapon_damage, vec![70.0; 16]);
     let heal = &skills[1];
     assert_eq!(heal.kind, SkillKind::PetModifier);
     assert_eq!((heal.tier, heal.max_level, heal.parent), (3, 12, Some(0)));

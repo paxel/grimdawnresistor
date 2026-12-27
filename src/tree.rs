@@ -98,6 +98,8 @@ pub struct SkillNode {
     pub dual_only: bool,
     /// Only one skill of this kind can be on at a time.
     pub exclusive: bool,
+    /// The attacks a form gives for no point; they have the form's level.
+    pub gives: Vec<SkillNode>,
 }
 
 impl SkillNode {
@@ -215,7 +217,23 @@ impl GameData {
                     }
                     _ => None,
                 };
-                skills.push(self.node(name, shown, kind, parent, &record, max_level)?);
+                let mut node = self.node(name, shown, kind, parent, &record, max_level)?;
+                for given in record.texts("grantedSkills") {
+                    if let Some(record) = self.db.record(given)? {
+                        let shown = record
+                            .text("skillDisplayName")
+                            .map_or_else(|| given.to_string(), |tag| self.text(tag));
+                        node.gives.push(self.node(
+                            given,
+                            shown,
+                            SkillKind::Attack,
+                            None,
+                            &record,
+                            max_level,
+                        )?);
+                    }
+                }
+                skills.push(node);
             }
             if let Some(mut mastery) = mastery {
                 mastery.skills = skills;
@@ -318,6 +336,7 @@ impl GameData {
                 .collect(),
             dual_only: record.number("dualWieldOnly") > 0.0,
             exclusive: own("exclusiveSkill").first().is_some_and(|flag| *flag > 0.0),
+            gives: Vec::new(),
         })
     }
 }

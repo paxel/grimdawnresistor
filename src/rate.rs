@@ -244,7 +244,13 @@ impl Weighting {
                 self.stats(stats).max(self.attack(node, stats, weapon))
             }
         };
-        buttons * worth
+        // A form is what the attacks it gives do: the best of them counts.
+        let given = node
+            .gives
+            .iter()
+            .map(|given| self.skill(given, level))
+            .fold(0.0, f32::max);
+        buttons * worth + given
     }
 
     /// What the celestial power of a star is worth: an attack that fires
