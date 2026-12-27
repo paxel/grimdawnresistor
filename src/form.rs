@@ -187,6 +187,15 @@ pub const WIZARD_FIELDS: [Field; 10] = [
 ];
 
 impl Form {
+    /// Sets the options of the gear search that the wizard's answers
+    /// decide: the damage types and the weapons.
+    pub fn take_build(&mut self) -> Result<()> {
+        let answers = self.build.answers()?;
+        self.damage = answers.gear_damage().join(",");
+        self.weapons = answers.weapons.name().to_string();
+        Ok(())
+    }
+
     /// What a run for `character` is asked to do with these options.
     pub fn options(&self, character: &str) -> Result<Options> {
         let mut profile = match given(&self.profile) {

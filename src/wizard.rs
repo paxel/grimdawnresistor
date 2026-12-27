@@ -239,6 +239,19 @@ fn damage(what: &str, name: &str) -> Result<DamageType> {
     }
 }
 
+impl Answers {
+    /// The damage types the gear search is to rate: the pets alone when
+    /// they are the main source, the build's own types otherwise.
+    pub fn gear_damage(&self) -> Vec<&'static str> {
+        if self.source == Source::Pets {
+            return vec![DamageType::Pets.name()];
+        }
+        let mut types = vec![self.damage.name()];
+        types.extend(self.second_damage.map(DamageType::name));
+        types
+    }
+}
+
 impl Questions {
     /// The answers behind the texts, or what is wrong with one of them.
     pub fn answers(&self) -> Result<Answers> {

@@ -85,3 +85,32 @@ fn a_wrong_answer_names_the_question_and_what_is_known() {
     // The pets are a source of damage, not a type of it.
     assert!(wrong(|q| q.damage = "pets".to_string()).starts_with("main damage type: unknown answer pets"));
 }
+
+#[test]
+fn the_answers_are_kept_with_the_form_and_set_the_gear_search() {
+    let mut form = Form::default();
+    form.build.damage = "fire".to_string();
+    form.build.second_damage = "burn".to_string();
+    form.build.weapons = "dual".to_string();
+    form.take_build().unwrap();
+    assert_eq!(form.damage, "fire,burn");
+    assert_eq!(form.weapons, "dual");
+    let options = form.options("Hero").unwrap();
+    assert_eq!(options.weapons, Some(WeaponSetup::Dual));
+    // Pets as the main source: the gear is rated by what it gives them.
+    form.build.source = "pets".to_string();
+    form.take_build().unwrap();
+    assert_eq!(form.damage, "pets");
+    // The form is what the front ends store for a character.
+    let stored = toml::to_string(&form).unwrap();
+    let read: Form = toml::from_str(&stored).unwrap();
+    assert_eq!(read, form);
+    assert_eq!(read.build.source, "pets");
+    // A form stored before the wizard was there has the default answers.
+    let old: Form = toml::from_str("damage = \"fire\"").unwrap();
+    assert_eq!(old.build, Questions::default());
+    // A wrong answer changes nothing.
+    form.build.focus = "everything".to_string();
+    assert!(form.take_build().is_err());
+    assert_eq!(form.damage, "pets");
+}
