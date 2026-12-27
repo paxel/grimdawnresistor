@@ -13,6 +13,8 @@ fn window(name: &str) -> Harness<'static, Session> {
     let mut session = Session::start(env, folders);
     session.form.damage = "fire".to_string();
     session.form.resistances = "fire".to_string();
+    // The start screen has a test of its own.
+    session.open(false);
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1400.0, 900.0))
         .build_ui_state(
@@ -158,9 +160,17 @@ fn known_names_are_ticked_in_a_menu() {
 #[test]
 fn the_window_has_the_build_wizard_as_a_second_mode() {
     let mut harness = window("ui-wizard");
+    // The window starts with the start screen: two large buttons, each
+    // with what it does, and nothing of the form.
+    harness.state_mut().start_screen = true;
+    harness.run_steps(3);
+    harness.get_by_label("What do you want to do?");
     harness.get_by_label("Gear search");
+    harness.get_by_label("Propose the best equipment for a character from everything it owns.");
+    harness.get_by_label("Plan skills and devotion for a character or a new one from a few questions.");
+    assert_eq!(harness.query_all_by_label("Character").count(), 0);
     click(&mut harness, "Build wizard", 0);
-    assert!(harness.state().wizard);
+    assert!(harness.state().wizard && !harness.state().start_screen);
     for label in [
         "Character",
         "New character",
@@ -196,8 +206,15 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     assert!(harness.state().form.build.planned);
 
     // Back in the gear search the answers have set its options.
+    click(&mut harness, "Start screen", 0);
+    assert!(harness.state().start_screen);
     click(&mut harness, "Gear search", 0);
-    assert!(!harness.state().wizard);
+    assert!(!harness.state().wizard && !harness.state().start_screen);
+    // Esc goes back to the start screen too.
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().start_screen);
+    click(&mut harness, "Gear search", 0);
     assert!(harness.get_all_by_label("Resistance goal").count() > 0);
     assert_eq!(harness.state().form.damage, "physical");
     assert_eq!(harness.state().form.weapons, "two-hand");

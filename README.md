@@ -222,8 +222,11 @@ the penalty of the difficulty.
 
 ### The front ends
 
-The window (`gdr`) and the terminal front end (`gdr --tui`) do the same, one character at a
-time: choose the character, set the options in the form, search. The form has a field for every
+The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
+gdr does as two large entries: the gear search and the [build wizard](#the-build-wizard). An
+entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
+
+In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
 option of the table above. Damage types, counted resistances, locked slots and mules are ticked
 in a menu instead of typed. The proposal then shows the same rows and details as the command
 line prints.
@@ -254,7 +257,7 @@ set in the form are written to the configuration file.
 | `Tab` while typing     | complete a path: profile file, game or save folder  |
 | `Left`, `Right`, space | change a choice or a switch, or the character       |
 | `s`                    | search; in the build wizard: plan                   |
-| `w`                    | switch between the gear search and the build wizard |
+| `Esc`                  | back to the start screen                            |
 | `x`                    | stop the search                                     |
 | `l`                    | lock or unlock the slot of the row                  |
 | `o`                    | rule out the item of the row                        |
@@ -265,7 +268,7 @@ set in the form are written to the configuration file.
 The terminal front end also takes the mouse: a click chooses a line of the form or a row of the
 proposal, and a second click on a chosen line acts like `Enter`. The wheel scrolls what is under
 the pointer. In a menu a click ticks a name, and a click beside the menu closes it. In front of
-each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `build wizard`,
+each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `start screen`,
 `other half` and `quit` on the bottom line can be clicked.
 
 On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
@@ -283,8 +286,8 @@ gdr --wizard --source spells --main-damage fire --survive life --build-weapons o
 gdr "My Character" --wizard --main-damage pierce --build-weapons dual
 ```
 
-In the window the mode is chosen with "Gear search" and "Build wizard" above the form, in the
-terminal front end with `w`. The questions take the place of the options; "Plan" (`s`) makes the
+In the window and the terminal front end the wizard is the second entry of the start screen.
+Its questions take the place of the options of the gear search; "Plan" (`s`) makes the
 plan for the chosen character, or for a new one with "New character" on.
 
 | Question              | Option             | Answers                                            |

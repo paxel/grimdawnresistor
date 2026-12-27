@@ -11,7 +11,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 
 fn tui(name: &str) -> Tui {
     let (folders, env) = machine(name);
-    Tui::new(Session::start(env, folders))
+    let mut tui = Tui::new(Session::start(env, folders));
+    // The start screen has a test of its own.
+    tui.session.open(false);
+    tui
 }
 
 fn press(tui: &mut Tui, code: KeyCode) {
@@ -498,13 +501,41 @@ fn rows_with_something_to_do_stand_out() {
 
 #[test]
 fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
-    let mut tui = tui("tui-wizard");
+    let (folders, env) = machine("tui-wizard");
+    let mut tui = Tui::new(Session::start(env, folders));
+    // The start screen offers both, and nothing else is drawn yet.
+    let text = screen(&mut tui);
+    for words in [
+        "what do you want to do?",
+        "> GEAR SEARCH <",
+        "Propose the best equipment for a character",
+        "BUILD WIZARD",
+        "Plan skills and devotion for a character or a new one",
+        "Up/Down choose   Enter open   q quit",
+    ] {
+        assert!(text.contains(words), "no {words} on the start screen:\n{text}");
+    }
+    assert!(!text.contains(" Form "), "{text}");
+    assert!(!text.contains("> BUILD WIZARD <"), "{text}");
+    // Keys of the modes do nothing here.
+    press(&mut tui, KeyCode::Char('s'));
+    assert!(tui.session.start_screen && tui.session.searching().is_none());
+
+    // Enter opens the chosen entry: the gear search first.
+    press(&mut tui, KeyCode::Enter);
+    assert!(!tui.session.start_screen && !tui.session.wizard);
     let text = screen(&mut tui);
     assert!(text.contains(" Form "), "{text}");
-    assert!(text.contains("w build wizard"), "{text}");
+    assert!(text.contains("Esc start screen"), "{text}");
 
-    // `w` shows the questions in place of the options of the gear search.
-    press(&mut tui, KeyCode::Char('w'));
+    // Esc goes back; Down chooses the wizard, Enter opens it: its
+    // questions take the place of the options of the gear search.
+    press(&mut tui, KeyCode::Esc);
+    assert!(tui.session.start_screen);
+    press(&mut tui, KeyCode::Down);
+    let text = screen(&mut tui);
+    assert!(text.contains("> BUILD WIZARD <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
     assert!(tui.session.wizard);
     let text = screen(&mut tui);
     for label in [
@@ -526,7 +557,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Game folder",
         "Answer the questions and plan.",
         "s plan",
-        "w gear search",
+        "Esc start screen",
     ] {
         assert!(text.contains(label), "no {label} on the screen:\n{text}");
     }
@@ -574,8 +605,20 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     press(&mut tui, KeyCode::Right);
     let text = screen(&mut tui);
     assert!(text.contains("The answers changed since this plan."), "{text}");
-    press(&mut tui, KeyCode::Char('w'));
+    // A click on the bottom line goes back to the start screen, a click
+    // on an entry opens it.
+    click(&mut tui, "Esc start screen", 2);
+    assert!(tui.session.start_screen);
+    screen(&mut tui);
+    click(&mut tui, "GEAR SEARCH", 2);
+    assert!(!tui.session.start_screen && !tui.session.wizard);
     let text = screen(&mut tui);
     assert!(text.contains("Resistance goal"), "{text}");
     assert!(!text.contains("Main damage source"), "{text}");
+    // The plan is still there when the wizard is opened again.
+    press(&mut tui, KeyCode::Esc);
+    screen(&mut tui);
+    click(&mut tui, "BUILD WIZARD", 2);
+    let text = screen(&mut tui);
+    assert!(text.contains("Build plan for a new character"), "{text}");
 }

@@ -81,6 +81,19 @@ pub fn tick(session: &mut Session, ctx: &egui::Context) {
 
 /// Draws one frame of the window.
 pub fn show(session: &mut Session, ui: &mut egui::Ui) {
+    if session.start_screen {
+        egui::CentralPanel::default().show(ui, |ui| start(session, ui));
+        return;
+    }
+    // Esc goes back to the start screen, unless it closes a menu or ends typing.
+    let ctx = ui.ctx().clone();
+    if !ctx.any_popup_open()
+        && !ctx.text_edit_focused()
+        && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+    {
+        session.start_screen = true;
+        return;
+    }
     egui::Panel::left("form")
         .default_size(380.0)
         .resizable(true)
@@ -97,13 +110,52 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
     });
 }
 
+/// The start screen: what gdr does, as two large buttons.
+fn start(session: &mut Session, ui: &mut egui::Ui) {
+    const ENTRIES: [(&str, &str, bool); 2] = [
+        (
+            "Gear search",
+            "Propose the best equipment for a character from everything it owns.",
+            false,
+        ),
+        (
+            "Build wizard",
+            "Plan skills and devotion for a character or a new one from a few questions.",
+            true,
+        ),
+    ];
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() - 420.0).max(0.0) / 2.0);
+        ui.heading("What do you want to do?");
+        ui.add_space(24.0);
+        for (name, what, wizard) in ENTRIES {
+            let button =
+                egui::Button::new(RichText::new(name).size(30.0).strong()).min_size(egui::vec2(520.0, 110.0));
+            if ui.add(button).clicked() {
+                session.open(wizard);
+            }
+            ui.add_space(6.0);
+            ui.label(what);
+            ui.add_space(28.0);
+        }
+    });
+}
+
 fn form(session: &mut Session, ui: &mut egui::Ui) {
     let searching = session.searching().is_some();
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut session.wizard, false, "Gear search")
-            .on_hover_text("propose the best equipment");
-        ui.selectable_value(&mut session.wizard, true, "Build wizard")
-            .on_hover_text("plan skills and devotions from ten answers");
+        if ui
+            .button("Start screen")
+            .on_hover_text("back to the choice between gear search and build wizard (Esc)")
+            .clicked()
+        {
+            session.start_screen = true;
+        }
+        ui.strong(if session.wizard {
+            "Build wizard"
+        } else {
+            "Gear search"
+        });
     });
     ui.horizontal(|ui| {
         if session.wizard {

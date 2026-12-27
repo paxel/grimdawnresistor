@@ -477,6 +477,12 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
 fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     let (folders, env) = machine("session-wizard");
     let mut session = Session::start(env, folders);
+    // A session starts on the start screen and leaves it for a mode.
+    assert!(session.start_screen);
+    session.open(true);
+    assert!(session.wizard && !session.start_screen);
+    session.open(false);
+    assert!(!session.wizard);
     // The wizard is a second mode: its questions take the place of the
     // options of the gear search.
     let gear = session.entries().len();

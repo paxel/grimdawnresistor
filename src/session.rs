@@ -52,6 +52,9 @@ pub struct Session {
     settings_usable: bool,
     /// The same for the configuration file.
     config_usable: bool,
+    /// True while the front end shows its start screen, which offers the
+    /// gear search and the build wizard.
+    pub start_screen: bool,
     /// True while the build wizard is shown in place of the gear search.
     pub wizard: bool,
     /// True when the wizard plans for a new character, not the chosen one.
@@ -121,6 +124,7 @@ impl Session {
             settings: Settings::default(),
             settings_usable: true,
             config_usable: true,
+            start_screen: true,
             wizard: false,
             new_character: false,
             guide: None,
@@ -265,6 +269,12 @@ impl Session {
         entries.push(Entry::GameDir);
         entries.push(Entry::SaveDir);
         entries
+    }
+
+    /// Leaves the start screen for the gear search or the build wizard.
+    pub fn open(&mut self, wizard: bool) {
+        self.wizard = wizard;
+        self.start_screen = false;
     }
 
     /// The names the menu of a pick field offers.

@@ -39,8 +39,8 @@ pub enum Pane {
 enum Button {
     /// Search, or stop while a search runs; plan in the wizard.
     Search,
-    /// From the gear search to the build wizard and back.
-    Mode,
+    /// Back to the start screen.
+    Start,
     OtherHalf,
     Quit,
 }
@@ -57,6 +57,8 @@ struct Areas {
     proposal: Rect,
     /// The line of the proposal each row is drawn on.
     rows: Vec<u16>,
+    /// The two entries of the start screen.
+    start: [Rect; 2],
     /// The bottom line, with the columns of its buttons.
     keys: u16,
     buttons: Vec<(u16, u16, Button)>,
@@ -82,6 +84,8 @@ pub struct Tui {
     pub matches: Vec<String>,
     /// The chosen row of the proposal, the second set's after the main set's.
     pub row: usize,
+    /// The chosen entry of the start screen: 0 gear search, 1 build wizard.
+    pub entry: usize,
     /// How far the proposal is scrolled.
     scroll: u16,
     /// The height the proposal had when it was drawn last.
@@ -101,6 +105,7 @@ impl Tui {
             menu: None,
             matches: Vec::new(),
             row: 0,
+            entry: 0,
             scroll: 0,
             height: 0,
             areas: Areas::default(),
@@ -201,6 +206,13 @@ impl Tui {
     }
 
     fn click(&mut self, at: Position) {
+        if self.session.start_screen {
+            if let Some(entry) = self.areas.start.iter().position(|area| area.contains(at)) {
+                self.entry = entry;
+                self.open();
+            }
+            return;
+        }
         // An open menu takes every click: on a name it ticks, elsewhere it closes.
         if let Some((menu, skip)) = self.areas.menu {
             let row = skip + usize::from(at.y.saturating_sub(menu.y));
@@ -226,7 +238,7 @@ impl Tui {
             match button {
                 Some(Button::Search) if self.session.searching().is_some() => self.session.stop(),
                 Some(Button::Search) => self.act(),
-                Some(Button::Mode) => self.switch_mode(),
+                Some(Button::Start) => self.session.start_screen = true,
                 Some(Button::OtherHalf) => {
                     self.pane = match self.pane {
                         Pane::Form => Pane::Proposal,
@@ -271,6 +283,17 @@ impl Tui {
             self.quit = true;
             return;
         }
+        if self.session.start_screen {
+            match key.code {
+                KeyCode::Char('q') => self.quit = true,
+                KeyCode::Up | KeyCode::Left => self.entry = 0,
+                KeyCode::Down | KeyCode::Right => self.entry = 1,
+                KeyCode::Tab | KeyCode::BackTab => self.entry = 1 - self.entry.min(1),
+                KeyCode::Enter | KeyCode::Char(' ') => self.open(),
+                _ => {}
+            }
+            return;
+        }
         if self.editing {
             self.type_key(key.code);
             return;
@@ -281,6 +304,7 @@ impl Tui {
         }
         match key.code {
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Esc => self.session.start_screen = true,
             KeyCode::Tab | KeyCode::BackTab => {
                 self.pane = match self.pane {
                     Pane::Form => Pane::Proposal,
@@ -288,7 +312,6 @@ impl Tui {
                 };
             }
             KeyCode::Char('s') | KeyCode::F(5) => self.act(),
-            KeyCode::Char('w') => self.switch_mode(),
             KeyCode::Char('x') => self.session.stop(),
             code => match self.pane {
                 Pane::Form => self.form_key(code),
@@ -307,9 +330,10 @@ impl Tui {
         }
     }
 
-    /// Goes from the gear search to the build wizard, or back.
-    fn switch_mode(&mut self) {
-        self.session.wizard = !self.session.wizard;
+    /// Opens the chosen entry of the start screen.
+    fn open(&mut self) {
+        self.session.open(self.entry == 1);
+        self.pane = Pane::Form;
         self.line = 0;
         self.scroll = 0;
     }
@@ -488,6 +512,10 @@ impl Tui {
 
     /// Draws the whole screen.
     pub fn draw(&mut self, frame: &mut Frame) {
+        if self.session.start_screen {
+            self.draw_start(frame);
+            return;
+        }
         let [status, body, keys] =
             Layout::vertical([Constraint::Length(2), Constraint::Min(3), Constraint::Length(1)])
                 .areas(frame.area());
@@ -499,6 +527,69 @@ impl Tui {
         self.draw_proposal(frame, proposal);
         let line = self.keys(keys);
         frame.render_widget(Paragraph::new(line).dim(), keys);
+    }
+
+    /// The start screen: what gdr does, as two large entries.
+    fn draw_start(&mut self, frame: &mut Frame) {
+        const ENTRIES: [(&str, &str, &str); 2] = [
+            (
+                "GEAR SEARCH",
+                "Propose the best equipment for a character",
+                "from everything it owns, in bags, stash and on mules.",
+            ),
+            (
+                "BUILD WIZARD",
+                "Plan skills and devotion for a character or a new one",
+                "from a few questions, level by level and point by point.",
+            ),
+        ];
+        let area = frame.area();
+        let width = area.width.min(70);
+        let [_, middle, _] = Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Length(width),
+            Constraint::Fill(1),
+        ])
+        .areas(area);
+        let [_, title, first, _, second, keys, _] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(2),
+            Constraint::Length(7),
+            Constraint::Length(1),
+            Constraint::Length(7),
+            Constraint::Length(2),
+            Constraint::Fill(1),
+        ])
+        .areas(middle);
+        frame.render_widget(
+            Paragraph::new("gdr: what do you want to do?").bold().centered(),
+            title,
+        );
+        self.areas.start = [first, second];
+        for (n, (name, what, more)) in ENTRIES.into_iter().enumerate() {
+            let chosen = self.entry == n;
+            let mut block = Block::bordered();
+            let mut head = Line::from(name).bold();
+            if chosen {
+                block = block.border_style(Style::new().fg(Color::Yellow).bold());
+                head = Line::from(format!("> {name} <")).bold().fg(Color::Yellow);
+            }
+            let text = vec![
+                Line::from(""),
+                head,
+                Line::from(""),
+                Line::from(what),
+                Line::from(more).dim(),
+            ];
+            frame.render_widget(Paragraph::new(text).centered().block(block), self.areas.start[n]);
+        }
+        let [_, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(keys);
+        frame.render_widget(
+            Paragraph::new("Up/Down choose   Enter open   q quit   (or click)")
+                .dim()
+                .centered(),
+            keys,
+        );
     }
 
     fn draw_status(&self, frame: &mut Frame, area: Rect) {
@@ -714,11 +805,6 @@ impl Tui {
         } else {
             "s search"
         };
-        let mode = if self.session.wizard {
-            "w gear search"
-        } else {
-            "w build wizard"
-        };
         let pane = if self.editing {
             match self.path_line() {
                 Some(_) => "type, Tab complete, Enter done".to_string(),
@@ -737,7 +823,7 @@ impl Tui {
         };
         let buttons = [
             (search, Button::Search),
-            (mode, Button::Mode),
+            ("Esc start screen", Button::Start),
             ("Tab other half", Button::OtherHalf),
             ("q quit", Button::Quit),
         ];
