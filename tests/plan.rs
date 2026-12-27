@@ -1,5 +1,8 @@
 use grimdawnresistor::item::Stats;
-use grimdawnresistor::plan::{Allocation, Build, MAX_LEVEL, Place, SECOND_MASTERY_LEVEL, choose, points_by};
+use grimdawnresistor::plan::{
+    Allocation, Attribute, Build, MAX_LEVEL, Place, SECOND_MASTERY_LEVEL, attribute_shares, attributes,
+    choose, points_by,
+};
 use grimdawnresistor::rate::Weighting;
 use grimdawnresistor::tree::{Mastery, SkillKind, SkillNode};
 use grimdawnresistor::wizard::Questions;
@@ -297,4 +300,42 @@ fn a_character_keeps_the_masteries_it_has() {
     let named = ["soldier".to_string()];
     let chosen = choose(&all, &[&all[0], &all[1]], &named, &weights, &answers, 237).unwrap();
     assert_eq!(names(chosen), ["Mage", "Rogue"]);
+}
+
+#[test]
+fn every_level_names_the_attribute_the_build_lives_on() {
+    let count = |plan: &[Attribute], attribute: Attribute| plan.iter().filter(|a| **a == attribute).count();
+    let plan_of = |change: fn(&mut Questions)| {
+        let mut questions = Questions::default();
+        change(&mut questions);
+        attributes(attribute_shares(&questions.answers().unwrap()))
+    };
+    // Physical melee: physique first, cunning second, no spirit.
+    let melee = plan_of(|_| {});
+    assert_eq!(melee.len(), 99);
+    assert!(count(&melee, Attribute::Physique) > count(&melee, Attribute::Cunning));
+    assert!(count(&melee, Attribute::Cunning) > 30);
+    assert_eq!(count(&melee, Attribute::Spirit), 0);
+    // The points are spread over the levels, not one attribute after the other.
+    assert!(count(&melee[..20], Attribute::Cunning) >= 6);
+    // A caster of fire spells takes spirit and no cunning.
+    let caster = plan_of(|q| {
+        q.source = "spells".to_string();
+        q.damage = "fire".to_string();
+    });
+    assert!(count(&caster, Attribute::Spirit) > 30);
+    assert_eq!(count(&caster, Attribute::Cunning), 0);
+    // The pets fight: more physique than for any other build.
+    let master = plan_of(|q| q.source = "pets".to_string());
+    assert!(count(&master, Attribute::Physique) > count(&melee, Attribute::Physique));
+    // The steps of a plan carry the attribute of their level.
+    let (weights, answers) = weights();
+    let soldier = soldier();
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let start = Allocation::empty(&masteries);
+    let target = build.target(&start, 237);
+    let steps = build.steps(&start, &target, 1, 0, &points());
+    let named: Vec<Attribute> = steps.iter().map(|step| step.attribute).collect();
+    assert_eq!(named, melee);
 }

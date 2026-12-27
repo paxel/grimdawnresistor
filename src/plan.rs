@@ -4,9 +4,10 @@
 //! The plan is made for the bare character: bonus levels from items are
 //! not counted, and no skill goes above the most points it takes.
 
+use crate::damage::DamageType;
 use crate::rate::Weighting;
 use crate::tree::{Mastery, SkillKind};
-use crate::wizard::{Answers, Style};
+use crate::wizard::{Answers, Source, Style, Survive};
 use crate::{Error, Result};
 
 /// The highest level a character reaches.
@@ -54,11 +55,87 @@ pub struct Spend {
     pub total: u32,
 }
 
-/// What to do with the skill points of one level.
+/// An attribute a level's point goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attribute {
+    Physique,
+    Cunning,
+    Spirit,
+}
+
+impl Attribute {
+    pub const ALL: [Attribute; 3] = [Self::Physique, Self::Cunning, Self::Spirit];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Physique => "physique",
+            Self::Cunning => "cunning",
+            Self::Spirit => "spirit",
+        }
+    }
+}
+
+/// The share of the attribute points each attribute gets, in the order of
+/// [`Attribute::ALL`]: what the skills of such a build live on. Physique
+/// keeps every build alive; cunning carries physical, pierce, bleeding and
+/// internal trauma damage of weapons; spirit carries the other damage
+/// types and the energy of spells.
+pub fn attribute_shares(answers: &Answers) -> [f32; 3] {
+    let of_cunning = |kind: DamageType| {
+        matches!(
+            kind,
+            DamageType::Physical | DamageType::Pierce | DamageType::Bleeding | DamageType::InternalTrauma
+        )
+    };
+    let mut physique = 0.5;
+    let mut cunning = 0.0;
+    let mut spirit = 0.0;
+    if matches!(answers.survive, Survive::Life | Survive::Armor) {
+        physique += 0.1;
+    }
+    match answers.source {
+        // The pets fight; the character stays alive.
+        Source::Pets => physique += 0.3,
+        Source::Spells => spirit += 0.2,
+        Source::Melee | Source::Ranged => cunning += 0.1,
+    }
+    let mut damage = |kind: DamageType, share: f32| {
+        if of_cunning(kind) {
+            cunning += share;
+        } else {
+            spirit += share;
+        }
+    };
+    damage(answers.damage, 0.3);
+    if let Some(second) = answers.second_damage {
+        damage(second, 0.1);
+    }
+    let all = physique + cunning + spirit;
+    [physique / all, cunning / all, spirit / all]
+}
+
+/// The attribute of the point of each level from 2 on, so that at every
+/// level the points lie as close to the shares as whole points can.
+pub fn attributes(shares: [f32; 3]) -> Vec<Attribute> {
+    let mut given = [0.0f32; 3];
+    (2..=MAX_LEVEL)
+        .map(|level| {
+            let points = (level - 1) as f32;
+            let owed = |n: usize| shares[n] * points - given[n];
+            let next = (0..3).fold(0, |best, n| if owed(n) > owed(best) { n } else { best });
+            given[next] += 1.0;
+            Attribute::ALL[next]
+        })
+        .collect()
+}
+
+/// What to do with the points of one level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelStep {
     pub level: u32,
     pub spend: Vec<Spend>,
+    /// Where the attribute point of the level goes.
+    pub attribute: Attribute,
 }
 
 /// The masteries of a build with what every level of their bars and skills
@@ -72,6 +149,8 @@ pub struct Build<'a> {
     skills: Vec<Vec<Vec<f32>>>,
     /// The most skills the build presses to deal damage.
     attacks: usize,
+    /// The attribute of each level's point, the one of level 2 first.
+    attributes: Vec<Attribute>,
 }
 
 impl<'a> Build<'a> {
@@ -109,6 +188,7 @@ impl<'a> Build<'a> {
                 Style::Few => 2,
                 Style::Many => 6,
             },
+            attributes: attributes(attribute_shares(answers)),
         }
     }
 
@@ -396,6 +476,11 @@ impl<'a> Build<'a> {
             steps.push(LevelStep {
                 level: reached,
                 spend,
+                attribute: self
+                    .attributes
+                    .get(reached as usize - 2)
+                    .copied()
+                    .unwrap_or(Attribute::Physique),
             });
         }
         steps
