@@ -135,8 +135,9 @@ fn the_target_spends_every_point_on_what_serves_the_answers_and_keeps_the_rules(
     let build = Build::new(masteries.clone(), &weights, &answers);
     let all = points_by(MAX_LEVEL, &points());
     assert_eq!(all, 237);
+    // The two masteries take 150 points; no point goes where it is no use.
     let target = build.target(&Allocation::empty(&masteries), all);
-    assert_eq!(target.spent(), 237);
+    assert_eq!(target.spent(), 150);
     // Everything physical is full, with the bar as high as the best skill asks.
     assert_eq!(target.bars[0], 50);
     assert_eq!(target.skills[0][..3], [16, 12, 12]);
@@ -144,7 +145,7 @@ fn the_target_spends_every_point_on_what_serves_the_answers_and_keeps_the_rules(
     assert_eq!(target.skills[0][3..], [0, 0]);
     // The armor of the other mastery is worth its bar.
     assert_eq!(target.skills[1], [10]);
-    assert!(target.bars[1] >= 5);
+    assert_eq!(target.bars[1], 50);
     // With few points the skill that brings most per point comes first.
     let few = build.target(&Allocation::empty(&masteries), 4);
     assert_eq!(few.spent(), 4);
@@ -180,8 +181,11 @@ fn the_plan_has_a_step_for_every_level_and_ends_at_the_target() {
     let mut now = start.clone();
     for (n, step) in steps.iter().enumerate() {
         assert_eq!(step.level, n as u32 + 2);
+        // Every point is spent as it comes, until the target is reached.
         let spent: u32 = step.spend.iter().map(|spend| spend.points).sum();
-        assert_eq!(spent, points[n], "level {}", step.level);
+        if now.spent() + points[n] <= target.spent() {
+            assert_eq!(spent, points[n], "level {}", step.level);
+        }
         for spend in &step.spend {
             let Place { mastery, skill } = spend.place;
             // The second mastery waits for its level.
