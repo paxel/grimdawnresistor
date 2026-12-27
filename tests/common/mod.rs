@@ -679,6 +679,8 @@ impl TestGame {
                     ("Class", text("SkillTree")),
                     ("skillName1", text(&training)),
                     ("skillName2", text(&record)),
+                    // The game's trees name some records twice.
+                    ("skillName3", text(&record)),
                 ],
             );
             self.arz.record(

@@ -149,6 +149,11 @@ impl GameData {
                 let Some(name) = tree.text(&format!("skillName{slot}")) else {
                     continue;
                 };
+                // The game's trees name some records more than once.
+                let known = crate::arz::normalize(name);
+                if skills.iter().any(|skill: &SkillNode| skill.record == known) {
+                    continue;
+                }
                 let Some(record) = self.db.record(name)? else {
                     continue;
                 };
