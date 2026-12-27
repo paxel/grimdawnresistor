@@ -25,6 +25,9 @@ pub struct RuledOut {
 }
 
 /// Every option of a run. An empty text means "not given".
+/// Percent of the second goal that may be given up for resistance.
+pub const DEFAULT_SACRIFICE: f32 = 5.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Form {
@@ -42,6 +45,8 @@ pub struct Form {
     pub base_resist: String,
     /// Points above the cap that still count.
     pub overcap: String,
+    /// Percent of the second goal that may be given up for resistance.
+    pub sacrifice: String,
     /// The value that is enough for every counted resistance; empty is the cap.
     pub target: String,
     /// The resistances that count; empty is the nine damage resistances.
@@ -82,6 +87,7 @@ impl Default for Form {
             resist_goal: Prefer::default().name().to_string(),
             base_resist: String::new(),
             overcap: "0".to_string(),
+            sacrifice: DEFAULT_SACRIFICE.to_string(),
             target: String::new(),
             resistances: String::new(),
             weapons: String::new(),
@@ -129,7 +135,15 @@ impl Form {
         if overcap < 0.0 {
             return Err(Error::Input("--overcap cannot be negative".to_string()));
         }
+        let sacrifice: f32 = match given(&self.sacrifice) {
+            Some(text) => number("sacrifice", text)?,
+            None => DEFAULT_SACRIFICE,
+        };
+        if !(0.0..=100.0).contains(&sacrifice) {
+            return Err(Error::Input("--sacrifice is a share from 0 to 100".to_string()));
+        }
         let mut resist = ResistGoal {
+            sacrifice: Some(sacrifice),
             prefer: Prefer::parse(&self.resist_goal)?,
             difficulty: Difficulty::parse(&self.difficulty)?,
             overcap,
@@ -203,6 +217,7 @@ pub enum FieldId {
     Difficulty,
     BaseResist,
     Overcap,
+    Sacrifice,
     Target,
     Resistances,
     Weapons,
@@ -288,7 +303,7 @@ const SECOND_MODES: &[(&str, &str)] = &[
 /// Every field, in the order the front ends show them.
 const RESIST_GOALS: &[(&str, &str)] = &[("capped", "prefer more capped"), ("balanced", "balanced")];
 
-pub const FIELDS: [Field; 20] = [
+pub const FIELDS: [Field; 21] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
@@ -323,6 +338,12 @@ pub const FIELDS: [Field; 20] = [
         id: FieldId::Overcap,
         label: "Overcap",
         hint: "points above the cap that still count",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::Sacrifice,
+        label: "Sacrifice",
+        hint: "percent of today's damage that may go for more resistance",
         kind: Kind::Text,
     },
     Field {
@@ -422,6 +443,7 @@ impl Form {
             FieldId::ResistGoal => &self.resist_goal,
             FieldId::BaseResist => &self.base_resist,
             FieldId::Overcap => &self.overcap,
+            FieldId::Sacrifice => &self.sacrifice,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
             FieldId::Weapons => &self.weapons,
@@ -445,6 +467,7 @@ impl Form {
             FieldId::ResistGoal => &mut self.resist_goal,
             FieldId::BaseResist => &mut self.base_resist,
             FieldId::Overcap => &mut self.overcap,
+            FieldId::Sacrifice => &mut self.sacrifice,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
             FieldId::Weapons => &mut self.weapons,

@@ -278,6 +278,13 @@ pub struct ResistGoal {
     /// now. Points above it only decide between sets that are equal in
     /// everything else. Empty: every point up to the limit comes first.
     pub keep: BTreeMap<Resistance, f32>,
+    /// The share of the second goal, in percent, that may be given up for
+    /// resistance points above [`Self::keep`]; `None`: nothing of it.
+    pub sacrifice: Option<f32>,
+    /// With [`Self::keep`]: up to where the second goal comes before the
+    /// resistance points above it, as a rule what is worn now reaches of
+    /// it, less [`Self::sacrifice`]. `None`: all of it comes before them.
+    pub floor: Option<f32>,
 }
 
 impl Default for ResistGoal {
@@ -290,6 +297,8 @@ impl Default for ResistGoal {
             target: None,
             base: BTreeMap::new(),
             keep: BTreeMap::new(),
+            sacrifice: None,
+            floor: None,
         }
     }
 }
@@ -316,6 +325,12 @@ impl ResistGoal {
     /// True when points above [`Self::keep`] only break ties.
     pub fn keeps(&self) -> bool {
         self.prefer == Prefer::Capped && !self.keep.is_empty()
+    }
+
+    /// Up to where the second goal comes before the points above
+    /// [`Self::keep`], when it does so only in part.
+    pub fn floored(&self) -> Option<f32> {
+        self.floor.filter(|_| self.keeps())
     }
 
     /// The value a resistance has to reach to count as capped: the cap

@@ -61,6 +61,7 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
         "Difficulty",
         "Target",
         "Overcap",
+        "Sacrifice",
         "Base resistances",
         "Counted resistances",
         "Weapons",

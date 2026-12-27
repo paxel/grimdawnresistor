@@ -24,6 +24,8 @@ fn options(character: &str) -> Options {
             target: None,
             base: BTreeMap::new(),
             keep: BTreeMap::new(),
+            sacrifice: None,
+            floor: None,
         },
         damage: DamageGoal {
             types: vec![DamageType::Fire],

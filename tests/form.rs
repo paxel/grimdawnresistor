@@ -17,6 +17,7 @@ fn the_default_form_asks_for_what_the_command_line_does_by_default() {
     assert_eq!(options.character, "Hero");
     assert_eq!(options.mode, Mode::Damage);
     assert_eq!(options.resist.overcap, 0.0);
+    assert_eq!(options.resist.sacrifice, Some(5.0));
     assert_eq!(options.resist.target, None);
     assert_eq!(options.weapons, None);
     assert_eq!(options.second_set, None);

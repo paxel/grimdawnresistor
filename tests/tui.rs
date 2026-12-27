@@ -122,6 +122,7 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
         "Difficulty",
         "Target",
         "Overcap",
+        "Sacrifice",
         "Base resistances",
         "Counted resistances",
         "Weapons",

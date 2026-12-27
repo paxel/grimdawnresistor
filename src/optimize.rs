@@ -852,13 +852,32 @@ impl<'a> Problem<'a> {
             Prefer::Capped => capped,
             Prefer::Balanced => 0.0,
         };
-        // The points that were kept back decide last.
-        let points = if self.resist.keeps() { points } else { 0.0 };
-        match self.mode {
-            Mode::Damage => [capped, kept, damage, skills, points],
-            Mode::Skills => [capped, kept, skills, damage, points],
-            Mode::Tank => [capped, kept, tough, damage, points],
+        let (second, next) = match self.mode {
+            Mode::Damage => (damage, skills),
+            Mode::Skills => (skills, damage),
+            Mode::Tank => (tough, damage),
+        };
+        match self.resist.floored() {
+            // Up to the floor the second goal comes first, then the points
+            // that were kept back, then what the second goal has above it.
+            Some(floor) => [capped, kept, second.min(floor), points, second, next],
+            // The points that were kept back decide last.
+            None if self.resist.keeps() => [capped, kept, second, next, points, 0.0],
+            None => [capped, kept, second, next, 0.0, 0.0],
         }
+    }
+
+    /// What is worn now reaches of the second goal, less the share that
+    /// may be given up, for [`ResistGoal::floor`].
+    pub fn worn_floor(&self) -> Option<f32> {
+        let share = self.resist.sacrifice?;
+        let worn = self.evaluate_current();
+        let second = match self.mode {
+            Mode::Damage => worn.damage,
+            Mode::Skills => worn.skills,
+            Mode::Tank => worn.toughness,
+        };
+        Some(second * (1.0 - share / 100.0))
     }
 
     /// What a choice adds to the second goal at most: its damage, or its
@@ -1029,6 +1048,7 @@ impl<'a> Problem<'a> {
             } else {
                 BTreeMap::new()
             },
+            floor: second.worn_floor(),
             ..self.resist.clone()
         };
         let second = Problem {
@@ -2415,7 +2435,7 @@ fn key(candidate: &Candidate) -> f32 {
 }
 
 /// The scores of a set by goal, the first goal first, all to be maximised.
-pub type Score = [f32; 5];
+pub type Score = [f32; 6];
 
 /// True when the scores `a` are better than `b`: first goal first.
 pub fn better(a: Score, b: Score) -> bool {
@@ -3111,7 +3131,7 @@ impl<'a> Search<'a> {
             .problem
             .ordered(&self.problem.evaluate_with(chosen, components));
         if self.first_only {
-            [score[0], score[1], 0.0, 0.0, 0.0]
+            [score[0], score[1], 0.0, 0.0, 0.0, 0.0]
         } else {
             score
         }
@@ -3314,6 +3334,9 @@ impl<'a> Search<'a> {
                 }
             };
             bound[2] = bound[2].min(now + second);
+            if self.problem.resist.floored().is_some() {
+                bound[4] = bound[4].min(now + second);
+            }
         }
         bound
     }

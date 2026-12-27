@@ -472,6 +472,7 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
             Prefer::Capped => problem.worn_values(),
             Prefer::Balanced => BTreeMap::new(),
         },
+        floor: problem.worn_floor(),
         ..options.resist.clone()
     };
     let problem = Problem {

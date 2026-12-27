@@ -57,6 +57,10 @@ struct Cli {
     #[arg(long, default_value_t = 0.0)]
     overcap: f32,
 
+    /// Percent of the damage worn now that may be given up for more resistance
+    #[arg(long, default_value_t = grimdawnresistor::form::DEFAULT_SACRIFICE)]
+    sacrifice: f32,
+
     /// The value that is enough for every counted resistance, e.g. 70; default: the cap
     #[arg(long)]
     target: Option<f32>,
@@ -136,6 +140,7 @@ fn run(cli: &Cli) -> Result<String> {
         resist_goal: cli.resist_goal.clone(),
         base_resist: text(&cli.base_resist),
         overcap: cli.overcap.to_string(),
+        sacrifice: cli.sacrifice.to_string(),
         target: cli.target.map(|t| t.to_string()).unwrap_or_default(),
         resistances: text(&cli.resistances),
         weapons: text(&cli.weapons),

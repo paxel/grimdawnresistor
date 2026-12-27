@@ -72,6 +72,8 @@ pub fn resist_goal(list: &[Resistance]) -> ResistGoal {
         target: None,
         base: BTreeMap::new(),
         keep: BTreeMap::new(),
+        sacrifice: None,
+        floor: None,
     }
 }
 
@@ -90,7 +92,7 @@ const FIRST_MASTERY: &str = "mastery:records/skills/playerclass01";
 const ALL_SKILLS: &str = "skill:*";
 
 /// The goals of a set in the order of the mode.
-fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Evaluation) -> [f32; 5] {
+fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Evaluation) -> [f32; 6] {
     // Counted by hand, not taken from the evaluation: capped means 80, or
     // the target when that is lower, whatever an item did to the cap.
     let line = resist.target.map_or(80.0, |target| target.min(80.0));
@@ -113,10 +115,16 @@ fn ordered(resist: &ResistGoal, mode: Mode, e: &grimdawnresistor::optimize::Eval
         })
         .sum();
     let last = if keeps { e.counted } else { 0.0 };
-    match mode {
-        Mode::Damage => [capped, kept, e.damage, e.skills, last],
-        Mode::Skills => [capped, kept, e.skills, e.damage, last],
-        Mode::Tank => [capped, kept, e.toughness, e.damage, last],
+    let (second, next) = match mode {
+        Mode::Damage => (e.damage, e.skills),
+        Mode::Skills => (e.skills, e.damage),
+        Mode::Tank => (e.toughness, e.damage),
+    };
+    // Up to the floor the second goal comes before the points above what
+    // is kept, and what it has above the floor after them.
+    match resist.floor.filter(|_| keeps) {
+        Some(floor) => [capped, kept, second.min(floor), last, second, next],
+        None => [capped, kept, second, next, last, 0.0],
     }
 }
 
@@ -455,7 +463,7 @@ fn a_raised_cap_counts_when_it_is_filled() {
 }
 
 /// Every way to fill the slots, to check the search against.
-fn brute_force(problem: &Problem) -> [f32; 5] {
+fn brute_force(problem: &Problem) -> [f32; 6] {
     let kinds = [
         ItemKind::Head,
         ItemKind::Chest,
@@ -511,7 +519,7 @@ fn brute_force(problem: &Problem) -> [f32; 5] {
         }
         options.push(picks);
     }
-    let mut best: Option<[f32; 5]> = None;
+    let mut best: Option<[f32; 6]> = None;
     let mut counter = vec![0usize; options.len()];
     loop {
         let chosen: Vec<usize> = fixed
@@ -520,8 +528,8 @@ fn brute_force(problem: &Problem) -> [f32; 5] {
             .chain(counter.iter().zip(&options).flat_map(|(c, o)| o[*c].clone()))
             .collect();
         let score = ordered(problem.resist, problem.mode, &problem.evaluate(&chosen));
-        let beats = |b: [f32; 5]| {
-            for n in 0..5 {
+        let beats = |b: [f32; 6]| {
+            for n in 0..6 {
                 if (score[n] - b[n]).abs() > 1e-3 {
                     return score[n] > b[n];
                 }
@@ -535,7 +543,7 @@ fn brute_force(problem: &Problem) -> [f32; 5] {
         let mut n = 0;
         loop {
             if n == counter.len() {
-                return best.unwrap_or([f32::MIN; 5]);
+                return best.unwrap_or([f32::MIN; 6]);
             }
             counter[n] += 1;
             if counter[n] < options[n].len() {
@@ -2016,7 +2024,7 @@ fn the_components_count_when_the_items_are_chosen() {
 }
 
 /// Every way to pick items and to put the loose components into them.
-fn brute_force_with_components(problem: &Problem) -> [f32; 5] {
+fn brute_force_with_components(problem: &Problem) -> [f32; 6] {
     let pool = problem.pool;
     let of_kind = |kind: ItemKind| -> Vec<usize> {
         (0..pool.items.len())
@@ -2039,7 +2047,7 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 5] {
             wider.extend(sets.iter().map(|set| [set.as_slice(), &[*a, *b]].concat()));
         }
     }
-    let mut best: Option<[f32; 5]> = None;
+    let mut best: Option<[f32; 6]> = None;
     for chosen in &wider {
         // Per item of the set: no component, or the number of one plus 1.
         let mut choice = vec![0usize; chosen.len()];
@@ -2073,8 +2081,8 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 5] {
                     problem.mode,
                     &problem.evaluate_with(chosen, &components),
                 );
-                let beats = |b: [f32; 5]| {
-                    for n in 0..5 {
+                let beats = |b: [f32; 6]| {
+                    for n in 0..6 {
                         if (score[n] - b[n]).abs() > 1e-3 {
                             return score[n] > b[n];
                         }
@@ -2099,7 +2107,7 @@ fn brute_force_with_components(problem: &Problem) -> [f32; 5] {
             }
         }
     }
-    best.unwrap_or([f32::MIN; 5])
+    best.unwrap_or([f32::MIN; 6])
 }
 
 #[test]
@@ -2183,6 +2191,11 @@ fn the_search_finds_what_trying_every_item_and_component_finds() {
                 .into_iter()
                 .map(|r| (r, next(9) as f32 * 10.0))
                 .collect();
+            // And in some of them the second goal comes before those
+            // points only up to a floor.
+            if next(2) == 0 {
+                resist.floor = Some(next(8) as f32 * 15.0);
+            }
         }
         let damage = DamageGoal {
             weights: Weights {
@@ -3169,4 +3182,74 @@ fn the_points_above_what_is_worn_decide_between_equal_sets_and_a_capped_resistan
             (Slot::Feet, "Old Boots".to_string())
         ]
     );
+}
+
+#[test]
+fn up_to_the_given_share_of_the_damage_goes_for_points_above_what_is_worn() {
+    let helm = |name: &str, fire: f32, damage: f32| {
+        make(
+            name,
+            ItemKind::Head,
+            &[("defensiveFire", fire), ("offensiveFireModifier", damage)],
+        )
+    };
+    let pool = Pool {
+        items: vec![
+            worn(helm("Old Helm", 30.0, 100.0), Slot::Head),
+            // As much damage as what is worn, and more of it.
+            spare(helm("Hot Helm", 30.0, 300.0), 0),
+            // A little less damage than what is worn, more fire resistance.
+            spare(helm("Warm Helm", 60.0, 98.0), 1),
+            // The most fire resistance, at the price of half the damage.
+            spare(helm("Dull Helm", 70.0, 50.0), 2),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let damage = fire_goal();
+    fn problem<'a>(pool: &'a Pool, damage: &'a DamageGoal, resist: &'a ResistGoal) -> Problem<'a> {
+        Problem {
+            pool,
+            resist,
+            damage,
+            skills: &NO_SKILLS,
+            toughness: Toughness::default(),
+            wearer: Wearer::unrestricted(),
+            hands: Hands::of(None, pool),
+            locked: Vec::new(),
+            excluded: Vec::new(),
+            stop: None,
+            mode: Mode::Damage,
+            replace_components: false,
+            time_limit: Duration::from_secs(10),
+            threads: 1,
+        }
+    }
+    let strict = resist_goal(&[Resistance::Fire]);
+    let chosen = |sacrifice: Option<f32>| {
+        let asked = ResistGoal {
+            sacrifice,
+            ..strict.clone()
+        };
+        let keeping = ResistGoal {
+            keep: problem(&pool, &damage, &asked).worn_values(),
+            floor: problem(&pool, &damage, &asked).worn_floor(),
+            ..asked.clone()
+        };
+        let solution = problem(&pool, &damage, &keeping).solve();
+        assert!(solution.proven_optimal);
+        names(&pool, &solution.slots)
+    };
+    // Nothing of the damage may go: the most damage wins.
+    assert_eq!(chosen(None), vec![(Slot::Head, "Hot Helm".to_string())]);
+    // Five percent may go: the most points among the sets that keep the
+    // rest, whatever damage another set has on top.
+    assert_eq!(chosen(Some(5.0)), vec![(Slot::Head, "Warm Helm".to_string())]);
+    // Not even that: only a set with the damage that is worn counts, and
+    // among those the one with the most damage, as none has more points.
+    assert_eq!(chosen(Some(0.0)), vec![(Slot::Head, "Hot Helm".to_string())]);
+    // All of it may go: the most points.
+    assert_eq!(chosen(Some(100.0)), vec![(Slot::Head, "Dull Helm".to_string())]);
 }

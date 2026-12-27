@@ -89,6 +89,7 @@ as part of it.
 | `--resist-goal NAME`     | `capped`: as many resistances at the cap as possible; `balanced`: see below  | `capped`                    |
 | `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                        |
 | `--overcap N`            | Points above the cap that still count, against resistance reduction          | `0`                         |
+| `--sacrifice PERCENT`    | The share of the damage worn now that may be given up for more resistance    | `5`                         |
 | `--target N`             | The value that is enough for every counted resistance, e.g. `70`             | the cap                     |
 | `--resistances LIST`     | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances |
 | `--weapons SETUP`        | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds    |
@@ -132,9 +133,19 @@ resistances beats one with four, however many points the four have. A resistance
 capped at 80, or at `--target` when that is lower.
 
 Among sets with as many capped, no resistance falls below what the character wears now. After
-that the other goals decide: damage, skills or toughness. The points a resistance gains above
-what is worn only decide between sets that are equal in everything else, so no damage is given
-up for a few points on a resistance that stays below the cap anyway.
+that a set has to keep the damage of what is worn now, less the share `--sacrifice` names, 5
+percent unless told otherwise. Among the sets that do, the one with the most resistance points
+wins, then the one with the most damage. So a few points on a resistance that stays below the cap
+cost a little damage at most, and a set with far more damage loses against one that keeps
+today's damage and has more points. In the modes `skills` and `tank` the share is taken from the
+skills or the toughness, the goal that comes second there.
+
+```sh
+gdr Hero --damage fire --sacrifice 10
+```
+
+`--sacrifice 0` gives up nothing of what is worn now, and `--sacrifice 100` puts every
+resistance point before the damage.
 
 `--resist-goal balanced` looks at the missing points alone, before the other goals. It gives up
 a capped resistance when that fills a larger hole somewhere else:
