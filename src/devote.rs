@@ -1,0 +1,487 @@
+//! The devotion plan of a build: which stars it ends with, and in which
+//! order they are taken, one step for every devotion point.
+//!
+//! The rules of the game are in [`Sky::valid`]. A constellation asks for
+//! affinity while one of its stars is taken, and gives affinity only once
+//! all its stars are. So the plan takes helpers early, constellations
+//! that are only there for their affinity, and takes them out again when
+//! the constellations it wants give that affinity themselves.
+
+use crate::devotion::{Affinity, Constellation};
+use crate::rate::Weighting;
+
+/// Which stars are taken: per constellation, per star.
+pub type Taken = Vec<Vec<bool>>;
+
+/// A star, by the place of its constellation and its own place in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StarRef {
+    pub constellation: usize,
+    pub star: usize,
+}
+
+/// What to do when a devotion point comes in. A step that takes stars out
+/// is a turning point: their points go into the stars it puts in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevotionStep {
+    /// The number of devotion points the character has at this step.
+    pub point: u32,
+    pub take_out: Vec<StarRef>,
+    pub put_in: Vec<StarRef>,
+}
+
+fn covers(have: &Affinity, need: &Affinity) -> bool {
+    have.iter().zip(need).all(|(have, need)| have >= need)
+}
+
+/// What is missing of each kind.
+fn short(have: &Affinity, need: &Affinity) -> Affinity {
+    let mut short = [0; 5];
+    for kind in 0..5 {
+        short[kind] = need[kind].saturating_sub(have[kind]);
+    }
+    short
+}
+
+/// The devotion tree with what each star is worth to a build.
+#[derive(Debug, Clone)]
+pub struct Sky<'a> {
+    pub constellations: &'a [Constellation],
+    /// Per constellation and star: what it is worth.
+    worth: Vec<Vec<f32>>,
+    /// The most points a character has.
+    points: u32,
+}
+
+impl<'a> Sky<'a> {
+    pub fn new(constellations: &'a [Constellation], weights: &Weighting, points: u32) -> Self {
+        let worth = constellations
+            .iter()
+            .map(|constellation| {
+                constellation
+                    .stars
+                    .iter()
+                    .map(|star| {
+                        let power = star
+                            .power
+                            .as_ref()
+                            .map_or(0.0, |power| weights.power(&power.stats, power.weapon_damage));
+                        weights.stats(&star.stats) + power
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            constellations,
+            worth,
+            points,
+        }
+    }
+
+    /// No star taken.
+    pub fn empty(&self) -> Taken {
+        self.constellations
+            .iter()
+            .map(|c| vec![false; c.stars.len()])
+            .collect()
+    }
+
+    /// The points that are in stars.
+    pub fn held(taken: &Taken) -> u32 {
+        taken.iter().flatten().filter(|star| **star).count() as u32
+    }
+
+    /// What the taken stars are worth to the build.
+    pub fn worth(&self, taken: &Taken) -> f32 {
+        let mut worth = 0.0;
+        for (c, stars) in taken.iter().enumerate() {
+            for (s, star) in stars.iter().enumerate() {
+                if *star {
+                    worth += self.worth[c][s];
+                }
+            }
+        }
+        worth
+    }
+
+    /// The name of a star: its constellation and its number in it.
+    pub fn name(&self, star: StarRef) -> String {
+        let constellation = &self.constellations[star.constellation];
+        match &constellation.stars[star.star].power {
+            Some(power) => format!("{} {} ({})", constellation.name, star.star + 1, power.name),
+            None => format!("{} {}", constellation.name, star.star + 1),
+        }
+    }
+
+    /// The affinity the complete constellations give.
+    pub fn affinity(&self, taken: &Taken) -> Affinity {
+        let mut sum = [0; 5];
+        for (c, stars) in taken.iter().enumerate() {
+            if stars.iter().all(|star| *star) {
+                for kind in 0..5 {
+                    sum[kind] += self.constellations[c].gives[kind];
+                }
+            }
+        }
+        sum
+    }
+
+    /// True when the game allows these stars together: no more than there
+    /// are points, every star hangs on a taken one, and every constellation
+    /// with a star has its affinity, from the complete constellations, itself
+    /// among them.
+    pub fn valid(&self, taken: &Taken) -> bool {
+        if Self::held(taken) > self.points {
+            return false;
+        }
+        let affinity = self.affinity(taken);
+        taken.iter().enumerate().all(|(c, stars)| {
+            let constellation = &self.constellations[c];
+            let hang = stars
+                .iter()
+                .enumerate()
+                .all(|(s, star)| !*star || constellation.stars[s].link.is_none_or(|link| stars[link]));
+            hang && (!stars.contains(&true) || covers(&affinity, &constellation.requires))
+        })
+    }
+
+    fn value(&self, constellation: usize) -> f32 {
+        self.worth[constellation].iter().sum()
+    }
+
+    fn size(&self, set: &[usize]) -> u32 {
+        set.iter()
+            .map(|c| self.constellations[*c].stars.len() as u32)
+            .sum()
+    }
+
+    /// What a set of complete constellations still lacks to hold itself.
+    fn lacks(&self, set: &[usize]) -> Affinity {
+        let mut gives = [0; 5];
+        let mut needs = [0; 5];
+        for c in set {
+            for kind in 0..5 {
+                gives[kind] += self.constellations[*c].gives[kind];
+                needs[kind] = needs[kind].max(self.constellations[*c].requires[kind]);
+            }
+        }
+        short(&gives, &needs)
+    }
+
+    /// True when the plan gets from no star to these stars. Stars that
+    /// hold each other at the end can still be out of reach: the helpers
+    /// on the way need points too.
+    fn reaches(&self, wanted: &Taken) -> bool {
+        let mut now = self.empty();
+        for step in self.plan(&now.clone(), wanted, 0) {
+            for star in step.take_out {
+                now[star.constellation][star.star] = false;
+            }
+            for star in step.put_in {
+                now[star.constellation][star.star] = true;
+            }
+        }
+        now == *wanted
+    }
+
+    fn whole(&self, set: &[usize]) -> Taken {
+        let mut taken = self.empty();
+        for c in set {
+            taken[*c].fill(true);
+        }
+        taken
+    }
+
+    /// The set with one more constellation and with what it takes to hold
+    /// them all: the constellations that give most of the missing affinity
+    /// per star. `None` when the points do not reach.
+    fn supported(&self, set: &[usize], more: usize) -> Option<Vec<usize>> {
+        let mut set = set.to_vec();
+        set.push(more);
+        loop {
+            if self.size(&set) > self.points {
+                return None;
+            }
+            let lacks = self.lacks(&set);
+            if lacks.iter().all(|kind| *kind == 0) {
+                return Some(set);
+            }
+            let filler = (0..self.constellations.len())
+                .filter(|c| !set.contains(c))
+                .filter_map(|c| Some((self.fills(c, &lacks)?, c)))
+                .fold(None, |best: Option<(f32, usize)>, (fill, c)| match best {
+                    Some((most, _)) if most >= fill => best,
+                    _ => Some((fill, c)),
+                })?;
+            set.push(filler.1);
+        }
+    }
+
+    /// How much of the missing affinity a constellation gives per star,
+    /// with a little for what it is worth itself.
+    fn fills(&self, constellation: usize, lacks: &Affinity) -> Option<f32> {
+        let gives = &self.constellations[constellation].gives;
+        let covered: u32 = (0..5).map(|kind| gives[kind].min(lacks[kind])).sum();
+        let stars = self.constellations[constellation].stars.len() as f32;
+        (covered > 0).then(|| (covered as f32 + 0.01 * self.value(constellation)) / stars)
+    }
+
+    /// The stars the build ends with. Constellations are added whole, the
+    /// one first that brings most per point with all it takes to hold it;
+    /// the points left go into single stars.
+    pub fn target(&self) -> Taken {
+        let mut set: Vec<usize> = Vec::new();
+        loop {
+            let (worth, size) = (set.iter().map(|c| self.value(*c)).sum::<f32>(), self.size(&set));
+            let mut offers: Vec<(f32, Vec<usize>)> = Vec::new();
+            for c in 0..self.constellations.len() {
+                if set.contains(&c) || self.value(c) <= 0.0 {
+                    continue;
+                }
+                let Some(next) = self.supported(&set, c) else {
+                    continue;
+                };
+                let gain = (next.iter().map(|c| self.value(*c)).sum::<f32>() - worth)
+                    / (self.size(&next) - size) as f32;
+                if gain > 0.0 {
+                    offers.push((gain, next));
+                }
+            }
+            // The best one the plan can get to.
+            offers.sort_by(|a, b| b.0.total_cmp(&a.0));
+            match offers
+                .into_iter()
+                .find(|(_, next)| self.reaches(&self.whole(next)))
+            {
+                Some((_, next)) => set = next,
+                None => break,
+            }
+        }
+        let mut taken = self.whole(&set);
+        // Single stars for the points that are left.
+        let affinity = self.affinity(&taken);
+        let mut refused: Vec<StarRef> = Vec::new();
+        while Self::held(&taken) < self.points {
+            let mut best: Option<(f32, StarRef)> = None;
+            for (c, constellation) in self.constellations.iter().enumerate() {
+                if !covers(&affinity, &constellation.requires) {
+                    continue;
+                }
+                for (s, star) in constellation.stars.iter().enumerate() {
+                    let free = !taken[c][s] && star.link.is_none_or(|link| taken[c][link]);
+                    let worth = self.worth[c][s];
+                    // The last star of a constellation would change the affinity.
+                    let last = taken[c].iter().filter(|star| !**star).count() == 1;
+                    let star = StarRef {
+                        constellation: c,
+                        star: s,
+                    };
+                    let open = free && !last && !refused.contains(&star);
+                    if open && worth > 0.0 && best.is_none_or(|(most, _)| worth > most) {
+                        best = Some((worth, star));
+                    }
+                }
+            }
+            let Some((_, star)) = best else {
+                break;
+            };
+            taken[star.constellation][star.star] = true;
+            if !self.reaches(&taken) {
+                taken[star.constellation][star.star] = false;
+                refused.push(star);
+            }
+        }
+        taken
+    }
+
+    /// The affinity the wanted constellations that are not begun still
+    /// wait for, added up.
+    fn waiting(&self, now: &Taken, wanted: &Taken) -> u32 {
+        let affinity = self.affinity(now);
+        (0..self.constellations.len())
+            .filter(|c| wanted[*c].contains(&true) && now[*c] != wanted[*c])
+            .map(|c| {
+                short(&affinity, &self.constellations[c].requires)
+                    .iter()
+                    .sum::<u32>()
+            })
+            .sum()
+    }
+
+    /// Takes out the stars the build does not end with, a constellation at
+    /// a time, where the rest holds without them and nothing the build
+    /// still wants waits longer for it.
+    fn take_out(&self, now: &mut Taken, wanted: &Taken, helper: Option<usize>) -> Vec<StarRef> {
+        let mut out = Vec::new();
+        loop {
+            let mut any = false;
+            for c in 0..self.constellations.len() {
+                let stars: Vec<usize> = (0..now[c].len())
+                    .filter(|s| now[c][*s] && !wanted[c][*s])
+                    .collect();
+                // A helper that is not complete yet has not done its work.
+                let growing = helper == Some(c) && now[c].contains(&false);
+                if stars.is_empty() || growing {
+                    continue;
+                }
+                let mut without = now.clone();
+                for s in &stars {
+                    without[c][*s] = false;
+                }
+                if self.valid(&without) && self.waiting(&without, wanted) <= self.waiting(now, wanted) {
+                    *now = without;
+                    out.extend(stars.into_iter().rev().map(|star| StarRef {
+                        constellation: c,
+                        star,
+                    }));
+                    any = true;
+                }
+            }
+            if !any {
+                return out;
+            }
+        }
+    }
+
+    /// The best star of a constellation that can be taken next, among the
+    /// ones `of` names.
+    fn next_star(&self, now: &Taken, c: usize, of: &[bool]) -> Option<StarRef> {
+        let constellation = &self.constellations[c];
+        (0..constellation.stars.len())
+            .filter(|s| of[*s] && !now[c][*s] && constellation.stars[*s].link.is_none_or(|link| now[c][link]))
+            .fold(None, |best: Option<usize>, s| match best {
+                Some(most) if self.worth[c][most] >= self.worth[c][s] => best,
+                _ => Some(s),
+            })
+            .map(|star| StarRef {
+                constellation: c,
+                star,
+            })
+    }
+
+    /// The star the next point goes into. A wanted constellation that is
+    /// begun comes first, then the wanted one that has its affinity and
+    /// brings most per point, then a helper: the constellation that gives
+    /// most of the affinity the nearest wanted one waits for.
+    fn put_in(&self, now: &Taken, wanted: &Taken, helper: &mut Option<usize>) -> Option<StarRef> {
+        let affinity = self.affinity(now);
+        let all: Vec<usize> = (0..self.constellations.len()).collect();
+        let open = |c: &usize| wanted[*c].contains(&true) && now[*c] != wanted[*c];
+        if let Some(c) = all.iter().copied().filter(open).find(|c| now[*c].contains(&true))
+            && let Some(star) = self.next_star(now, c, &wanted[c])
+        {
+            return Some(star);
+        }
+        if let Some(c) = *helper {
+            let every = vec![true; now[c].len()];
+            match self.next_star(now, c, &every) {
+                Some(star) => return Some(star),
+                None => *helper = None,
+            }
+        }
+        let density = |c: usize| {
+            let (mut worth, mut stars) = (0.0, 0.0);
+            for s in 0..wanted[c].len() {
+                if wanted[c][s] && !now[c][s] {
+                    worth += self.worth[c][s];
+                    stars += 1.0;
+                }
+            }
+            worth / stars
+        };
+        // A constellation that holds without the helpers comes before one
+        // that leans on them: it is what lets the helpers go.
+        let own = {
+            let mut own = now.clone();
+            for c in 0..own.len() {
+                if own[c] != wanted[c] {
+                    own[c].fill(false);
+                }
+            }
+            self.affinity(&own)
+        };
+        let stands = |c: usize| {
+            let mut with = own;
+            if wanted[c].iter().all(|star| *star) {
+                for kind in 0..5 {
+                    with[kind] += self.constellations[c].gives[kind];
+                }
+            }
+            covers(&with, &self.constellations[c].requires)
+        };
+        let ready = all
+            .iter()
+            .copied()
+            .filter(open)
+            .filter(|c| covers(&affinity, &self.constellations[*c].requires))
+            .fold(None, |best: Option<usize>, c| match best {
+                Some(most) if (stands(most), density(most)) >= (stands(c), density(c)) => best,
+                _ => Some(c),
+            });
+        if let Some(c) = ready {
+            return self.next_star(now, c, &wanted[c]);
+        }
+        // Nothing wanted has its affinity: a helper for the nearest one.
+        let lack = |c: usize| short(&affinity, &self.constellations[c].requires);
+        let near = all
+            .iter()
+            .copied()
+            .filter(open)
+            .min_by_key(|c| lack(*c).iter().sum::<u32>())?;
+        let lacks = lack(near);
+        let free = self.points.saturating_sub(Self::held(now));
+        let (_, c) = all
+            .iter()
+            .copied()
+            .filter(|c| !now[*c].contains(&true) && !wanted[*c].contains(&true))
+            .filter(|c| covers(&affinity, &self.constellations[*c].requires))
+            .filter(|c| self.constellations[*c].stars.len() as u32 <= free)
+            .filter_map(|c| Some((self.fills(c, &lacks)?, c)))
+            .fold(None, |best: Option<(f32, usize)>, (fill, c)| match best {
+                Some((most, _)) if most >= fill => best,
+                _ => Some((fill, c)),
+            })?;
+        *helper = Some(c);
+        let every = vec![true; now[c].len()];
+        self.next_star(now, c, &every)
+    }
+
+    /// The way from `start` to the wanted stars: a step for the points
+    /// the character has now, when there is something to do with them, and
+    /// one for every point after that. A point whose star lets helpers go
+    /// gets a second step that takes them out and spends their points.
+    pub fn plan(&self, start: &Taken, wanted: &Taken, have: u32) -> Vec<DevotionStep> {
+        let mut now = start.clone();
+        let mut steps = Vec::new();
+        let mut helper = None;
+        let have = have.max(Self::held(start)).min(self.points);
+        for point in have..=self.points {
+            // A star put in can free a helper: then the same point gets a
+            // second step, the turning point.
+            let mut first = true;
+            loop {
+                let take_out = self.take_out(&mut now, wanted, helper);
+                if !first && take_out.is_empty() {
+                    break;
+                }
+                let mut put_in = Vec::new();
+                while Self::held(&now) < point {
+                    let Some(star) = self.put_in(&now, wanted, &mut helper) else {
+                        break;
+                    };
+                    now[star.constellation][star.star] = true;
+                    put_in.push(star);
+                }
+                if (first && point > have) || !take_out.is_empty() || !put_in.is_empty() {
+                    steps.push(DevotionStep {
+                        point,
+                        take_out,
+                        put_in,
+                    });
+                }
+                first = false;
+            }
+        }
+        steps
+    }
+}

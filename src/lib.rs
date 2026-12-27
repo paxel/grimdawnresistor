@@ -8,6 +8,8 @@ mod bytes;
 pub mod character;
 pub mod complete;
 pub mod damage;
+pub mod devote;
+pub mod devotion;
 pub mod error;
 mod expr;
 pub mod form;
