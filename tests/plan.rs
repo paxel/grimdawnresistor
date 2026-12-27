@@ -1,5 +1,5 @@
 use grimdawnresistor::item::Stats;
-use grimdawnresistor::plan::{Allocation, Build, MAX_LEVEL, Place, SECOND_MASTERY_LEVEL, points_by};
+use grimdawnresistor::plan::{Allocation, Build, MAX_LEVEL, Place, SECOND_MASTERY_LEVEL, choose, points_by};
 use grimdawnresistor::rate::Weighting;
 use grimdawnresistor::tree::{Mastery, SkillKind, SkillNode};
 use grimdawnresistor::wizard::Questions;
@@ -237,4 +237,64 @@ fn a_character_on_its_way_gets_the_steps_from_where_it_stands() {
     // The points that were not spent yet go with the first step.
     let first: u32 = steps[0].spend.iter().map(|spend| spend.points).sum();
     assert_eq!(first, 5 + 3);
+}
+
+fn mage() -> Mastery {
+    mastery(
+        "Mage",
+        vec![skill(
+            "Fire Hands",
+            SkillKind::Passive,
+            1,
+            16,
+            "offensiveFireModifier",
+            40.0,
+        )],
+    )
+}
+
+#[test]
+fn a_new_character_gets_the_two_masteries_that_serve_the_answers_best() {
+    let (weights, answers) = weights();
+    let all = vec![mage(), rogue(), soldier()];
+    let names =
+        |masteries: Vec<&Mastery>| -> Vec<String> { masteries.iter().map(|m| m.name.clone()).collect() };
+    // Physical damage and armor: the soldier carries the build, the rogue helps.
+    let chosen = choose(&all, &[], &[], &weights, &answers, 237).unwrap();
+    assert_eq!(names(chosen), ["Soldier", "Rogue"]);
+    // A named mastery is taken, whatever it is worth, and the other one is proposed.
+    let chosen = choose(&all, &[], &["mage".to_string()], &weights, &answers, 237).unwrap();
+    assert_eq!(names(chosen), ["Soldier", "Mage"]);
+    // Two named ones leave nothing to propose.
+    let named = ["Mage".to_string(), " rogue ".to_string()];
+    let chosen = choose(&all, &[], &named, &weights, &answers, 237).unwrap();
+    assert_eq!(names(chosen), ["Rogue", "Mage"]);
+    // Fire damage: the mage comes first.
+    let questions = Questions {
+        damage: "fire".to_string(),
+        ..Questions::default()
+    };
+    let fire = questions.answers().unwrap();
+    let chosen = choose(&all, &[], &[], &Weighting::of(&fire), &fire, 237).unwrap();
+    assert_eq!(names(chosen)[0], "Mage");
+    let error = choose(&all, &[], &["bard".to_string()], &weights, &answers, 237).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "masteries: unknown mastery bard; known: Mage, Rogue, Soldier"
+    );
+}
+
+#[test]
+fn a_character_keeps_the_masteries_it_has() {
+    let (weights, answers) = weights();
+    let all = vec![mage(), rogue(), soldier()];
+    let names =
+        |masteries: Vec<&Mastery>| -> Vec<String> { masteries.iter().map(|m| m.name.clone()).collect() };
+    // One mastery taken: it stays first, and the second one is proposed.
+    let chosen = choose(&all, &[&all[0]], &[], &weights, &answers, 237).unwrap();
+    assert_eq!(names(chosen), ["Mage", "Soldier"]);
+    // Both taken: the names in the answers change nothing.
+    let named = ["soldier".to_string()];
+    let chosen = choose(&all, &[&all[0], &all[1]], &named, &weights, &answers, 237).unwrap();
+    assert_eq!(names(chosen), ["Mage", "Rogue"]);
 }

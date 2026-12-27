@@ -7,6 +7,7 @@
 use crate::rate::Weighting;
 use crate::tree::{Mastery, SkillKind};
 use crate::wizard::{Answers, Style};
+use crate::{Error, Result};
 
 /// The highest level a character reaches.
 pub const MAX_LEVEL: u32 = 100;
@@ -399,6 +400,86 @@ impl<'a> Build<'a> {
         }
         steps
     }
+}
+
+/// The two masteries of a build. `fixed` are the ones the character has
+/// and keeps; `named` the ones the player asks for by name. What is still
+/// open goes to the masteries whose plan with `points` points is worth
+/// most. The mastery that carries more of the build comes first, behind
+/// the ones the character has.
+pub fn choose<'a>(
+    all: &'a [Mastery],
+    fixed: &[&'a Mastery],
+    named: &[String],
+    weights: &Weighting,
+    answers: &Answers,
+    points: u32,
+) -> Result<Vec<&'a Mastery>> {
+    let mut chosen: Vec<&Mastery> = fixed.iter().copied().take(2).collect();
+    for name in named {
+        if chosen.len() == 2 {
+            break;
+        }
+        let Some(mastery) = all
+            .iter()
+            .find(|mastery| mastery.name.eq_ignore_ascii_case(name.trim()))
+        else {
+            let known: Vec<&str> = all.iter().map(|mastery| mastery.name.as_str()).collect();
+            return Err(Error::Input(format!(
+                "masteries: unknown mastery {name}; known: {}",
+                known.join(", ")
+            )));
+        };
+        if !chosen.iter().any(|have| have.record == mastery.record) {
+            chosen.push(mastery);
+        }
+    }
+    let worth = |masteries: &[&'a Mastery]| {
+        let build = Build::new(masteries.to_vec(), weights, answers);
+        let target = build.target(&Allocation::empty(masteries), points);
+        // What each mastery carries of it, the first one first.
+        let parts: Vec<f32> = (0..masteries.len())
+            .map(|m| {
+                let mut alone = Allocation::empty(masteries);
+                alone.bars[m] = target.bars[m];
+                alone.skills[m] = target.skills[m].clone();
+                build.worth(&alone)
+            })
+            .collect();
+        (build.worth(&target), parts)
+    };
+    let open: Vec<&Mastery> = all
+        .iter()
+        .filter(|mastery| !chosen.iter().any(|have| have.record == mastery.record))
+        .collect();
+    let mut best: Option<(f32, Vec<&Mastery>)> = None;
+    let mut offer = |masteries: Vec<&'a Mastery>| {
+        let (total, parts) = worth(&masteries);
+        if best.as_ref().is_none_or(|(most, _)| total > *most) {
+            let mut ordered = masteries;
+            // Only masteries the character does not have yet change places.
+            if fixed.is_empty() && parts.len() == 2 && parts[1] > parts[0] {
+                ordered.swap(0, 1);
+            }
+            best = Some((total, ordered));
+        }
+    };
+    match chosen.len() {
+        0 => {
+            for (n, first) in open.iter().enumerate() {
+                for second in &open[n + 1..] {
+                    offer(vec![first, second]);
+                }
+            }
+        }
+        1 => {
+            for second in &open {
+                offer(vec![chosen[0], second]);
+            }
+        }
+        _ => offer(chosen.clone()),
+    }
+    Ok(best.map_or(chosen, |(_, masteries)| masteries))
 }
 
 /// The skill points a character has got by `level`.
