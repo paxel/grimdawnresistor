@@ -523,6 +523,10 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     if resist.keeps() {
         for score in &mut scores {
             score[1] = 0.0;
+            // So does the floor of the second goal.
+            if resist.floored().is_some() {
+                score[2] = 0.0;
+            }
         }
     }
     let second = match (&second, options.second_set) {

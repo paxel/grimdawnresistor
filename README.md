@@ -145,7 +145,8 @@ gdr Hero --damage fire --sacrifice 10
 ```
 
 `--sacrifice 0` gives up nothing of what is worn now, and `--sacrifice 100` puts every
-resistance point before the damage.
+resistance point before the damage. With `--resist-goal balanced` the share is not looked at:
+there every missing point comes before the damage.
 
 `--resist-goal balanced` looks at the missing points alone, before the other goals. It gives up
 a capped resistance when that fills a larger hole somewhere else:
@@ -296,7 +297,7 @@ the search. With the best resistances proven, the same program tells the search 
 choices for its first three slots cannot reach them any more, and the search leaves those out.
 
 With the goal `capped`, far more sets are equal in the resistances, because the points above what
-is worn are kept for the end. The search for the other goals is then seldom through within the
+is worn do not come first. The search for the other goals is then seldom through within the
 time limit and says so. To give no worse a set for it, `gdr` first searches the set with every
 resistance point first, for half the time at most, and goes on from that one. What is worn is
 a set to beat as well, so a search that runs out of time proposes nothing that is worse.
