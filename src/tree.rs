@@ -252,7 +252,7 @@ impl GameData {
             record: crate::arz::normalize(name),
             name: shown,
             kind,
-            tier: record.number("skillTier").max(1.0) as u32,
+            tier: at(&own("skillTier"), 0).max(1.0) as u32,
             max_level,
             parent,
             stats,
