@@ -126,7 +126,9 @@ fn pets_count_for_a_pet_build_and_the_play_style_shifts_passives_and_attacks() {
     let master = weighting(|q| q.source = "pets".to_string());
     let helper = weighting(|q| q.second_source = "pets".to_string());
     assert!(master.skill(&pet, 1) > helper.skill(&pet, 1));
-    assert!(helper.skill(&pet, 1) > melee.skill(&pet, 1));
+    assert!(helper.skill(&pet, 1) > 0.0);
+    // A build without pets gives a pet nothing.
+    assert_eq!(melee.skill(&pet, 1), 0.0);
     assert!(master.skill(&pet, 2) > master.skill(&pet, 1));
     // What an item or a skill gives to pets counts for the pet build only.
     let bonus = stats(&[("pet:offensiveTotalDamageModifier", 40.0)]);

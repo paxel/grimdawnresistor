@@ -18,8 +18,6 @@ const ATTACK_FLAT: f32 = 0.15;
 const WEAPON_DAMAGE: f32 = 0.25;
 /// What an attack counts whose source the answers did not name.
 const OFF_SOURCE: f32 = 0.3;
-/// What a pet counts for a build that is not about pets.
-const STRAY_PET: f32 = 0.1;
 /// What a pet is worth by itself, and per level, for a build about pets.
 const PET: f32 = 60.0;
 const PET_LEVEL: f32 = 8.0;
@@ -231,8 +229,9 @@ impl Weighting {
             // else it has (a debuff, a bonus while it lasts) is simply there.
             SkillKind::Attack => self.attack(node, stats, weapon) + self.alive(stats),
             SkillKind::Pet => {
-                let pets = self.pet_share().max(STRAY_PET);
-                pets * (PET + PET_LEVEL * level as f32) + self.stats(stats)
+                // A pet is worth what the build makes of pets: nothing
+                // for a build without them.
+                self.pet_share() * (PET + PET_LEVEL * level as f32 + self.stats(stats))
             }
             SkillKind::Passive | SkillKind::Aura | SkillKind::Buff => {
                 self.stats(stats) + self.attack(node, &Stats::default(), weapon)
