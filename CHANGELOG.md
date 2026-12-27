@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - For a new character the wizard proposes the two masteries, or the second one to a mastery the player names; a character that has masteries keeps them ([gdr-1054](https://github.com/paxel/grimdawnresistor/issues/55)).
 - The wizard plans the skill points of the build to level 100, one line for every level, for the bare character without bonus levels from items ([gdr-1052](https://github.com/paxel/grimdawnresistor/issues/53)).
 - The wizard plans the devotion points, one line for every point; constellations taken only for their affinity come out again once the others give it ([gdr-1055](https://github.com/paxel/grimdawnresistor/issues/56)).
+- For a character that exists the plan shows the steps from the points it has to level 100 ([gdr-1053](https://github.com/paxel/grimdawnresistor/issues/54)).
 - Points that are spent move only at turning points of the plan, each one step: "respec now: take out A, put in B" ([gdr-1056](https://github.com/paxel/grimdawnresistor/issues/57)).
 - The plan names the skill to bind each celestial power to, and says when a power moves to a better skill ([gdr-1057](https://github.com/paxel/grimdawnresistor/issues/58)).
 - Every level of the plan names the attribute its point goes to: physique, cunning or spirit ([gdr-1058](https://github.com/paxel/grimdawnresistor/issues/59)).

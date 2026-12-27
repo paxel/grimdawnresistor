@@ -3,7 +3,7 @@
 //! level, the devotion points one by one, the turning points, and the
 //! skill each celestial power is bound to.
 
-use crate::Result;
+use crate::character::Character;
 use crate::devote::{DevotionStep, Sky, StarRef, Taken};
 use crate::devotion::{Constellation, Trigger};
 use crate::game::GameData;
@@ -11,6 +11,7 @@ use crate::plan::{Allocation, Build, LevelStep, MAX_LEVEL, Place, Spend, choose,
 use crate::rate::Weighting;
 use crate::tree::{Mastery, SkillKind};
 use crate::wizard::Answers;
+use crate::{Error, Result};
 
 /// What a line of the plan is, for how it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +105,30 @@ impl Default for Standing {
         }
     }
 }
+
+impl Standing {
+    /// Where the character of a savegame stands.
+    pub fn of(character: &Character) -> Result<Self> {
+        let Some(skills) = &character.skills else {
+            return Err(Error::Input(
+                "the savegame keeps its skills in a layout this tool does not know".to_string(),
+            ));
+        };
+        Ok(Self {
+            level: character.level,
+            skill_points: character.skill_points,
+            devotion_points: character.devotion_points,
+            skills: skills
+                .iter()
+                .map(|skill| (crate::arz::normalize(&skill.record), skill.level))
+                .collect(),
+        })
+    }
+}
+
+/// How much more the plan from no point must be worth than the plan that
+/// keeps the character's points, before spent points are moved.
+const MOVE_EDGE: f32 = 1.05;
 
 /// The level a devotion point is expected at. Shrines give the points,
 /// not levels; the plan spreads the points that are still to come evenly
@@ -308,7 +333,12 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     }
     let level = standing.level.clamp(1, MAX_LEVEL);
     let to_come = all_points - points_by(level, &tables.skill_points);
-    let target = build.target(&start, standing.skill_points + to_come);
+    // A character's points stay where they are, unless the build is worth
+    // clearly more with them elsewhere.
+    let kept = build.target(&start, standing.skill_points + to_come);
+    let free = build.target(&Allocation::empty(&masteries), kept.spent());
+    let moves = start.spent() > 0 && build.worth(&free) > MOVE_EDGE * build.worth(&kept);
+    let target = if moves { free } else { kept };
     let steps = build.steps(
         &start,
         &target,
@@ -321,6 +351,12 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         LineKind::Title,
         format!("Skills at level {MAX_LEVEL}, without bonus levels from items"),
     );
+    if moves {
+        guide.push(
+            LineKind::Note,
+            "The build is worth more with some of the spent points elsewhere: they move at the turning points.",
+        );
+    }
     for place in build.places() {
         let points = match place.skill {
             Some(skill) => target.skills[place.mastery][skill],

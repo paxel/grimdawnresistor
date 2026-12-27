@@ -630,7 +630,10 @@ impl<'a> Build<'a> {
             for (_, place) in over {
                 let keep = match place.skill {
                     Some(_) => held(target, place),
-                    None => held(target, place).max(self.bar_needed(now, place.mastery)),
+                    // A mastery that is taken stays: its first point cannot come out.
+                    None => held(target, place)
+                        .max(self.bar_needed(now, place.mastery))
+                        .max(1),
                 };
                 if keep >= held(now, place) {
                     continue;

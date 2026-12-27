@@ -315,8 +315,9 @@ impl<'a> Sky<'a> {
 
     /// Takes out the stars the build does not end with, a constellation at
     /// a time, where the rest holds without them and nothing the build
-    /// still wants waits longer for it.
-    fn take_out(&self, now: &mut Taken, wanted: &Taken, helper: Option<usize>) -> Vec<StarRef> {
+    /// still wants waits longer for it. Stars that are worth something
+    /// come out when their points do more elsewhere, or with `force`.
+    fn take_out(&self, now: &mut Taken, wanted: &Taken, helper: Option<usize>, force: bool) -> Vec<StarRef> {
         let mut out = Vec::new();
         loop {
             let mut any = false;
@@ -333,7 +334,23 @@ impl<'a> Sky<'a> {
                 for s in &stars {
                     without[c][*s] = false;
                 }
-                if self.valid(&without) && self.waiting(&without, wanted) <= self.waiting(now, wanted) {
+                let allowed =
+                    self.valid(&without) && self.waiting(&without, wanted) <= self.waiting(now, wanted);
+                // Stars that are worth something stay until their points
+                // do more in the stars the build ends with.
+                let pays = || {
+                    let mut with = without.clone();
+                    let mut next = helper;
+                    while Self::held(&with) < Self::held(now) {
+                        let Some(star) = self.put_in(&with, wanted, &mut next) else {
+                            break;
+                        };
+                        with[star.constellation][star.star] = true;
+                    }
+                    self.worth(&with) > self.worth(now)
+                };
+                let idle = stars.iter().all(|s| self.worth[c][*s] <= 0.0);
+                if allowed && (force || idle || pays()) {
                     *now = without;
                     out.extend(stars.into_iter().rev().map(|star| StarRef {
                         constellation: c,
@@ -465,7 +482,7 @@ impl<'a> Sky<'a> {
             // second step, the turning point.
             let mut first = true;
             loop {
-                let take_out = self.take_out(&mut now, wanted, helper);
+                let take_out = self.take_out(&mut now, wanted, helper, point == self.points);
                 if !first && take_out.is_empty() {
                     break;
                 }

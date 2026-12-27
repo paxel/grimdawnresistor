@@ -1,3 +1,4 @@
+use grimdawnresistor::character::{Character, Skill};
 use grimdawnresistor::devotion::{Constellation, Power, Star, Trigger};
 use grimdawnresistor::guide::{Guide, LineKind, Standing, Tables, guide};
 use grimdawnresistor::item::Stats;
@@ -200,4 +201,114 @@ fn every_power_is_bound_to_a_skill_and_moves_when_a_better_one_arrives() {
     );
     // The points the plan has no star for get no line.
     assert_eq!(lines(&guide, "Point ").len(), 4);
+}
+
+#[test]
+fn a_character_gets_the_steps_from_where_it_stands() {
+    let answers = Questions::default().answers().unwrap();
+    // Level 40, the rogue's bar at 10, the soldier's at 20 with some of
+    // the swing, five skill points and one devotion point not spent, and
+    // the first star of the bat.
+    let character = Character {
+        level: 40,
+        skill_points: 5,
+        devotion_points: 1,
+        skills: Some(vec![
+            Skill {
+                record: "Records/Skills/Rogue/_ClassTraining.dbr".to_string(),
+                level: 10,
+            },
+            Skill {
+                record: "records/skills/soldier/_classtraining.dbr".to_string(),
+                level: 20,
+            },
+            Skill {
+                record: "records/skills/swing.dbr".to_string(),
+                level: 6,
+            },
+            Skill {
+                record: "records/skills/devotion/bat_0.dbr".to_string(),
+                level: 1,
+            },
+        ]),
+        ..Character::default()
+    };
+    let standing = Standing::of(&character).unwrap();
+    assert_eq!(
+        (standing.level, standing.skill_points, standing.devotion_points),
+        (40, 5, 1)
+    );
+    let guide = guide(&tables(), &answers, &standing).unwrap();
+    // It keeps its masteries, whatever the answers would propose.
+    assert_eq!(guide.lines[0].text, "Masteries: Soldier + Rogue");
+    // The first step is for now: the points that are not spent.
+    let levels = lines(&guide, "Level ");
+    assert!(levels[0].starts_with("Level 40: "), "{}", levels[0]);
+    assert!(
+        !levels[0].contains(" +1;"),
+        "no attribute for the level it has: {}",
+        levels[0]
+    );
+    assert!(levels[1].starts_with("Level 41: "), "{}", levels[1]);
+    assert_eq!(levels.len(), 61);
+    // Its points stay: nothing is taken out.
+    assert!(lines(&guide, "respec now").is_empty());
+    // The devotion plan goes on from the star it has.
+    let points = lines(&guide, "Point ");
+    assert!(
+        points[0].starts_with("Point 2 (around level 40): Bat 2 (Twin Fangs)"),
+        "{}",
+        points[0]
+    );
+    assert_eq!(points.len(), 3);
+    // A savegame whose skills cannot be read gets no plan.
+    let unknown = Character::default();
+    assert_eq!(
+        Standing::of(&unknown).unwrap_err().to_string(),
+        "the savegame keeps its skills in a layout this tool does not know"
+    );
+}
+
+#[test]
+fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
+    // A caster of fire spells who put everything into the swing.
+    let questions = Questions {
+        source: "spells".to_string(),
+        damage: "fire".to_string(),
+        ..Questions::default()
+    };
+    let mut tables = tables();
+    tables.masteries[1].skills.push(skill(
+        "Fire Hands",
+        SkillKind::Passive,
+        1,
+        16,
+        "offensiveFireModifier",
+        40.0,
+    ));
+    let standing = Standing {
+        level: 100,
+        skill_points: 0,
+        devotion_points: 0,
+        skills: vec![
+            ("records/skills/soldier/_classtraining.dbr".to_string(), 1),
+            ("records/skills/rogue/_classtraining.dbr".to_string(), 1),
+            ("records/skills/swing.dbr".to_string(), 10),
+        ],
+    };
+    let guide = guide(&tables, &questions.answers().unwrap(), &standing).unwrap();
+    assert_eq!(lines(&guide, "they move at the turning points").len(), 1);
+    let turn: Vec<&grimdawnresistor::guide::Line> = guide
+        .lines
+        .iter()
+        .filter(|line| line.kind == LineKind::Turn)
+        .collect();
+    assert_eq!(turn.len(), 1);
+    assert!(
+        turn[0]
+            .text
+            .starts_with("Level 100: respec now: take out Swing -10 (0); put in Fire Hands +10 (10)"),
+        "{}",
+        turn[0].text
+    );
 }
