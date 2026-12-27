@@ -440,3 +440,40 @@ fn points_in_the_wrong_place_come_out_at_a_turning_point() {
     assert_eq!(build.name(steps[0].spend[0].place), "Swing");
     assert_eq!(steps[0].spend[0].total, 12);
 }
+
+#[test]
+fn no_level_takes_out_a_point_it_puts_in() {
+    // The points of all levels are more than the target takes: the last
+    // ones have nowhere to go but the jab, which is no part of the build.
+    let (weights, answers) = weights();
+    let (soldier, points) = late();
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let start = Allocation::empty(&masteries);
+    let target = build.target(&start, 62);
+    let steps = build.steps(&start, &target, 1, 0, &points);
+    let mut held = std::collections::BTreeMap::new();
+    for step in &steps {
+        for out in &step.take_out {
+            assert!(
+                !step.spend.iter().any(|put| put.place == out.place),
+                "level {} moves a point out of and into one place",
+                step.level
+            );
+            let have = held.entry(out.place).or_insert(0u32);
+            assert!(
+                *have >= out.points,
+                "level {} takes out more than there is",
+                step.level
+            );
+            *have -= out.points;
+            assert_eq!(*have, out.total, "level {}", step.level);
+        }
+        for put in &step.spend {
+            let have = held.entry(put.place).or_insert(0u32);
+            *have += put.points;
+            assert_eq!(*have, put.total, "level {}", step.level);
+        }
+    }
+    assert!(held.values().sum::<u32>() <= 99);
+}

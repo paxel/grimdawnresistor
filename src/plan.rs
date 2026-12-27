@@ -721,10 +721,23 @@ impl<'a> Build<'a> {
             let mut spend = self.spend(&mut now, target, reached, carried + gained, Some(&mut helpers));
             let used: u32 = spend.iter().map(|spent| spent.points).sum();
             carried = carried + gained - used;
-            let (take_out, put) = self.turn(&mut now, target, reached, reached == MAX_LEVEL, &mut helpers);
+            let (mut take_out, put) =
+                self.turn(&mut now, target, reached, reached == MAX_LEVEL, &mut helpers);
             for more in put {
                 note(&mut spend, more.place, more.points, more.total);
             }
+            // A point this level puts in and takes out again never moves.
+            for out in &mut take_out {
+                if let Some(put) = spend.iter_mut().find(|put| put.place == out.place) {
+                    let both = out.points.min(put.points);
+                    out.points -= both;
+                    put.points -= both;
+                    put.total = held(&now, put.place);
+                    out.total = put.total - put.points;
+                }
+            }
+            take_out.retain(|out| out.points > 0);
+            spend.retain(|put| put.points > 0);
             if first && take_out.is_empty() && spend.is_empty() {
                 continue;
             }
