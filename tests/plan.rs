@@ -1,0 +1,236 @@
+use grimdawnresistor::item::Stats;
+use grimdawnresistor::plan::{Allocation, Build, MAX_LEVEL, Place, SECOND_MASTERY_LEVEL, points_by};
+use grimdawnresistor::rate::Weighting;
+use grimdawnresistor::tree::{Mastery, SkillKind, SkillNode};
+use grimdawnresistor::wizard::Questions;
+
+fn stats(values: &[(&str, f32)]) -> Stats {
+    let mut stats = Stats::default();
+    for (field, amount) in values {
+        stats.add(field, *amount);
+    }
+    stats
+}
+
+/// A skill of `levels` levels that gives `per_level` of a field with each.
+fn skill(name: &str, kind: SkillKind, tier: u32, levels: u32, field: &str, per_level: f32) -> SkillNode {
+    SkillNode {
+        record: format!("records/skills/{}.dbr", name.to_lowercase().replace(' ', "")),
+        name: name.to_string(),
+        kind,
+        tier,
+        max_level: levels,
+        parent: None,
+        stats: (1..=levels)
+            .map(|level| stats(&[(field, per_level * level as f32)]))
+            .collect(),
+        weapon_damage: vec![0.0; levels as usize],
+        cooldown: 0.0,
+        radius: 0.0,
+        weapons: Vec::new(),
+        dual_only: false,
+        exclusive: false,
+    }
+}
+
+fn mastery(name: &str, skills: Vec<SkillNode>) -> Mastery {
+    Mastery {
+        record: format!("records/skills/{}/_classtraining.dbr", name.to_lowercase()),
+        name: name.to_string(),
+        max_level: 50,
+        bar: (1..=50)
+            .map(|level| stats(&[("characterLife", 20.0 * level as f32)]))
+            .collect(),
+        skills,
+    }
+}
+
+/// The points of the game: 3 a level up to 50, 2 up to 90, 1 after that.
+fn points() -> Vec<u32> {
+    (2..=MAX_LEVEL)
+        .map(|level| match level {
+            ..=50 => 3,
+            51..=90 => 2,
+            _ => 1,
+        })
+        .collect()
+}
+
+fn soldier() -> Mastery {
+    let mut hangs = skill(
+        "Sharp Edge",
+        SkillKind::Modifier,
+        4,
+        12,
+        "offensivePhysicalModifier",
+        12.0,
+    );
+    hangs.parent = Some(0);
+    let mut shield = skill(
+        "Shield Wall",
+        SkillKind::Passive,
+        1,
+        10,
+        "offensivePhysicalModifier",
+        50.0,
+    );
+    shield.weapons = vec!["Shield"];
+    mastery(
+        "Soldier",
+        vec![
+            skill(
+                "Swing",
+                SkillKind::Passive,
+                1,
+                16,
+                "offensivePhysicalModifier",
+                5.0,
+            ),
+            hangs,
+            skill(
+                "Strong Arm",
+                SkillKind::Passive,
+                9,
+                12,
+                "offensivePhysicalModifier",
+                20.0,
+            ),
+            skill(
+                "Warm Hands",
+                SkillKind::Passive,
+                1,
+                12,
+                "offensiveFireModifier",
+                30.0,
+            ),
+            shield,
+        ],
+    )
+}
+
+fn rogue() -> Mastery {
+    mastery(
+        "Rogue",
+        vec![skill(
+            "Thick Skin",
+            SkillKind::Passive,
+            2,
+            10,
+            "defensiveProtectionModifier",
+            6.0,
+        )],
+    )
+}
+
+fn weights() -> (Weighting, grimdawnresistor::wizard::Answers) {
+    let answers = Questions::default().answers().unwrap();
+    (Weighting::of(&answers), answers)
+}
+
+#[test]
+fn the_target_spends_every_point_on_what_serves_the_answers_and_keeps_the_rules() {
+    let (weights, answers) = weights();
+    let (soldier, rogue) = (soldier(), rogue());
+    let masteries = vec![&soldier, &rogue];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let all = points_by(MAX_LEVEL, &points());
+    assert_eq!(all, 237);
+    let target = build.target(&Allocation::empty(&masteries), all);
+    assert_eq!(target.spent(), 237);
+    // Everything physical is full, with the bar as high as the best skill asks.
+    assert_eq!(target.bars[0], 50);
+    assert_eq!(target.skills[0][..3], [16, 12, 12]);
+    // The wrong damage type and the skill for a shield get nothing.
+    assert_eq!(target.skills[0][3..], [0, 0]);
+    // The armor of the other mastery is worth its bar.
+    assert_eq!(target.skills[1], [10]);
+    assert!(target.bars[1] >= 5);
+    // With few points the skill that brings most per point comes first.
+    let few = build.target(&Allocation::empty(&masteries), 4);
+    assert_eq!(few.spent(), 4);
+    assert_eq!(few.bars[0], 1);
+    assert_eq!(few.skills[0][0], 3);
+}
+
+#[test]
+fn a_skill_that_hangs_on_another_takes_a_point_in_it_first() {
+    let (weights, answers) = weights();
+    let mut soldier = soldier();
+    // The base skill itself is worth nothing to the build.
+    soldier.skills[0] = skill("Swing", SkillKind::Passive, 1, 16, "offensiveFireModifier", 5.0);
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let target = build.target(&Allocation::empty(&masteries), 30);
+    assert_eq!(target.skills[0][0], 1);
+    assert_eq!(target.skills[0][1], 12);
+    assert_eq!(target.bars[0], 17);
+}
+
+#[test]
+fn the_plan_has_a_step_for_every_level_and_ends_at_the_target() {
+    let (weights, answers) = weights();
+    let (soldier, rogue) = (soldier(), rogue());
+    let masteries = vec![&soldier, &rogue];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let points = points();
+    let start = Allocation::empty(&masteries);
+    let target = build.target(&start, points_by(MAX_LEVEL, &points));
+    let steps = build.steps(&start, &target, 1, 0, &points);
+    assert_eq!(steps.len(), 99);
+    let mut now = start.clone();
+    for (n, step) in steps.iter().enumerate() {
+        assert_eq!(step.level, n as u32 + 2);
+        let spent: u32 = step.spend.iter().map(|spend| spend.points).sum();
+        assert_eq!(spent, points[n], "level {}", step.level);
+        for spend in &step.spend {
+            let Place { mastery, skill } = spend.place;
+            // The second mastery waits for its level.
+            assert!(
+                mastery == 0 || step.level >= SECOND_MASTERY_LEVEL,
+                "level {}",
+                step.level
+            );
+            let have = match skill {
+                Some(skill) => &mut now.skills[mastery][skill],
+                None => &mut now.bars[mastery],
+            };
+            *have += spend.points;
+            assert_eq!(*have, spend.total);
+            if let Some(skill) = skill {
+                let node = &masteries[mastery].skills[skill];
+                assert!(
+                    now.bars[mastery] >= node.mastery_level(),
+                    "{} at level {}",
+                    node.name,
+                    step.level
+                );
+                if let Some(parent) = node.parent {
+                    assert!(now.skills[mastery][parent] > 0);
+                }
+            }
+        }
+    }
+    assert_eq!(now, target);
+    // The first point opens the mastery, the next ones go into its best skill.
+    assert_eq!(build.name(steps[0].spend[0].place), "Soldier");
+    assert_eq!(build.name(steps[0].spend[1].place), "Swing");
+}
+
+#[test]
+fn a_character_on_its_way_gets_the_steps_from_where_it_stands() {
+    let (weights, answers) = weights();
+    let soldier = soldier();
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let points = points();
+    let mut start = Allocation::empty(&masteries);
+    start.bars[0] = 10;
+    start.skills[0][0] = 6;
+    let target = build.target(&start, 5 + points_by(MAX_LEVEL, &points) - points_by(40, &points));
+    let steps = build.steps(&start, &target, 40, 5, &points);
+    assert_eq!(steps.len(), 60);
+    assert_eq!(steps[0].level, 41);
+    // The points that were not spent yet go with the first step.
+    let first: u32 = steps[0].spend.iter().map(|spend| spend.points).sum();
+    assert_eq!(first, 5 + 3);
+}

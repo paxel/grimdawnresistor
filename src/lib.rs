@@ -16,6 +16,7 @@ pub mod item;
 pub mod launcher;
 pub mod optimize;
 pub mod paths;
+pub mod plan;
 pub mod pool;
 pub mod rate;
 pub mod recipes;

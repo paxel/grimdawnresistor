@@ -25,6 +25,7 @@ fn node(kind: SkillKind, levels: &[&[(&str, f32)]]) -> SkillNode {
         radius: 0.0,
         weapons: Vec::new(),
         dual_only: false,
+        exclusive: false,
     }
 }
 

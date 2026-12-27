@@ -92,6 +92,8 @@ pub struct SkillNode {
     pub weapons: Vec<&'static str>,
     /// Works only with two one-handed weapons.
     pub dual_only: bool,
+    /// Only one skill of this kind can be on at a time.
+    pub exclusive: bool,
 }
 
 impl SkillNode {
@@ -121,6 +123,18 @@ fn at(values: &[f32], index: usize) -> f32 {
 }
 
 impl GameData {
+    /// The skill points a character gets on reaching each level; the first
+    /// entry is for level 2.
+    pub fn skill_points(&self) -> Result<Vec<u32>> {
+        let levels = self.db.record("records/creatures/pc/playerlevels.dbr")?;
+        Ok(levels
+            .map(|levels| levels.numbers("skillModifierPoints"))
+            .unwrap_or_default()
+            .iter()
+            .map(|points| *points as u32)
+            .collect())
+    }
+
     /// The masteries of the game with their skills.
     pub fn masteries(&self) -> Result<Vec<Mastery>> {
         let mut masteries = Vec::new();
@@ -251,6 +265,7 @@ impl GameData {
                 .filter(|flag| record.number(flag) > 0.0)
                 .collect(),
             dual_only: record.number("dualWieldOnly") > 0.0,
+            exclusive: own("exclusiveSkill").first().is_some_and(|flag| *flag > 0.0),
         })
     }
 }
