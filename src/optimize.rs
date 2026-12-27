@@ -926,17 +926,23 @@ impl<'a> Problem<'a> {
         if self.wearer.points.is_none() {
             return self.solve_from(start, &self.excluded);
         }
-        // First the best set with the attribute points where they are: a
-        // set that asks to move points must beat it.
+        // First the best set with the attribute points where they are, for
+        // half the time at most: a set that asks to move points must beat it.
+        let started = Instant::now();
         let settled = Problem {
             wearer: Wearer {
                 points: None,
                 ..self.wearer
             },
+            time_limit: self.time_limit / 2,
             ..self.clone()
         }
         .solve_from(start, &self.excluded);
-        self.solve_from(Some(&settled), &self.excluded)
+        Problem {
+            time_limit: self.time_limit.saturating_sub(started.elapsed()),
+            ..self.clone()
+        }
+        .solve_from(Some(&settled), &self.excluded)
     }
 
     /// Searches the best hands for the weapon set that is not in use, by
@@ -1054,8 +1060,14 @@ impl<'a> Problem<'a> {
             components: spare.clone(),
             ..Without::default()
         };
+        // A search that starts again has what is left of the time.
+        let started = Instant::now();
         loop {
-            let mut solution = self.solve_without(&without, start);
+            let left = Problem {
+                time_limit: self.time_limit.saturating_sub(started.elapsed()),
+                ..self.clone()
+            };
+            let mut solution = left.solve_without(&without, start);
             match self.unaffordable(&solution) {
                 Some(Short::Item(index)) => without.items.push(index),
                 Some(Short::Component(number)) => without.components.push(number),
@@ -1268,11 +1280,14 @@ impl<'a> Problem<'a> {
         // then knows what the resistances can reach, and cuts every set
         // that pays for more of the second goal with resistance points.
         let started = Instant::now();
+        // The tidying at the end has a fifth of the time for itself.
+        let whole = self.time_limit;
+        let time_limit = whole - whole / 5;
         let mut first = groups.clone();
         arrange(&mut first, true);
         // A solver for integer programs has the first try, for a quarter
         // of the time: it proves most of them far sooner than the search.
-        let solved = self.solved_lead(&first, &fixed, &sets.tiers, without, self.time_limit / 4);
+        let solved = self.solved_lead(&first, &fixed, &sets.tiers, without, time_limit / 4);
         let lead = match solved {
             Some(lead) if !lead.timed_out => lead,
             // Not proven: the search goes on from what the solver has, up
@@ -1281,7 +1296,7 @@ impl<'a> Problem<'a> {
             unproven => {
                 let run = Run {
                     first_only: true,
-                    limit: (self.time_limit / 2).saturating_sub(started.elapsed()),
+                    limit: (time_limit / 2).saturating_sub(started.elapsed()),
                     start: start.iter().chain(&unproven).collect(),
                     ..Run::default()
                 };
@@ -1290,7 +1305,7 @@ impl<'a> Problem<'a> {
         };
         arrange(&mut groups, false);
         let known_first = (lead.complete && !lead.timed_out).then_some(lead.first);
-        let limit = self.time_limit.saturating_sub(started.elapsed());
+        let limit = time_limit.saturating_sub(started.elapsed());
         // With the resistances proven, the branches that cannot reach them
         // are told apart before the search enters them, for an eighth of
         // the time at most.
@@ -1328,13 +1343,13 @@ impl<'a> Problem<'a> {
             ..Run::default()
         };
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
-        // The tidying has what the search left of its time and a quarter
-        // on top: each of its checks is a search for the best components.
-        // The last of them fills the sockets of the set as it then stands,
-        // and half of that quarter is kept for it.
-        let last = started + self.time_limit + self.time_limit / 4;
+        // The tidying has what the search left of the time: each of its
+        // checks is a search for the best components. The last of them
+        // fills the sockets of the set as it then stands, and a tenth of
+        // the time is kept for it.
+        let last = started + whole;
         let tidy = &Without {
-            until: Some(last - self.time_limit / 8),
+            until: Some(last - whole / 10),
             ..without.clone()
         };
         // The components as the search put them in, by item.

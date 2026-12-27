@@ -55,6 +55,8 @@ pub struct Session {
     /// What went wrong last, for the user to read.
     pub message: Option<String>,
     job: Option<Job>,
+    /// How long the last search took.
+    pub took: Option<Duration>,
     /// When the savegames the last search read were written.
     searched_at: Option<SystemTime>,
     /// True when the savegames were written after the last search read them.
@@ -108,6 +110,7 @@ impl Session {
             proposal: None,
             message: None,
             job: None,
+            took: None,
             searched_at: None,
             saves_changed: false,
             opened_at: None,
@@ -348,7 +351,7 @@ impl Session {
             None => None,
         };
         if let Some(result) = finished {
-            self.job = None;
+            self.took = self.job.take().map(|job| job.started.elapsed());
             let automatic = std::mem::take(&mut self.auto_search);
             match result {
                 Ok(proposal) => self.show(proposal, automatic),

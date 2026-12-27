@@ -486,7 +486,7 @@ impl Tui {
             Line::from("")
         };
         let second = match &session.proposal {
-            Some(proposal) => Line::from(crate::ui::verdict(proposal)),
+            Some(proposal) => Line::from(crate::ui::verdict(proposal, session.took)),
             None => Line::from(""),
         };
         frame.render_widget(Paragraph::new(vec![first, second]), area);

@@ -287,7 +287,8 @@ choices for its first three slots cannot reach them any more, and the search lea
 With the goal `capped`, far more sets are equal in the resistances, because the points above what
 is worn are kept for the end. The search for the other goals is then seldom through within the
 time limit and says so. To give no worse a set for it, `gdr` first searches the set with every
-resistance point first, for half the time at most, and goes on from that one.
+resistance point first, for half the time at most, and goes on from that one. What is worn is
+a set to beat as well, so a search that runs out of time proposes nothing that is worse.
 
 The search runs on half the cores, so that the game next to it keeps the other half;
 `--threads` names another number. A search that ends on its own gives the same answer with any
@@ -296,7 +297,11 @@ which can differ from run to run.
 
 After the search `gdr` checks whether an item that is worn or owned does as well as one it
 would swap in or craft. Each of these checks is a small search of its own; together they get
-what the search left of its time and a quarter of the limit on top.
+what the search left of its time; a fifth of it is kept for them.
+
+The time limit holds for the whole run. With `--respec` the search with the attribute points
+where they are has half of it at most, and with `--second-set` the main set has three quarters
+and the second weapon set the rest.
 
 ## Licence
 

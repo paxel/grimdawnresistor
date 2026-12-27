@@ -244,18 +244,22 @@ fn status(session: &Session, ui: &mut egui::Ui) {
         ui.label("Choose a character, set the options and search.");
     }
     if let Some(proposal) = &session.proposal {
-        ui.label(verdict(proposal));
+        ui.label(verdict(proposal, session.took));
     }
 }
 
 /// One line on how far a proposal can be trusted.
-pub fn verdict(proposal: &Proposal) -> &'static str {
-    if proposal.proven {
+pub fn verdict(proposal: &Proposal, took: Option<Duration>) -> String {
+    let verdict = if proposal.proven {
         "Proven: no better set exists among these items."
     } else if proposal.stopped {
         "Not proven: the search was stopped; this is the best set found so far."
     } else {
         "Not proven: see the notes below the set."
+    };
+    match took {
+        Some(took) => format!("{verdict} Searched for {} s.", took.as_secs()),
+        None => verdict.to_string(),
     }
 }
 

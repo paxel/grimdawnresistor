@@ -157,7 +157,7 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
     assert!(text.contains("shared stash tab 1, column 1 row 1"), "{text}");
     assert!(text.contains("Resistance points missing to cap"), "{text}");
     assert!(
-        text.contains("Proven: no better set exists among these items."),
+        text.contains("Proven: no better set exists among these items. Searched for "),
         "{text}"
     );
 }

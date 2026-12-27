@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::character::Character;
 use crate::damage::DamageGoal;
@@ -479,10 +479,24 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         ..problem
     };
     let before = problem.evaluate_current();
-    let solution = problem.solve();
-    let second = options
-        .second_set
-        .map(|mode| problem.second_set(&solution, mode, options.second_weapons));
+    // The time limit holds for the whole run: with a second weapon set,
+    // the main set has three quarters of it and the second set the rest.
+    let started = Instant::now();
+    let solution = match options.second_set {
+        Some(_) => Problem {
+            time_limit: options.time_limit - options.time_limit / 4,
+            ..problem.clone()
+        }
+        .solve(),
+        None => problem.solve(),
+    };
+    let second = options.second_set.map(|mode| {
+        Problem {
+            time_limit: options.time_limit.saturating_sub(started.elapsed()),
+            ..problem.clone()
+        }
+        .second_set(&solution, mode, options.second_weapons)
+    });
     let stopped = stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
     let main = render(
         &hero,

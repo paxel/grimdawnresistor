@@ -88,7 +88,7 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
     finish(&mut harness);
     harness.get_by_label("Fire Helm (instead of Old Helm)");
     harness.get_by_label("shared stash tab 1, column 1 row 1");
-    harness.get_by_label("Proven: no better set exists among these items.");
+    harness.get_by_label_contains("Proven: no better set exists among these items. Searched for ");
     harness.get_by_label_contains("Resistance points missing to cap");
 }
 
