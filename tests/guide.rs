@@ -1,0 +1,203 @@
+use grimdawnresistor::devotion::{Constellation, Power, Star, Trigger};
+use grimdawnresistor::guide::{Guide, LineKind, Standing, Tables, guide};
+use grimdawnresistor::item::Stats;
+use grimdawnresistor::tree::{Mastery, SkillKind, SkillNode};
+use grimdawnresistor::wizard::Questions;
+
+fn stats(values: &[(&str, f32)]) -> Stats {
+    let mut stats = Stats::default();
+    for (field, amount) in values {
+        stats.add(field, *amount);
+    }
+    stats
+}
+
+fn skill(name: &str, kind: SkillKind, tier: u32, levels: u32, field: &str, per_level: f32) -> SkillNode {
+    SkillNode {
+        record: format!("records/skills/{}.dbr", name.to_lowercase().replace(' ', "")),
+        name: name.to_string(),
+        kind,
+        tier,
+        max_level: levels,
+        parent: None,
+        stats: (1..=levels)
+            .map(|level| stats(&[(field, per_level * level as f32)]))
+            .collect(),
+        weapon_damage: vec![0.0; levels as usize],
+        cooldown: 0.0,
+        radius: 0.0,
+        weapons: Vec::new(),
+        dual_only: false,
+        exclusive: false,
+    }
+}
+
+fn mastery(name: &str, skills: Vec<SkillNode>) -> Mastery {
+    Mastery {
+        record: format!("records/skills/{}/_classtraining.dbr", name.to_lowercase()),
+        name: name.to_string(),
+        max_level: 50,
+        bar: (1..=50)
+            .map(|level| stats(&[("characterLife", 20.0 * level as f32)]))
+            .collect(),
+        skills,
+    }
+}
+
+fn star(name: &str, number: usize, power: Option<Power>) -> Star {
+    Star {
+        record: format!("records/skills/devotion/{}_{number}.dbr", name.to_lowercase()),
+        stats: match power {
+            Some(_) => Stats::default(),
+            None => stats(&[("offensivePhysicalModifier", 10.0)]),
+        },
+        power,
+        link: number.checked_sub(1),
+    }
+}
+
+fn power(name: &str, trigger: Trigger, field: &str) -> Option<Power> {
+    Some(Power {
+        name: name.to_string(),
+        trigger,
+        stats: stats(&[(field, 100.0)]),
+        weapon_damage: 0.0,
+    })
+}
+
+/// A soldier with a swing from the start, a whirl that comes late and an
+/// aura; a rogue; and two constellations that end in a power.
+fn tables() -> Tables {
+    let mut swing = skill("Swing", SkillKind::Attack, 1, 10, "offensivePhysicalMin", 10.0);
+    swing.weapon_damage = (1..=10).map(|level| 100.0 + 10.0 * level as f32).collect();
+    let mut whirl = skill("Whirl", SkillKind::Attack, 5, 12, "offensivePhysicalMin", 20.0);
+    whirl.weapon_damage = (1..=12).map(|level| 150.0 + 20.0 * level as f32).collect();
+    whirl.radius = 6.0;
+    let guard = skill(
+        "Guard",
+        SkillKind::Aura,
+        1,
+        12,
+        "defensiveProtectionModifier",
+        4.0,
+    );
+    let constellation = |name: &str, last: Option<Power>| Constellation {
+        record: format!(
+            "records/ui/skills/devotion/constellations/{}.dbr",
+            name.to_lowercase()
+        ),
+        name: name.to_string(),
+        requires: [0; 5],
+        gives: [0; 5],
+        stars: vec![star(name, 0, None), star(name, 1, last)],
+    };
+    Tables {
+        masteries: vec![
+            mastery("Soldier", vec![swing, whirl, guard]),
+            mastery(
+                "Rogue",
+                vec![skill(
+                    "Thick Skin",
+                    SkillKind::Passive,
+                    2,
+                    10,
+                    "defensiveProtectionModifier",
+                    6.0,
+                )],
+            ),
+        ],
+        constellations: vec![
+            constellation(
+                "Bat",
+                power("Twin Fangs", Trigger::Attack, "offensivePhysicalMin"),
+            ),
+            constellation("Turtle", power("Thorns", Trigger::Hit, "defensiveProtection")),
+        ],
+        skill_points: vec![3; 99],
+        devotion_points: 55,
+    }
+}
+
+fn lines<'a>(guide: &'a Guide, part: &str) -> Vec<&'a str> {
+    guide
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|text| text.contains(part))
+        .collect()
+}
+
+#[test]
+fn the_plan_names_masteries_where_the_points_end_and_every_step() {
+    let answers = Questions::default().answers().unwrap();
+    let guide = guide(&tables(), &answers, &Standing::default()).unwrap();
+    assert_eq!(guide.lines[0].kind, LineKind::Title);
+    assert_eq!(
+        guide.lines[0].text,
+        "Masteries: Soldier (proposed) + Rogue (proposed)"
+    );
+    let titles: Vec<&str> = guide
+        .lines
+        .iter()
+        .filter(|line| line.kind == LineKind::Title)
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(
+        titles[1..],
+        [
+            "Skills at level 100, without bonus levels from items",
+            "Devotion at 55 points",
+            "Skill points, level by level",
+            "Devotion points, point by point"
+        ]
+    );
+    assert_eq!(lines(&guide, "Whirl 12/12").len(), 1);
+    assert_eq!(lines(&guide, "Bat 2/2").len(), 1);
+    // One line for every level from 2 on, each with its attribute.
+    let levels = lines(&guide, "Level ");
+    assert!(levels[0].starts_with("Level 2: Soldier +"), "{}", levels[0]);
+    assert!(levels[0].ends_with("; physique +1"), "{}", levels[0]);
+    assert_eq!(levels.len(), 99);
+    // A named mastery is not marked as proposed.
+    let named = Questions {
+        masteries: "soldier".to_string(),
+        ..Questions::default()
+    };
+    let guide = guide_of(&named);
+    assert_eq!(guide.lines[0].text, "Masteries: Soldier + Rogue (proposed)");
+}
+
+fn guide_of(questions: &Questions) -> Guide {
+    guide(&tables(), &questions.answers().unwrap(), &Standing::default()).unwrap()
+}
+
+#[test]
+fn every_power_is_bound_to_a_skill_and_moves_when_a_better_one_arrives() {
+    let guide = guide_of(&Questions::default());
+    // The power comes early, when the swing is the only attack.
+    let first = lines(&guide, "bind Twin Fangs to Swing");
+    assert_eq!(first.len(), 1);
+    assert!(first[0].starts_with("Point "), "{}", first[0]);
+    assert!(first[0].contains("Bat 2 (Twin Fangs)"), "{}", first[0]);
+    // The whirl hits many: the power moves to it with its first point.
+    let moved = lines(&guide, "bind Twin Fangs to Whirl");
+    assert_eq!(moved.len(), 1);
+    assert!(moved[0].starts_with("Level "), "{}", moved[0]);
+    assert!(moved[0].contains("Whirl +"), "{}", moved[0]);
+    // What fires when the character is hit goes to the aura, once the
+    // aura has a point; until then the swing carries it.
+    let hit = lines(&guide, "bind Thorns to ");
+    assert_eq!(hit.len(), 2, "{hit:?}");
+    assert!(
+        hit[0].starts_with("Level ") && hit[0].ends_with("bind Thorns to Guard"),
+        "{}",
+        hit[0]
+    );
+    assert!(
+        hit[1].starts_with("Point ") && hit[1].ends_with("bind Thorns to Swing"),
+        "{}",
+        hit[1]
+    );
+    // The points the plan has no star for get no line.
+    assert_eq!(lines(&guide, "Point ").len(), 4);
+}

@@ -104,6 +104,11 @@ impl<'a> Sky<'a> {
         worth
     }
 
+    /// What one star is worth to the build.
+    pub fn star_worth(&self, star: StarRef) -> f32 {
+        self.worth[star.constellation][star.star]
+    }
+
     /// The name of a star: its constellation and its number in it.
     pub fn name(&self, star: StarRef) -> String {
         let constellation = &self.constellations[star.constellation];
