@@ -235,11 +235,14 @@ fn a_character_on_its_way_gets_the_steps_from_where_it_stands() {
     start.skills[0][0] = 6;
     let target = build.target(&start, 5 + points_by(MAX_LEVEL, &points) - points_by(40, &points));
     let steps = build.steps(&start, &target, 40, 5, &points);
-    assert_eq!(steps.len(), 60);
-    assert_eq!(steps[0].level, 41);
-    // The points that were not spent yet go with the first step.
+    // The points that were not spent yet go at once, in a step for the
+    // level the character has; that step names no attribute.
+    assert_eq!(steps.len(), 61);
+    assert_eq!(steps[0].level, 40);
+    assert_eq!(steps[0].attribute, None);
     let first: u32 = steps[0].spend.iter().map(|spend| spend.points).sum();
-    assert_eq!(first, 5 + 3);
+    assert_eq!(first, 5);
+    assert_eq!(steps[1].level, 41);
 }
 
 fn mage() -> Mastery {
@@ -336,6 +339,104 @@ fn every_level_names_the_attribute_the_build_lives_on() {
     let start = Allocation::empty(&masteries);
     let target = build.target(&start, 237);
     let steps = build.steps(&start, &target, 1, 0, &points());
-    let named: Vec<Attribute> = steps.iter().map(|step| step.attribute).collect();
+    let named: Vec<Attribute> = steps.iter().filter_map(|step| step.attribute).collect();
     assert_eq!(named, melee);
+}
+
+/// A mastery whose best skill waits at the end of the bar, with a cheap
+/// skill at its start, and one point a level for it.
+fn late() -> (Mastery, Vec<u32>) {
+    let late = mastery(
+        "Soldier",
+        vec![
+            skill(
+                "Jab",
+                SkillKind::Passive,
+                1,
+                10,
+                "offensivePhysicalModifier",
+                15.0,
+            ),
+            skill(
+                "Strong Arm",
+                SkillKind::Passive,
+                9,
+                12,
+                "offensivePhysicalModifier",
+                40.0,
+            ),
+        ],
+    );
+    (late, vec![1; 99])
+}
+
+#[test]
+fn a_helper_skill_carries_the_build_until_the_points_do_more_elsewhere() {
+    let (weights, answers) = weights();
+    let (soldier, points) = late();
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let start = Allocation::empty(&masteries);
+    // 62 points: the bar and the strong arm, nothing for the jab.
+    let target = build.target(&start, 62);
+    assert_eq!(target.bars, [50]);
+    assert_eq!(target.skills[0], [0, 12]);
+    let steps = build.steps(&start, &target, 1, 0, &points[..62]);
+    // The jab is taken early all the same: it is what the character has
+    // while the bar grows.
+    assert_eq!(build.name(steps[0].spend[0].place), "Soldier");
+    assert_eq!(build.name(steps[1].spend[0].place), "Jab");
+    // One turning point: the jab's points go on to the strong arm, all in
+    // one step.
+    let turning: Vec<&grimdawnresistor::plan::LevelStep> =
+        steps.iter().filter(|step| !step.take_out.is_empty()).collect();
+    assert_eq!(turning.len(), 1);
+    let turn = turning[0];
+    assert_eq!(turn.take_out.len(), 1);
+    assert_eq!(build.name(turn.take_out[0].place), "Jab");
+    assert_eq!((turn.take_out[0].points, turn.take_out[0].total), (10, 0));
+    // It comes as soon as it pays: the jab's ten points and the step's
+    // own fill the bar and start the strong arm.
+    assert_eq!(build.name(turn.spend[0].place), "Soldier");
+    assert_eq!(turn.spend[0].total, 50);
+    assert_eq!(build.name(turn.spend[1].place), "Strong Arm");
+    let moved: u32 = turn.spend.iter().map(|spend| spend.points).sum();
+    assert_eq!(moved, 10 + 1);
+    // Before the turn the jab is full and nothing else was taken out.
+    let mut now = start.clone();
+    for step in &steps {
+        for out in &step.take_out {
+            now.skills[0][0] -= out.points;
+        }
+        for spend in &step.spend {
+            match spend.place.skill {
+                Some(skill) => now.skills[0][skill] += spend.points,
+                None => now.bars[0] += spend.points,
+            }
+        }
+        assert!(now.bars[0] >= 50 || now.skills[0][1] == 0, "level {}", step.level);
+    }
+    assert_eq!(now, target);
+}
+
+#[test]
+fn points_in_the_wrong_place_come_out_at_a_turning_point() {
+    let (weights, answers) = weights();
+    let soldier = soldier();
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    // A character of level 100 with points in the skill for the wrong
+    // damage type, and the bar at 10.
+    let mut start = Allocation::empty(&masteries);
+    start.bars[0] = 10;
+    start.skills[0][3] = 12;
+    let mut target = start.clone();
+    target.skills[0][3] = 0;
+    target.skills[0][0] = 12;
+    let steps = build.steps(&start, &target, 100, 0, &points());
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].level, 100);
+    assert_eq!(build.name(steps[0].take_out[0].place), "Warm Hands");
+    assert_eq!(build.name(steps[0].spend[0].place), "Swing");
+    assert_eq!(steps[0].spend[0].total, 12);
 }

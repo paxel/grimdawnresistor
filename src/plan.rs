@@ -129,13 +129,55 @@ pub fn attributes(shares: [f32; 3]) -> Vec<Attribute> {
         .collect()
 }
 
-/// What to do with the points of one level.
+/// What to do with the points of one level. A step that takes points out
+/// is a turning point: they go into the places it spends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelStep {
     pub level: u32,
+    /// Points to take out again, with what the place holds afterwards.
+    pub take_out: Vec<Spend>,
     pub spend: Vec<Spend>,
-    /// Where the attribute point of the level goes.
-    pub attribute: Attribute,
+    /// Where the attribute point of the level goes; none for the step of
+    /// the level the character has already.
+    pub attribute: Option<Attribute>,
+}
+
+/// How much more than the plan's own next point a point in a helper must
+/// bring at once.
+const HELPER_EDGE: f32 = 1.5;
+
+/// The helper of a plan: a skill the build does not end with, taken while
+/// the skills it wants are out of reach.
+#[derive(Debug, Clone, Default)]
+struct Helpers {
+    /// The helper that takes points now.
+    active: Option<Place>,
+    /// Places that were taken out; they get no point again.
+    retired: Vec<Place>,
+}
+
+fn held(allocation: &Allocation, place: Place) -> u32 {
+    match place.skill {
+        Some(skill) => allocation.skills[place.mastery][skill],
+        None => allocation.bars[place.mastery],
+    }
+}
+
+fn set(allocation: &mut Allocation, place: Place, points: u32) {
+    match place.skill {
+        Some(skill) => allocation.skills[place.mastery][skill] = points,
+        None => allocation.bars[place.mastery] = points,
+    }
+}
+
+fn note(list: &mut Vec<Spend>, place: Place, points: u32, total: u32) {
+    match list.iter_mut().find(|spent| spent.place == place) {
+        Some(spent) => {
+            spent.points += points;
+            spent.total = total;
+        }
+        None => list.push(Spend { place, points, total }),
+    }
 }
 
 /// The masteries of a build with what every level of their bars and skills
@@ -289,10 +331,10 @@ impl<'a> Build<'a> {
         next
     }
 
-    /// Where `points` points serve the build best. Starts from `start` and
-    /// adds, again and again, the step that brings most per point: more
-    /// levels of a skill with all it asks for, or a point in a bar.
-    pub fn target(&self, start: &Allocation, points: u32) -> Allocation {
+    /// Starts from `start` and adds, again and again, the step that brings
+    /// most per point: more levels of a skill with all it asks for, or a
+    /// point in a bar.
+    fn greedy(&self, start: &Allocation, points: u32) -> Allocation {
         let mut now = start.clone();
         let budget = start.spent() + points;
         loop {
@@ -337,6 +379,48 @@ impl<'a> Build<'a> {
                     };
                     now.bars[m] += 1;
                 }
+            }
+        }
+    }
+
+    /// Where `points` points serve the build best: the steps that bring
+    /// most per point, then every move of points from one skill to another
+    /// that makes the build worth more. The moves undo what the first part
+    /// took too early: a cheap skill whose points do more in a late one.
+    pub fn target(&self, start: &Allocation, points: u32) -> Allocation {
+        let mut now = self.greedy(start, points);
+        loop {
+            let worth = self.worth(&now);
+            let mut best: Option<(f32, Allocation)> = None;
+            for from in self.places() {
+                let (Some(_), spare) = (from.skill, held(&now, from) - held(start, from)) else {
+                    continue;
+                };
+                for to in self.places() {
+                    let Some(skill) = to.skill else {
+                        continue;
+                    };
+                    let node = &self.masteries[to.mastery].skills[skill];
+                    let room = node.max_level.saturating_sub(held(&now, to));
+                    let moved = spare.min(room);
+                    if to == from || moved == 0 || now.bars[to.mastery] < node.mastery_level() {
+                        continue;
+                    }
+                    let mut next = now.clone();
+                    set(&mut next, from, held(&now, from) - moved);
+                    set(&mut next, to, held(&now, to) + moved);
+                    let gain = self.worth(&next) - worth;
+                    if gain > 0.01
+                        && self.allowed(&next)
+                        && best.as_ref().is_none_or(|(most, _)| gain > *most)
+                    {
+                        best = Some((gain, next));
+                    }
+                }
+            }
+            match best {
+                Some((_, next)) => now = next,
+                None => return now,
             }
         }
     }
@@ -418,11 +502,184 @@ impl<'a> Build<'a> {
         places
     }
 
-    /// The way from `start` to `target`, one step for every level after
-    /// `level`: each point goes where the next point is worth most.
-    /// `unspent` points are there to begin with and go into the first
-    /// step; `points` says what each level brings, the entry for level 2
-    /// first.
+    /// The helper a point could go to now, with what the point brings: a
+    /// skill the build does not end with, that the character can take.
+    fn helper(
+        &self,
+        now: &Allocation,
+        target: &Allocation,
+        helpers: &Helpers,
+        level: u32,
+    ) -> Option<(f32, Place)> {
+        let mut best: Option<(f32, Place)> = None;
+        for (m, mastery) in self.masteries.iter().enumerate() {
+            if m > 0 && level < SECOND_MASTERY_LEVEL {
+                continue;
+            }
+            for (s, node) in mastery.skills.iter().enumerate() {
+                let place = Place {
+                    mastery: m,
+                    skill: Some(s),
+                };
+                let have = now.skills[m][s];
+                if target.skills[m][s] > 0
+                    || helpers.retired.contains(&place)
+                    || helpers.active.is_some_and(|active| active != place)
+                    || have >= node.max_level
+                    || now.bars[m] < node.mastery_level()
+                    || node.parent.is_some_and(|parent| now.skills[m][parent] == 0)
+                {
+                    continue;
+                }
+                let mut next = now.clone();
+                next.skills[m][s] += 1;
+                let worth = self.worth_at(place, have + 1) - self.worth_at(place, have);
+                if worth > 0.0 && self.allowed(&next) && best.is_none_or(|(most, _)| worth > most) {
+                    best = Some((worth, place));
+                }
+            }
+        }
+        best
+    }
+
+    /// Spends `count` points, each where the next point is worth most on
+    /// the way to the target, or in a helper that brings much more at once.
+    fn spend(
+        &self,
+        now: &mut Allocation,
+        target: &Allocation,
+        level: u32,
+        count: u32,
+        mut helpers: Option<&mut Helpers>,
+    ) -> Vec<Spend> {
+        let mut spend: Vec<Spend> = Vec::new();
+        for _ in 0..count {
+            let best = self
+                .places()
+                .into_iter()
+                .filter_map(|place| Some((self.next_point(now, target, place, level)?, place)))
+                .fold(None, |best: Option<(f32, Place)>, (worth, place)| match best {
+                    Some((most, _)) if most >= worth => best,
+                    _ => Some((worth, place)),
+                });
+            let Some((worth, mut place)) = best else {
+                break;
+            };
+            if let Some(helpers) = helpers.as_deref_mut() {
+                match self.helper(now, target, helpers, level) {
+                    Some((at_once, helper)) if at_once > HELPER_EDGE * worth => {
+                        helpers.active = Some(helper);
+                        place = helper;
+                    }
+                    _ => {}
+                }
+            }
+            let total = held(now, place) + 1;
+            set(now, place, total);
+            note(&mut spend, place, 1, total);
+        }
+        spend
+    }
+
+    /// The bar a mastery needs for the skills that hold points.
+    fn bar_needed(&self, allocation: &Allocation, mastery: usize) -> u32 {
+        self.masteries[mastery]
+            .skills
+            .iter()
+            .enumerate()
+            .filter(|(s, _)| allocation.skills[mastery][*s] > 0)
+            .map(|(_, node)| node.mastery_level())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Takes out what holds more points than the build ends with, where
+    /// the build is worth more with these points on the way to the target;
+    /// with `force`, wherever the game allows it. Returns what came out and
+    /// where the points went.
+    fn turn(
+        &self,
+        now: &mut Allocation,
+        target: &Allocation,
+        level: u32,
+        force: bool,
+        helpers: &mut Helpers,
+    ) -> (Vec<Spend>, Vec<Spend>) {
+        let (mut out, mut put) = (Vec::new(), Vec::new());
+        loop {
+            // The skills first, the one that brings least per point first;
+            // a bar can only come down once its skills are out.
+            let mut over: Vec<(f32, Place)> = self
+                .places()
+                .into_iter()
+                .filter(|place| held(now, *place) > held(target, *place))
+                .map(|place| {
+                    let per_point = self.worth_at(place, held(now, place)) / held(now, place) as f32;
+                    (
+                        if place.skill.is_some() {
+                            per_point
+                        } else {
+                            f32::MAX
+                        },
+                        place,
+                    )
+                })
+                .collect();
+            over.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut turned = false;
+            for (_, place) in over {
+                let keep = match place.skill {
+                    Some(_) => held(target, place),
+                    None => held(target, place).max(self.bar_needed(now, place.mastery)),
+                };
+                if keep >= held(now, place) {
+                    continue;
+                }
+                let mut without = now.clone();
+                set(&mut without, place, keep);
+                // A skill that others hang on stays while they hold points.
+                let hangs = place.skill.is_some_and(|s| {
+                    keep == 0
+                        && self.masteries[place.mastery]
+                            .skills
+                            .iter()
+                            .enumerate()
+                            .any(|(o, other)| other.parent == Some(s) && without.skills[place.mastery][o] > 0)
+                });
+                if hangs {
+                    continue;
+                }
+                let freed = held(now, place) - keep;
+                let spent = self.spend(&mut without, target, level, freed, None);
+                if force || !self.allowed(now) || self.worth(&without) > self.worth(now) {
+                    note(&mut out, place, freed, keep);
+                    for spend in spent {
+                        note(&mut put, spend.place, spend.points, spend.total);
+                    }
+                    *now = without;
+                    helpers.retired.push(place);
+                    if helpers.active == Some(place) {
+                        helpers.active = None;
+                    }
+                    turned = true;
+                    break;
+                }
+            }
+            if !turned {
+                return (out, put);
+            }
+        }
+    }
+
+    /// The way from `start` to `target`: a step for the level the
+    /// character has, when there is something to do at once, and one for
+    /// every level after it. Each point goes where the next point is worth
+    /// most. `unspent` points are there to begin with; `points` says what
+    /// each level brings, the entry for level 2 first.
+    ///
+    /// Points that are spent move only at turning points: when the build
+    /// is worth more with them on the way to the target, and at level 100
+    /// for what is still in the wrong place.
     pub fn steps(
         &self,
         start: &Allocation,
@@ -434,53 +691,31 @@ impl<'a> Build<'a> {
         let mut now = start.clone();
         let mut steps = Vec::new();
         let mut carried = unspent;
-        for reached in level + 1..=MAX_LEVEL {
-            let gained = points.get(reached as usize - 2).copied().unwrap_or(0);
-            let mut spend: Vec<Spend> = Vec::new();
-            for _ in 0..carried + gained {
-                let best = self
-                    .places()
-                    .into_iter()
-                    .filter_map(|place| Some((self.next_point(&now, target, place, reached)?, place)))
-                    .fold(None, |best: Option<(f32, Place)>, (worth, place)| match best {
-                        Some((most, _)) if most >= worth => best,
-                        _ => Some((worth, place)),
-                    });
-                let Some((_, place)) = best else {
-                    break;
-                };
-                let total = match place.skill {
-                    Some(skill) => {
-                        now.skills[place.mastery][skill] += 1;
-                        now.skills[place.mastery][skill]
-                    }
-                    None => {
-                        now.bars[place.mastery] += 1;
-                        now.bars[place.mastery]
-                    }
-                };
-                match spend.iter_mut().find(|spent| spent.place == place) {
-                    Some(spent) => {
-                        spent.points += 1;
-                        spent.total = total;
-                    }
-                    None => spend.push(Spend {
-                        place,
-                        points: 1,
-                        total,
-                    }),
-                }
-            }
+        let mut helpers = Helpers::default();
+        for reached in level..=MAX_LEVEL {
+            let first = reached == level;
+            let gained = match first {
+                true => 0,
+                false => points.get(reached as usize - 2).copied().unwrap_or(0),
+            };
+            let mut spend = self.spend(&mut now, target, reached, carried + gained, Some(&mut helpers));
             let used: u32 = spend.iter().map(|spent| spent.points).sum();
             carried = carried + gained - used;
+            let (take_out, put) = self.turn(&mut now, target, reached, reached == MAX_LEVEL, &mut helpers);
+            for more in put {
+                note(&mut spend, more.place, more.points, more.total);
+            }
+            if first && take_out.is_empty() && spend.is_empty() {
+                continue;
+            }
             steps.push(LevelStep {
                 level: reached,
+                take_out,
                 spend,
-                attribute: self
-                    .attributes
-                    .get(reached as usize - 2)
-                    .copied()
-                    .unwrap_or(Attribute::Physique),
+                attribute: match first {
+                    true => None,
+                    false => self.attributes.get(reached as usize - 2).copied(),
+                },
             });
         }
         steps
