@@ -802,6 +802,82 @@ fn a_search_that_runs_out_of_time_says_so() {
 }
 
 #[test]
+fn a_search_that_runs_out_of_time_gives_no_set_below_what_is_worn() {
+    // No set caps a resistance, and what is worn has none at all: the
+    // damage decides, and the worn items have the most of it.
+    let kinds = [
+        ItemKind::Head,
+        ItemKind::Chest,
+        ItemKind::Feet,
+        ItemKind::Legs,
+        ItemKind::Hands,
+        ItemKind::Waist,
+        ItemKind::Shoulders,
+        ItemKind::Amulet,
+        ItemKind::Medal,
+    ];
+    let slots = [
+        Slot::Head,
+        Slot::Chest,
+        Slot::Feet,
+        Slot::Legs,
+        Slot::Hands,
+        Slot::Waist,
+        Slot::Shoulders,
+        Slot::Amulet,
+        Slot::Medal,
+    ];
+    let mut items = Vec::new();
+    for (kind, slot) in kinds.iter().zip(slots) {
+        let values = [("offensiveFireModifier", 100.0)];
+        items.push(worn(make(&format!("worn {slot:?}"), *kind, &values), slot));
+    }
+    for n in 0..360u32 {
+        let kind = kinds[(n % 9) as usize];
+        // Every item is best in a different mix, so nothing can be dropped up front.
+        let a = (n * 37 % 41) as f32 / 10.0;
+        let values = [
+            ("defensiveFire", a),
+            ("defensiveCold", 4.1 - a),
+            ("offensiveFireModifier", (n * 53 % 47) as f32),
+        ];
+        items.push(spare(make(&format!("item {n}"), kind, &values), n));
+    }
+    let pool = Pool {
+        items,
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: Default::default(),
+    };
+    let strict = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+    let damage = fire_goal();
+    let problem = |resist| Problem {
+        pool: &pool,
+        resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        toughness: Toughness::default(),
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::ZERO,
+        threads: 1,
+    };
+    let keeping = ResistGoal {
+        keep: problem(&strict).worn_values(),
+        ..strict.clone()
+    };
+    let problem = problem(&keeping);
+    let solution = problem.solve();
+    assert!(solution.evaluation.damage >= problem.evaluate_current().damage);
+}
+
+#[test]
 fn an_item_above_the_level_or_attributes_of_the_wearer_is_not_chosen() {
     let mut too_high = make("Level 60 Helm", ItemKind::Head, &[("defensiveFire", 80.0)]);
     too_high.requirements.level = 60;

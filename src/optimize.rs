@@ -1243,6 +1243,13 @@ impl<'a> Problem<'a> {
                 }
             }
         }
+        let as_worn = Found {
+            slots: worn.iter().copied().collect(),
+            components: BTreeMap::new(),
+            timed_out: false,
+            complete: true,
+            first: [0.0; 2],
+        };
         let arrange = |groups: &mut Vec<Group>, first_only: bool| {
             for group in groups.iter_mut() {
                 // What brings nothing is left out: the slot may stay empty.
@@ -1311,8 +1318,13 @@ impl<'a> Problem<'a> {
             known_first,
             limit,
             reach: reach.as_ref(),
-            // The first one stays when the later one is no better.
-            start: start.iter().chain(lead.complete.then_some(&lead)).collect(),
+            // The first one stays when the later one is no better, and no
+            // set comes out that is worse than what is worn.
+            start: start
+                .iter()
+                .chain(lead.complete.then_some(&lead))
+                .chain(std::iter::once(&as_worn))
+                .collect(),
             ..Run::default()
         };
         let found = self.search(&groups, &fixed, sets.tiers, without, &run);
