@@ -7,7 +7,7 @@ use common::machine;
 use grimdawnresistor::form::{Form, WIZARD_FIELDS};
 use grimdawnresistor::item::Slot;
 use grimdawnresistor::paths::PathSettings;
-use grimdawnresistor::session::Session;
+use grimdawnresistor::session::{Entry, Session};
 use grimdawnresistor::settings::Settings;
 
 /// Waits for the running search and takes its result in.
@@ -471,6 +471,37 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
     session.select(1);
     session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
+}
+
+#[test]
+fn the_shrines_of_the_chosen_character_are_listed_at_once() {
+    let (folders, env) = machine("session-shrines");
+    let mut session = Session::start(env, folders);
+    session.open_shrines();
+    assert!(session.shrines && !session.start_screen);
+    // Only the character and the folders are asked for.
+    assert_eq!(
+        session.entries(),
+        vec![Entry::Character, Entry::GameDir, Entry::SaveDir]
+    );
+    let lines = |session: &Session| -> Vec<String> {
+        session
+            .guide
+            .iter()
+            .flat_map(|guide| &guide.lines)
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let text = lines(&session).join("\n");
+    assert!(text.starts_with("Shrines of Hero"), "{text}");
+    assert!(text.contains("Normal: 2 of 3 restored"), "{text}");
+    // Another character: its own list, without a key.
+    session.select(1);
+    let text = lines(&session).join("\n");
+    assert!(text.contains("Normal: 0 of 3 restored"), "{text}");
+    // The gear search does not show the list as a plan.
+    session.open(false);
+    assert!(!session.shrines && session.guide.is_none());
 }
 
 #[test]

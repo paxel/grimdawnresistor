@@ -223,7 +223,8 @@ the penalty of the difficulty.
 ### The front ends
 
 The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
-gdr does as two large entries: the gear search and the [build wizard](#the-build-wizard). An
+gdr does as three large entries: the gear search, the [build wizard](#the-build-wizard) and the
+[shrines](#the-shrines). An
 entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
 
 In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
@@ -337,6 +338,28 @@ search. When the gear search then wants attribute points moved (`--respec`), it 
 as a deviation from the plan: what the plan says and what the set needs. On the command line a
 gear search counts as one for a character with a plan when it is given answers of the wizard,
 for example `gdr "My Character" --respec --main-damage pierce`.
+
+### The shrines
+
+`gdr "My Character" --shrines` lists the devotion shrines of the game with what the character
+has done with them. In the window and the terminal front end it is the third entry of the start
+screen; the list is made as soon as a character is chosen.
+
+```
+ N E U  part    area                 wants
+ x x .  Act 1   Burial Hill          Aether Shard
+ x . .  Act 1   Foggy Bank           fight
+ . . .  Act 1   East Marsh           Chipped Claw
+```
+
+- One row for each shrine, in the order of the story: the acts first, then shrines the game
+  added later ("Later"), secret ones and the one of a quest.
+- `N`, `E` and `U` are normal, elite and ultimate: `x` is restored, `.` is open.
+- "wants" names what the shrine asks for on the first difficulty it is still open on: the
+  items to offer, or a fight. The game files do not say how many of an item.
+- The place is the name of the area; the game files hold no way to it.
+
+Nothing is written into a savegame.
 
 ### Where the game is
 

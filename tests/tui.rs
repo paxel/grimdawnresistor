@@ -528,6 +528,23 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     assert!(text.contains(" Form "), "{text}");
     assert!(text.contains("Esc start screen"), "{text}");
 
+    // The third entry lists the shrines of the chosen character at once.
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Down);
+    let text = screen(&mut tui);
+    assert!(text.contains("> SHRINES <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.shrines);
+    let text = screen(&mut tui);
+    for part in [" Shrines ", "Shrines of Hero", "Burial Hill", "s read again"] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("Masteries"), "{text}");
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Up);
+    press(&mut tui, KeyCode::Up);
+
     // Esc goes back; Down chooses the wizard, Enter opens it: its
     // questions take the place of the options of the gear search.
     press(&mut tui, KeyCode::Esc);

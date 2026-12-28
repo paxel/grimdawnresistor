@@ -112,31 +112,39 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
 
 /// The start screen: what gdr does, as two large buttons.
 fn start(session: &mut Session, ui: &mut egui::Ui) {
-    const ENTRIES: [(&str, &str, bool); 2] = [
+    const ENTRIES: [(&str, &str, usize); 3] = [
         (
             "Gear search",
             "Propose the best equipment for a character from everything it owns.",
-            false,
+            0,
         ),
         (
             "Build wizard",
             "Plan skills and devotion for a character or a new one from a few questions.",
-            true,
+            1,
+        ),
+        (
+            "Shrines",
+            "List the devotion shrines a character has restored and the open ones.",
+            2,
         ),
     ];
     ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() - 420.0).max(0.0) / 2.0);
+        ui.add_space((ui.available_height() - 560.0).max(0.0) / 2.0);
         ui.heading("What do you want to do?");
         ui.add_space(24.0);
-        for (name, what, wizard) in ENTRIES {
+        for (name, what, entry) in ENTRIES {
             let button =
-                egui::Button::new(RichText::new(name).size(30.0).strong()).min_size(egui::vec2(520.0, 110.0));
+                egui::Button::new(RichText::new(name).size(30.0).strong()).min_size(egui::vec2(520.0, 90.0));
             if ui.add(button).clicked() {
-                session.open(wizard);
+                match entry {
+                    2 => session.open_shrines(),
+                    entry => session.open(entry == 1),
+                }
             }
             ui.add_space(6.0);
             ui.label(what);
-            ui.add_space(28.0);
+            ui.add_space(20.0);
         }
     });
 }
@@ -146,12 +154,14 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         if ui
             .button("Start screen")
-            .on_hover_text("back to the choice between gear search and build wizard (Esc)")
+            .on_hover_text("back to the choice between gear search, build wizard and shrines (Esc)")
             .clicked()
         {
             session.start_screen = true;
         }
-        ui.strong(if session.wizard {
+        ui.strong(if session.shrines {
+            "Shrines"
+        } else if session.wizard {
             "Build wizard"
         } else {
             "Gear search"
@@ -160,8 +170,8 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         if session.wizard {
             if ui
-                .button("Plan")
-                .on_hover_text("the plan is shown, nothing is written into a savegame")
+                .button(if session.shrines { "Read again" } else { "Plan" })
+                .on_hover_text("shown only, nothing is written into a savegame")
                 .clicked()
             {
                 session.plan();
@@ -313,7 +323,11 @@ fn status(session: &Session, ui: &mut egui::Ui) {
         ui.colored_label(Color32::from_rgb(0xE0, 0x60, 0x50), message);
     }
     if session.wizard {
-        if session.plan_changed() {
+        if session.shrines {
+            if session.guide.is_some() {
+                ui.label("The shrines of the chosen character; an open one stands out.");
+            }
+        } else if session.plan_changed() {
             ui.label("The answers changed since this plan. Plan again to take them in.");
         } else if session.guide.is_none() && session.message.is_none() {
             ui.label("Answer the questions and plan.");
@@ -362,13 +376,13 @@ fn plan(session: &Session, ui: &mut egui::Ui) {
                 ui.label(RichText::new(&line.text).strong());
             }
             LineKind::Turn => {
-                ui.label(job(ui, false, vec![(line.text.clone(), Paint::Task)]));
+                ui.label(job(ui, session.shrines, vec![(line.text.clone(), Paint::Task)]));
             }
             LineKind::Note => {
-                ui.label(job(ui, false, vec![(line.text.clone(), Paint::Dim)]));
+                ui.label(job(ui, session.shrines, vec![(line.text.clone(), Paint::Dim)]));
             }
             LineKind::Step => {
-                ui.label(job(ui, false, vec![(line.text.clone(), Paint::Plain)]));
+                ui.label(job(ui, session.shrines, vec![(line.text.clone(), Paint::Plain)]));
             }
         }
     }

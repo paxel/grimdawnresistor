@@ -58,7 +58,7 @@ struct Areas {
     /// The line of the proposal each row is drawn on.
     rows: Vec<u16>,
     /// The two entries of the start screen.
-    start: [Rect; 2],
+    start: [Rect; 3],
     /// The bottom line, with the columns of its buttons.
     keys: u16,
     buttons: Vec<(u16, u16, Button)>,
@@ -286,9 +286,9 @@ impl Tui {
         if self.session.start_screen {
             match key.code {
                 KeyCode::Char('q') => self.quit = true,
-                KeyCode::Up | KeyCode::Left => self.entry = 0,
-                KeyCode::Down | KeyCode::Right => self.entry = 1,
-                KeyCode::Tab | KeyCode::BackTab => self.entry = 1 - self.entry.min(1),
+                KeyCode::Up | KeyCode::Left | KeyCode::BackTab => self.entry = self.entry.saturating_sub(1),
+                KeyCode::Down | KeyCode::Right => self.entry = (self.entry + 1).min(2),
+                KeyCode::Tab => self.entry = (self.entry + 1) % 3,
                 KeyCode::Enter | KeyCode::Char(' ') => self.open(),
                 _ => {}
             }
@@ -332,7 +332,10 @@ impl Tui {
 
     /// Opens the chosen entry of the start screen.
     fn open(&mut self) {
-        self.session.open(self.entry == 1);
+        match self.entry {
+            2 => self.session.open_shrines(),
+            entry => self.session.open(entry == 1),
+        }
         self.pane = Pane::Form;
         self.line = 0;
         self.scroll = 0;
@@ -531,7 +534,7 @@ impl Tui {
 
     /// The start screen: what gdr does, as two large entries.
     fn draw_start(&mut self, frame: &mut Frame) {
-        const ENTRIES: [(&str, &str, &str); 2] = [
+        const ENTRIES: [(&str, &str, &str); 3] = [
             (
                 "GEAR SEARCH",
                 "Propose the best equipment for a character",
@@ -542,6 +545,11 @@ impl Tui {
                 "Plan skills and devotion for a character or a new one",
                 "from a few questions, level by level and point by point.",
             ),
+            (
+                "SHRINES",
+                "List the devotion shrines a character has restored",
+                "and the open ones, in the order of the story.",
+            ),
         ];
         let area = frame.area();
         let width = area.width.min(70);
@@ -551,12 +559,12 @@ impl Tui {
             Constraint::Fill(1),
         ])
         .areas(area);
-        let [_, title, first, _, second, keys, _] = Layout::vertical([
+        let [_, title, first, second, third, keys, _] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(2),
-            Constraint::Length(7),
-            Constraint::Length(1),
-            Constraint::Length(7),
+            Constraint::Length(6),
+            Constraint::Length(6),
+            Constraint::Length(6),
             Constraint::Length(2),
             Constraint::Fill(1),
         ])
@@ -565,7 +573,7 @@ impl Tui {
             Paragraph::new("gdr: what do you want to do?").bold().centered(),
             title,
         );
-        self.areas.start = [first, second];
+        self.areas.start = [first, second, third];
         for (n, (name, what, more)) in ENTRIES.into_iter().enumerate() {
             let chosen = self.entry == n;
             let mut block = Block::bordered();
@@ -574,13 +582,7 @@ impl Tui {
                 block = block.border_style(Style::new().fg(Color::Yellow).bold());
                 head = Line::from(format!("> {name} <")).bold().fg(Color::Yellow);
             }
-            let text = vec![
-                Line::from(""),
-                head,
-                Line::from(""),
-                Line::from(what),
-                Line::from(more).dim(),
-            ];
+            let text = vec![head, Line::from(""), Line::from(what), Line::from(more).dim()];
             frame.render_widget(Paragraph::new(text).centered().block(block), self.areas.start[n]);
         }
         let [_, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(keys);
@@ -601,6 +603,8 @@ impl Tui {
                 Line::from(self.matches.join("  "))
             } else if session.plan_changed() {
                 Line::from("The answers changed since this plan. Plan again to take them in.")
+            } else if session.shrines {
+                Line::from("The shrines of the chosen character; an open one stands out.")
             } else if session.guide.is_none() {
                 Line::from("Answer the questions and plan.")
             } else {
@@ -657,7 +661,9 @@ impl Tui {
         }
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
-        let block = Block::bordered().title(if self.session.wizard {
+        let block = Block::bordered().title(if self.session.shrines {
+            " Shrines "
+        } else if self.session.wizard {
             " Build wizard "
         } else {
             " Form "
@@ -780,7 +786,9 @@ impl Tui {
         }
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
-        let block = Block::bordered().title(if self.session.wizard {
+        let block = Block::bordered().title(if self.session.shrines {
+            " Shrines "
+        } else if self.session.wizard {
             " Build plan "
         } else {
             " Proposal "
@@ -798,7 +806,9 @@ impl Tui {
     /// The keys that do something right now. The first three can be
     /// clicked, and where they are drawn is noted for the mouse.
     fn keys(&mut self, area: Rect) -> Line<'static> {
-        let search = if self.session.wizard {
+        let search = if self.session.shrines {
+            "s read again"
+        } else if self.session.wizard {
             "s plan"
         } else if self.session.searching().is_some() {
             "x stop"

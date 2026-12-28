@@ -10,13 +10,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut, WIZARD_FIELDS};
-use crate::guide::{self, Guide};
+use crate::guide::{self, Guide, Line, LineKind};
 use crate::item::Slot;
 use crate::optimize::Score;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::report::{self, Proposal};
 use crate::save::ItemKey;
 use crate::settings::Settings;
+use crate::shrines;
 use crate::wizard::Questions;
 use crate::{Error, Result};
 
@@ -57,6 +58,9 @@ pub struct Session {
     pub start_screen: bool,
     /// True while the build wizard is shown in place of the gear search.
     pub wizard: bool,
+    /// True while the list of shrines is shown: it takes the place of the
+    /// wizard's plan, so `wizard` is true as well.
+    pub shrines: bool,
     /// True when the wizard plans for a new character, not the chosen one.
     pub new_character: bool,
     /// The plan the wizard made last.
@@ -126,6 +130,7 @@ impl Session {
             config_usable: true,
             start_screen: true,
             wizard: false,
+            shrines: false,
             new_character: false,
             guide: None,
             planned: None,
@@ -252,10 +257,16 @@ impl Session {
         self.saves_changed = false;
         self.searched_at = None;
         self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
+        if self.shrines && !self.start_screen {
+            self.plan();
+        }
     }
 
     /// The lines of the form, in the order both front ends show them.
     pub fn entries(&self) -> Vec<Entry> {
+        if self.shrines {
+            return vec![Entry::Character, Entry::GameDir, Entry::SaveDir];
+        }
         if self.wizard {
             let mut entries = vec![Entry::Character, Entry::NewCharacter];
             entries.extend(WIZARD_FIELDS.iter().map(Entry::Field));
@@ -273,8 +284,51 @@ impl Session {
 
     /// Leaves the start screen for the gear search or the build wizard.
     pub fn open(&mut self, wizard: bool) {
+        if self.shrines {
+            self.guide = None;
+        }
         self.wizard = wizard;
+        self.shrines = false;
         self.start_screen = false;
+    }
+
+    /// Leaves the start screen for the list of shrines of the chosen
+    /// character, which is made at once.
+    pub fn open_shrines(&mut self) {
+        self.wizard = true;
+        self.shrines = true;
+        self.start_screen = false;
+        self.plan();
+    }
+
+    /// The list of shrines of the chosen character, as the lines of a plan:
+    /// an open shrine stands out.
+    fn list_shrines(&mut self, paths: &GamePaths) {
+        self.guide = None;
+        self.planned = None;
+        let Some(name) = self.character().map(str::to_string) else {
+            self.message = Some("choose the character whose shrines to list".to_string());
+            return;
+        };
+        match shrines::run(paths, &name) {
+            Ok(text) => {
+                let lines = text
+                    .lines()
+                    .enumerate()
+                    .map(|(n, line)| Line {
+                        kind: match line {
+                            _ if n == 0 => LineKind::Title,
+                            row if row.starts_with(" x x x") => LineKind::Step,
+                            row if row.starts_with(" x") || row.starts_with(" .") => LineKind::Turn,
+                            _ => LineKind::Note,
+                        },
+                        text: line.to_string(),
+                    })
+                    .collect();
+                self.guide = Some(Guide { lines });
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
     }
 
     /// The names the menu of a pick field offers.
@@ -347,6 +401,10 @@ impl Session {
             self.message = Some("no game to read the skills from".to_string());
             return;
         };
+        if self.shrines {
+            self.list_shrines(&paths);
+            return;
+        }
         let name = self.planned_for();
         match guide::run(&paths, &self.form.build, name.as_deref()) {
             Ok(guide) => {

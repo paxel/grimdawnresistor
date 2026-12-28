@@ -7,6 +7,10 @@ use crate::{Error, Result};
 
 const MAGIC: u32 = 0x5843_4447; // "GDCX"
 const SKILL_BLOCK: u32 = 8;
+const SHRINE_BLOCK: u32 = 17;
+
+/// The id the game gives an object of its world, such as a shrine.
+pub type ObjectId = [u8; 16];
 
 /// Number of armour and jewellery slots; the weapon slots are stored apart.
 pub const GEAR_SLOTS: usize = 12;
@@ -55,6 +59,9 @@ pub struct Character {
     /// Masteries, skills and devotion stars with points in them. `None` when
     /// the savegame stores them in a layout this tool does not know.
     pub skills: Option<Vec<Skill>>,
+    /// The shrines the character has restored on normal, elite and ultimate.
+    /// `None` when the savegame stores them in a layout this tool does not know.
+    pub shrines: Option<[Vec<ObjectId>; 3]>,
 }
 
 /// A skill, mastery or devotion star the character has points in.
@@ -110,6 +117,9 @@ impl Character {
                     read_stash(&mut reader, &mut character)?;
                     seen[2] = true;
                 }
+                SHRINE_BLOCK => {
+                    character.shrines = read_shrines(&mut reader).ok();
+                }
                 SKILL_BLOCK => {
                     let version = reader.u32()?;
                     character.skills = reader
@@ -139,6 +149,25 @@ impl Character {
     pub fn weapons(&self) -> &WeaponSet {
         &self.weapon_sets[self.active_weapon_set.min(1)]
     }
+}
+
+/// Two lists of shrines for each difficulty: the restored ones, then the
+/// ones the character has come across.
+fn read_shrines(reader: &mut SaveReader) -> Result<[Vec<ObjectId>; 3]> {
+    let _version = reader.u32()?;
+    let mut restored: [Vec<ObjectId>; 3] = Default::default();
+    for list in 0..6 {
+        let count = reader.u32()?;
+        for _ in 0..count {
+            let bytes = reader.bytes(16)?;
+            let mut id = [0u8; 16];
+            id.copy_from_slice(&bytes);
+            if list % 2 == 0 {
+                restored[list / 2].push(id);
+            }
+        }
+    }
+    Ok(restored)
 }
 
 fn read_attributes(reader: &mut SaveReader, character: &mut Character) -> Result<()> {

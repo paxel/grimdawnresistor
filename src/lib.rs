@@ -28,6 +28,7 @@ pub mod resist;
 pub mod save;
 pub mod session;
 pub mod settings;
+pub mod shrines;
 pub mod skills;
 pub mod stash;
 pub mod tough;

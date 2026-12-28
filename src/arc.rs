@@ -164,3 +164,75 @@ pub fn read_archive(data: &[u8], label: &str) -> Result<Vec<(String, Vec<u8>)>> 
     }
     Ok(files)
 }
+
+/// The first `len` bytes of one file of an archive, read from disk without
+/// loading the archive: level archives are several gigabytes large. The file
+/// is named by the end of its path; `None` when the archive has no such file.
+pub fn read_start(path: &Path, name_end: &str, len: usize) -> Result<Option<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let label = path.display().to_string();
+    let io = |e| Error::io(path, e);
+    let mut file = std::fs::File::open(path).map_err(io)?;
+    let mut head = [0u8; 28];
+    file.read_exact(&mut head).map_err(io)?;
+    let mut cursor = Cursor::new(&head, &label);
+    let magic = cursor.u32()?;
+    let version = cursor.u32()?;
+    if magic != MAGIC || version != 3 {
+        return Err(Error::format(label, "not a version 3 archive"));
+    }
+    let file_count = cursor.usize()?;
+    let _part_count = cursor.usize()?;
+    let part_table_size = cursor.usize()?;
+    let string_table_size = cursor.usize()?;
+    let part_table = cursor.usize()?;
+
+    // The tables sit behind the content, at the end of the archive.
+    let mut tables = Vec::new();
+    file.seek(SeekFrom::Start(part_table as u64)).map_err(io)?;
+    file.read_to_end(&mut tables).map_err(io)?;
+    let strings = part_table_size;
+    let mut entries = Cursor::new(&tables, &label);
+    entries.seek(strings + string_table_size)?;
+    for _ in 0..file_count {
+        let kind = entries.u32()?;
+        entries.bytes(24)?;
+        let parts = entries.usize()?;
+        let first_part = entries.usize()?;
+        let name_len = entries.usize()?;
+        let name_offset = entries.usize()?;
+        if kind == 0 || parts == 0 {
+            continue;
+        }
+        let mut name = Cursor::new(&tables, &label);
+        name.seek(strings + name_offset)?;
+        let name = String::from_utf8_lossy(name.bytes(name_len)?).to_lowercase();
+        if !name.ends_with(name_end) {
+            continue;
+        }
+        let mut content = Vec::new();
+        for part in first_part..first_part + parts {
+            if content.len() >= len {
+                break;
+            }
+            let mut header = Cursor::new(&tables, &label);
+            header.seek(part * PART_SIZE)?;
+            let offset = header.usize()?;
+            let compressed = header.usize()?;
+            let size = header.usize()?;
+            let mut bytes = vec![0u8; compressed];
+            file.seek(SeekFrom::Start(offset as u64)).map_err(io)?;
+            file.read_exact(&mut bytes).map_err(io)?;
+            if compressed == size {
+                content.extend(bytes);
+            } else {
+                let plain = lz4_flex::block::decompress(&bytes, size)
+                    .map_err(|e| Error::format(label.clone(), format!("cannot decompress {name}: {e}")))?;
+                content.extend(plain);
+            }
+        }
+        content.truncate(len);
+        return Ok(Some(content));
+    }
+    Ok(None)
+}

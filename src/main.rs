@@ -108,6 +108,11 @@ struct Cli {
     #[arg(long, conflicts_with = "tui")]
     wizard: bool,
 
+    /// Print the shrines the character has restored and the open ones, in
+    /// place of the gear search
+    #[arg(long, conflicts_with_all = ["tui", "wizard"])]
+    shrines: bool,
+
     /// Wizard: one or two masteries of a new character, e.g. soldier,occultist; default: proposed
     #[arg(long, value_name = "NAMES")]
     masteries: Option<String>,
@@ -253,6 +258,14 @@ fn run(cli: &Cli) -> Result<String> {
             true => plan.painted(),
             false => plan.text(),
         });
+    }
+    if cli.shrines {
+        let Some(name) = cli.character.as_deref() else {
+            return Err(Error::Input(
+                "--shrines needs the character whose shrines to list".to_string(),
+            ));
+        };
+        return grimdawnresistor::shrines::run(&locate()?, name);
     }
     let Some(character) = cli.character.clone() else {
         // The front ends take their options from their form.

@@ -135,19 +135,27 @@ impl ArzBuilder {
 
 /// Writes an archive with the given files; `compress` stores them as LZ4 parts.
 pub fn write_arc(path: &Path, files: &[(&str, &str)], compress: bool) {
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, text)| (*name, text.as_bytes()))
+        .collect();
+    write_arc_bytes(path, &files, compress);
+}
+
+pub fn write_arc_bytes(path: &Path, files: &[(&str, &[u8])], compress: bool) {
     let mut body = Vec::new();
     let mut parts = Vec::new();
     let mut names = Vec::new();
     let mut entries = Vec::new();
     for (index, (name, content)) in files.iter().enumerate() {
         let stored = if compress {
-            lz4_flex::block::compress(content.as_bytes())
+            lz4_flex::block::compress(content)
         } else {
-            content.as_bytes().to_vec()
+            content.to_vec()
         };
         // A file that does not shrink would be mistaken for a stored one.
         let stored = if stored.len() == content.len() {
-            content.as_bytes().to_vec()
+            content.to_vec()
         } else {
             stored
         };
@@ -396,6 +404,41 @@ pub struct TestCharacter {
     pub stash: Vec<Vec<TestItem>>,
     /// Skill record, level, enabled.
     pub skills: Vec<(String, u32, bool)>,
+    /// The shrines restored on normal, elite and ultimate, as the number
+    /// each has in [`shrine_id`].
+    pub shrines: [Vec<u8>; 3],
+}
+
+/// The id of the object of a made-up shrine.
+pub fn shrine_id(number: u8) -> [u8; 16] {
+    [number; 16]
+}
+
+/// The start of a world map that places these shrines, as (number, record).
+pub fn world_map(shrines: &[(u8, &str)]) -> Vec<u8> {
+    let mut groups = Vec::new();
+    groups.extend(16u32.to_le_bytes());
+    groups.extend(b"Devotion Shrines");
+    groups.extend((shrines.len() as u32).to_le_bytes());
+    for (number, record) in shrines {
+        groups.extend(shrine_id(*number));
+        groups.extend((record.len() as u32).to_le_bytes());
+        groups.extend(record.as_bytes());
+        groups.extend([7u8; 28]);
+    }
+    let mut map = b"MAP\x09".to_vec();
+    map.extend(0u32.to_le_bytes());
+    // A part of another kind comes first, as in the game.
+    map.extend(27u32.to_le_bytes());
+    map.extend(3u32.to_le_bytes());
+    map.extend([1, 2, 3]);
+    map.extend(17u32.to_le_bytes());
+    map.extend((groups.len() as u32).to_le_bytes());
+    map.extend(groups);
+    map.extend(26u32.to_le_bytes());
+    map.extend(4u32.to_le_bytes());
+    map.extend([0u8; 4]);
+    map
 }
 
 pub fn character(name: &str) -> TestCharacter {
@@ -413,6 +456,7 @@ pub fn character(name: &str) -> TestCharacter {
         bags: vec![Vec::new()],
         stash: vec![Vec::new()],
         skills: Vec::new(),
+        shrines: Default::default(),
     }
 }
 
@@ -482,6 +526,23 @@ impl TestCharacter {
         w.block_end();
         // A block the reader has no use for, then the skills.
         w.block_start(5).u32(1).u32(0).block_end();
+        w.block_start(17).u32(2);
+        for restored in &self.shrines {
+            // The restored ones, then the ones come across: one more.
+            w.u32(restored.len() as u32);
+            for number in restored {
+                for byte in shrine_id(*number) {
+                    w.u8(byte);
+                }
+            }
+            w.u32(restored.len() as u32 + 1);
+            for number in restored.iter().chain([&200]) {
+                for byte in shrine_id(*number) {
+                    w.u8(byte);
+                }
+            }
+        }
+        w.block_end();
         w.block_start(8).u32(8).u32(self.skills.len() as u32);
         for (record, level, enabled) in &self.skills {
             w.string(record)
@@ -753,6 +814,51 @@ impl TestGame {
     }
 
     /// Writes database and text archive; call after the last record was added.
+    /// Adds three shrines and the world map that places them: one that
+    /// wants an offering, one that wants a fight, one that stands twice.
+    pub fn shrine_records(&mut self) {
+        self.arz.record(
+            "records/items/crystal.dbr",
+            &[("description", text("tagCrystal"))],
+        );
+        self.arz
+            .record("records/items/shard.dbr", &[("description", text("tagShard"))]);
+        self.arz.record(
+            "records/interactive/devotionshrinea01.dbr",
+            &[
+                ("journalTag", text("tagShrineA01")),
+                ("normalOffering1", text("records/items/crystal.dbr")),
+                ("epicOffering1", text("records/items/shard.dbr")),
+                ("legendaryOffering1", text("records/items/shard.dbr")),
+            ],
+        );
+        self.arz.record(
+            "records/interactive/devotionshrinea02.dbr",
+            &[("journalTag", text("tagShrineA02"))],
+        );
+        self.arz.record(
+            "records/interactive/devotionshrineb01.dbr",
+            &[
+                ("journalTag", text("tagShrineB01")),
+                ("FileDescription", text("Old Town")),
+            ],
+        );
+        self.texts.push_str(
+            "tagCrystal=Crystal\ntagShard=Shard\ntagShrineA01=Burial Hill\ntagShrineA02=Foggy Bank\ntagShrineB01=???\n",
+        );
+        let map = world_map(&[
+            (1, "records/interactive/devotionshrinea01.dbr"),
+            (2, "Records/Interactive/DevotionShrineA02.dbr"),
+            (3, "records/interactive/devotionshrineb01.dbr"),
+            (4, "records/interactive/devotionshrineb01.dbr"),
+        ]);
+        write_arc_bytes(
+            &self.game_dir().join("resources/Levels.arc"),
+            &[("mainmenu/mainmenu.map", b"MAP"), ("world001.map", &map)],
+            true,
+        );
+    }
+
     pub fn write(&self) {
         self.arz.write(&self.game_dir().join("database/database.arz"));
         write_arc(
@@ -795,8 +901,10 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
         &[("defensiveFire", num(60.0))],
     );
     g.wizard_records();
+    g.shrine_records();
     g.write();
     let mut hero = character("Hero");
+    hero.shrines = [vec![1, 4], vec![1], Vec::new()];
     hero.level = 30;
     hero.gear[0] = item(&old);
     hero.write(&g.save_dir());

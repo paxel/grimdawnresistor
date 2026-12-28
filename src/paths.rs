@@ -162,6 +162,11 @@ impl GamePaths {
         self.content_files("database", "database.arz", |n| format!("gdx{n}.arz"))
     }
 
+    /// The level archives, base game first, then the expansions in order.
+    pub fn level_archives(&self) -> Vec<PathBuf> {
+        self.content_files("resources", "levels.arc", |_| "levels.arc".to_string())
+    }
+
     /// The English text archives, base game first, then the expansions in order.
     pub fn text_archives(&self) -> Vec<PathBuf> {
         self.content_files("resources", "text_en.arc", |_| "text_en.arc".to_string())
