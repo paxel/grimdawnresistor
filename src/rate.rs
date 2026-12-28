@@ -312,6 +312,18 @@ impl Weighting {
         }
     }
 
+    /// What hits with a weapon count for the build: all, part or nothing.
+    fn weapon_share(&self) -> f32 {
+        let weapons = |source: Source| matches!(source, Source::Melee | Source::Ranged);
+        if weapons(self.answers.source) {
+            1.0
+        } else if self.answers.second_source.is_some_and(weapons) {
+            SECOND
+        } else {
+            0.0
+        }
+    }
+
     /// What the character's own damage counts.
     fn own_share(&self) -> f32 {
         if self.answers.source == Source::Pets {
@@ -373,6 +385,12 @@ impl Weighting {
     /// than a bonus: crit damage, the resistance the enemy loses to the
     /// damage of the build, the defensive ability it loses.
     fn offence(&self, stats: &Stats) -> f32 {
+        self.own_share() * CRIT * stats.get("offensiveCritDamageModifier") + self.weakened(stats)
+    }
+
+    /// What the enemy loses by these values: it helps every hit of the
+    /// build, the pets' as well as the character's.
+    fn weakened(&self, stats: &Stats) -> f32 {
         let lost = self.answers.damage.resistance_reduction(stats)
             + self
                 .answers
@@ -381,7 +399,7 @@ impl Weighting {
         let enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
         let shred = stats.get("offensiveSlowDefensiveAbilityMin") + enemy("offensiveSlowDefensiveAbilityMin")
             - enemy("characterDefensiveAbility").min(0.0);
-        CRIT * stats.get("offensiveCritDamageModifier") + REDUCTION * lost + SHRED * shred
+        REDUCTION * lost + SHRED * shred
     }
 
     /// What the gear changes of the flat damage in these values: more
@@ -433,10 +451,10 @@ impl Weighting {
                 .second
                 .as_ref()
                 .map_or(0.0, |goal| SECOND * goal.score(stats))
-            + self.offence(stats)
+            + CRIT * stats.get("offensiveCritDamageModifier")
             + self.attributes(stats)
             + self.turned(stats);
-        self.own_share() * own + self.pet_share() * self.pets.score(stats)
+        self.own_share() * own + self.pet_share() * self.pets.score(stats) + self.weakened(stats)
     }
 
     /// The weighted sum of values that are simply there: a passive skill,
@@ -596,13 +614,22 @@ impl Weighting {
             // else it has (a debuff, a bonus while it lasts) is simply there.
             SkillKind::Attack => {
                 parts.pressed = self.attack(node, stats, weapon);
-                parts.bonus = self.own_share() * self.offence(stats);
+                parts.bonus = self.offence(stats);
                 parts.alive = self.alive(stats);
             }
             // A pet is worth what the build makes of pets: nothing for a
             // build without them.
             SkillKind::Pet => {
                 parts.pets = self.pet_share() * (PET + PET_LEVEL * level as f32 + self.stats(stats));
+            }
+            // What comes with a hit that takes the place of a weapon hit
+            // now and then is there for that share of the hits, and only
+            // for a build that hits with weapons.
+            SkillKind::Passive if node.share_of_hits > 0.0 => {
+                let hits = node.share_of_hits * self.weapon_share();
+                parts.bonus = hits * self.damage(stats);
+                parts.alive = hits * self.alive(stats);
+                parts.pressed = self.attack(node, &Stats::default(), weapon);
             }
             SkillKind::Passive | SkillKind::Aura | SkillKind::Buff => {
                 parts.bonus = self.damage(stats);
@@ -715,7 +742,9 @@ impl Weighting {
         };
         let flat = self.flat(stats);
         self.own_share()
-            * (SECOND * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0)) + self.offence(stats))
+            * (SECOND * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0))
+                + CRIT * stats.get("offensiveCritDamageModifier")
+                + self.weakened(stats))
             + alive
     }
 }

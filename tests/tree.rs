@@ -3,7 +3,7 @@ mod common;
 use common::game;
 use grimdawnresistor::game::GameData;
 use grimdawnresistor::paths::GamePaths;
-use grimdawnresistor::tree::SkillKind;
+use grimdawnresistor::tree::{SkillKind, SkillNode};
 
 #[test]
 fn the_masteries_are_read_with_their_skills_and_the_points_of_the_levels() {
@@ -306,4 +306,119 @@ fn read(g: &common::TestGame) {
     assert_eq!(power.name, "Twin Fangs");
     assert_eq!(power.trigger, grimdawnresistor::devotion::Trigger::Attack);
     assert_eq!(power.stats.get("offensivePhysicalMin"), 100.0);
+}
+
+#[test]
+fn a_modifier_of_a_debuff_is_on_the_enemy_and_a_weapon_proc_knows_its_share() {
+    use common::{Field, int, text};
+    use grimdawnresistor::rate::Weighting;
+    use grimdawnresistor::wizard::Questions;
+    let mut g = game("tree-debuff");
+    let folder = "records/skills/playerclass03";
+    let name = |id: &str| format!("{folder}/{id}.dbr");
+    g.arz.record(
+        &name("_classtree_class03"),
+        &[
+            ("skillName1", text(&name("_classtraining_class03"))),
+            ("skillName2", text(&name("curse1"))),
+            ("skillName3", text(&name("curse2"))),
+            ("skillName4", text(&name("strike1"))),
+        ],
+    );
+    g.arz.record(
+        &name("_classtraining_class03"),
+        &[
+            ("Class", text("Skill_Mastery")),
+            ("skillDisplayName", text("tagClass03")),
+            ("skillMaxLevel", int(50)),
+        ],
+    );
+    g.arz.record(
+        &name("curse1"),
+        &[
+            ("Class", text("Skill_AttackBuffRadius")),
+            ("buffSkillName", text(&name("curse1_buff"))),
+        ],
+    );
+    g.arz.record(
+        &name("curse1_buff"),
+        &[
+            ("Class", text("SkillBuff_Debuf")),
+            ("skillDisplayName", text("tagCurse")),
+            ("skillTier", int(1)),
+            ("skillMaxLevel", int(2)),
+            ("defensivePhysical", Field::Float(vec![-5.0, -8.0])),
+        ],
+    );
+    g.arz.record(
+        &name("curse2"),
+        &[
+            ("Class", text("Skill_Modifier")),
+            ("skillDisplayName", text("tagWeak")),
+            ("skillTier", int(2)),
+            ("skillMaxLevel", int(2)),
+            ("defensiveChaos", Field::Float(vec![-3.0, -6.0])),
+            ("characterDefensiveAbility", Field::Float(vec![-15.0, -30.0])),
+        ],
+    );
+    g.arz.record(
+        &name("strike1"),
+        &[
+            ("Class", text("Skill_WPAttack_BasicAttack")),
+            ("skillDisplayName", text("tagStrike")),
+            ("skillTier", int(1)),
+            ("skillMaxLevel", int(2)),
+            ("skillChanceWeight", int(20)),
+            ("characterLifeModifier", Field::Float(vec![10.0, 20.0])),
+        ],
+    );
+    g.texts
+        .push_str("tagClass03=Occultist\ntagCurse=Curse\ntagWeak=Weakness\ntagStrike=Strike\n");
+    g.write();
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let masteries = data.masteries().unwrap();
+    let skills = &masteries[0].skills;
+    let (curse, weak, strike) = (&skills[0], &skills[1], &skills[2]);
+    assert_eq!((curse.name.as_str(), weak.name.as_str()), ("Curse", "Weakness"));
+    // The modifier's values are the enemy's, not the character's.
+    assert_eq!(weak.parent, Some(0));
+    assert_eq!(weak.stats[1].get("characterDefensiveAbility"), 0.0);
+    assert_eq!(weak.stats[1].get("enemy:characterDefensiveAbility"), -30.0);
+    assert_eq!(weak.stats[1].get("enemy:defensiveChaos"), -6.0);
+    assert_eq!((curse.share_of_hits, strike.share_of_hits), (0.0, 0.2));
+
+    let weights = |change: fn(&mut Questions)| {
+        let mut questions = Questions::default();
+        change(&mut questions);
+        Weighting::of(&questions.answers().unwrap())
+    };
+    // The resistance the enemy loses counts for the build's damage type,
+    // for a build of pets as much as for one that hits by itself.
+    let chaos = weights(|q| q.damage = "chaos".to_string());
+    let pets = weights(|q| {
+        q.damage = "chaos".to_string();
+        q.source = "pets".to_string();
+    });
+    let fire = weights(|q| q.damage = "fire".to_string());
+    assert!(chaos.parts(weak, 2).bonus > fire.parts(weak, 2).bonus);
+    assert!(
+        fire.parts(weak, 2).bonus > 0.0,
+        "the defence the enemy loses counts"
+    );
+    assert_eq!(pets.parts(weak, 2).bonus, chaos.parts(weak, 2).bonus);
+    // What comes with a weapon proc is there for its share of the hits,
+    // and for a build without weapon hits not at all.
+    let life = weights(|q| q.survive = "life".to_string());
+    let always = SkillNode {
+        share_of_hits: 0.0,
+        ..strike.clone()
+    };
+    let part = life.parts(strike, 2).alive;
+    assert!(part > 0.0);
+    assert!((part - 0.2 * life.parts(&always, 2).alive).abs() < 1e-3);
+    assert_eq!(pets.parts(strike, 2).alive, 0.0);
 }

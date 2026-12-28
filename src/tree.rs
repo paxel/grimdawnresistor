@@ -37,6 +37,14 @@ pub enum SkillKind {
     PetModifier,
 }
 
+/// True for a skill that gives nothing but values on the enemy.
+fn on_enemy(node: &SkillNode) -> bool {
+    node.stats.first().is_some_and(|stats| {
+        let mut fields = stats.iter().peekable();
+        fields.peek().is_some() && fields.all(|(field, _)| field.starts_with(crate::skills::ENEMY_PREFIX))
+    })
+}
+
 impl SkillKind {
     /// The kind behind the class of a skill record.
     pub fn of(class: &str) -> Self {
@@ -103,6 +111,9 @@ pub struct SkillNode {
     pub gives: Vec<SkillNode>,
     /// Fires by itself when the health of the character falls low.
     pub low_health: bool,
+    /// For a skill that takes the place of a weapon hit now and then:
+    /// the share of the hits it takes, of 1. Zero for every other skill.
+    pub share_of_hits: f32,
     /// The seconds it lasts once it is on; 0 when it has no end.
     pub duration: f32,
     /// Carries the character to the enemy: a charge, a leap, a blink.
@@ -230,6 +241,24 @@ impl GameData {
                     _ => None,
                 };
                 let mut node = self.node(name, shown, kind, parent, &record, max_level)?;
+                // What a modifier adds to a debuff is on the enemy, like
+                // the debuff itself.
+                if matches!(kind, SkillKind::Modifier | SkillKind::Transmuter)
+                    && parent.and_then(|at| skills.get(at)).is_some_and(on_enemy)
+                {
+                    for stats in &mut node.stats {
+                        let mut enemy = Stats::default();
+                        for (field, amount) in stats.iter() {
+                            match field.starts_with(crate::skills::ENEMY_PREFIX) {
+                                true => enemy.add(field, amount),
+                                false => {
+                                    enemy.add(&format!("{}{field}", crate::skills::ENEMY_PREFIX), amount)
+                                }
+                            }
+                        }
+                        *stats = enemy;
+                    }
+                }
                 if parent.is_some() {
                     node.also = record
                         .texts("skillDependancy")
@@ -441,6 +470,12 @@ impl GameData {
             exclusive: own("exclusiveSkill").first().is_some_and(|flag| *flag > 0.0),
             gives: Vec::new(),
             low_health: !own("lifeMonitorPercent").is_empty(),
+            share_of_hits: match record.text("Class") {
+                Some(class) if class.starts_with("Skill_WPAttack") => {
+                    (record.number("skillChanceWeight") / 100.0).clamp(0.0, 1.0)
+                }
+                _ => 0.0,
+            },
             duration: at(&own("skillActiveDuration"), max_level as usize),
             moves: record
                 .text("Class")
