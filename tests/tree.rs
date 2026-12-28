@@ -121,6 +121,153 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
     assert_eq!(heal.stats[0].get("characterLifeRegen"), 0.0);
 }
 
+#[test]
+fn a_summon_with_the_characters_damage_is_read_as_what_it_does_itself() {
+    use common::{Field, int, text};
+    let mut g = game("tree-summon");
+    let folder = "records/skills/playerclass06";
+    let name = |id: &str| format!("{folder}/{id}.dbr");
+    let levels = |values: &[f32]| Field::Float(values.to_vec());
+    g.arz.record(
+        &name("_classtree_class06"),
+        &[
+            ("skillName1", text(&name("_classtraining_class06"))),
+            ("skillName2", text(&name("totem1"))),
+            ("skillName3", text(&name("totem2_petmodifier"))),
+        ],
+    );
+    g.arz.record(
+        &name("_classtraining_class06"),
+        &[
+            ("Class", text("Skill_Mastery")),
+            ("skillDisplayName", text("tagClass06")),
+            ("skillMaxLevel", int(50)),
+        ],
+    );
+    // The skill only places the totem: an object for each of its levels.
+    g.arz.record(
+        &name("totem1"),
+        &[
+            ("Class", text("Skill_TargetedSpawnPet")),
+            ("skillDisplayName", text("tagTotem")),
+            ("skillTier", int(5)),
+            ("skillMaxLevel", int(2)),
+            ("skillCooldownTime", levels(&[4.0])),
+            (
+                "spawnObjects",
+                Field::Text(vec![name("pets/totem01"), name("pets/totem02")]),
+            ),
+        ],
+    );
+    // The object names its skills and their levels; the skill of the
+    // modifier is there with no level.
+    for (object, level) in [("pets/totem01", "1"), ("pets/totem02", "2")] {
+        g.arz.record(
+            &name(object),
+            &[
+                ("Class", text("PetPlayerScaling")),
+                ("skillName1", text(&name("pets/aura"))),
+                ("skillLevel1", text(level)),
+                ("skillName2", text(&name("pets/heal"))),
+                ("skillLevel2", text(level)),
+                ("skillName3", text(&name("pets/pact"))),
+                ("skillLevel3", text("0")),
+            ],
+        );
+    }
+    g.arz.record(
+        &name("pets/aura"),
+        &[
+            ("Class", text("Skill_BuffAttackRadiusToggled")),
+            ("offensiveLifeMin", levels(&[25.0, 38.0])),
+            ("skillTargetRadius", levels(&[5.0])),
+        ],
+    );
+    g.arz.record(
+        &name("pets/heal"),
+        &[
+            ("Class", text("Skill_BuffRadius")),
+            ("buffSkillName", text(&name("pets/heal_buff"))),
+        ],
+    );
+    g.arz.record(
+        &name("pets/heal_buff"),
+        &[
+            ("Class", text("SkillBuff_Passive")),
+            ("skillLifePercent", levels(&[3.0, 4.0])),
+        ],
+    );
+    g.arz.record(
+        &name("totem2_petmodifier"),
+        &[
+            ("Class", text("SkillSecondary_PetModifier")),
+            ("petSkillName", text(&name("pets/pact"))),
+        ],
+    );
+    g.arz.record(
+        &name("pets/pact"),
+        &[
+            ("Class", text("Skill_BuffRadius")),
+            ("buffSkillName", text(&name("pets/pact_buff"))),
+        ],
+    );
+    g.arz.record(
+        &name("pets/pact_buff"),
+        &[
+            ("Class", text("SkillBuff_Passive")),
+            ("skillDisplayName", text("tagPact")),
+            ("skillTier", int(8)),
+            ("skillMaxLevel", int(2)),
+            ("offensiveLifeLeechMin", levels(&[4.0, 5.0])),
+        ],
+    );
+    g.texts
+        .push_str("tagClass06=Shaman\ntagTotem=Totem\ntagPact=Blood Pact\n");
+    g.write();
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let masteries = data.masteries().unwrap();
+    let skills = &masteries[0].skills;
+    // No pet: a skill pressed now and then, with the damage and the heal
+    // of the totem at each level, and its reach.
+    let totem = &skills[0];
+    assert_eq!((totem.name.as_str(), totem.kind), ("Totem", SkillKind::Buff));
+    assert_eq!(totem.stats.len(), 2);
+    assert_eq!(totem.stats[0].get("offensiveLifeMin"), 25.0);
+    assert_eq!(totem.stats[1].get("offensiveLifeMin"), 38.0);
+    assert_eq!(totem.stats[1].get("skillLifePercent"), 4.0);
+    assert_eq!(totem.stats[1].get("offensiveLifeLeechMin"), 0.0);
+    assert_eq!((totem.radius, totem.cooldown), (5.0, 4.0));
+    // What its modifier gives counts for the character too.
+    let pact = &skills[1];
+    assert_eq!(
+        (pact.name.as_str(), pact.kind, pact.parent),
+        ("Blood Pact", SkillKind::Modifier, Some(0))
+    );
+    assert_eq!(pact.stats[1].get("offensiveLifeLeechMin"), 5.0);
+    // A build without pets counts both: the totem for a build about its
+    // damage, the heal for one that stays alive by regeneration.
+    use grimdawnresistor::rate::Weighting;
+    use grimdawnresistor::wizard::Questions;
+    let weights = |change: fn(&mut Questions)| {
+        let mut questions = Questions::default();
+        change(&mut questions);
+        Weighting::of(&questions.answers().unwrap())
+    };
+    let vitality = weights(|q| q.damage = "vitality".to_string());
+    let parts = vitality.parts(totem, 2);
+    assert!(
+        parts.bonus > 0.0 && parts.alive > 0.0 && parts.pets == 0.0,
+        "{parts:?}"
+    );
+    let regeneration = weights(|q| q.survive = "regeneration".to_string());
+    assert!(regeneration.parts(totem, 2).alive > weights(|_| {}).parts(totem, 2).alive);
+    assert!(vitality.skill(pact, 2) > 0.0);
+}
+
 fn read(g: &common::TestGame) {
     let data = GameData::open(&GamePaths {
         game_dir: g.game_dir(),

@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The wizard takes the names of skills to keep: the plan never takes them out and fills them first ([gdr-1069](https://github.com/paxel/grimdawnresistor/issues/70)).
 - `--shrines`, and a third entry of the start screen, list the devotion shrines of the game in the order of the story: restored or open on each difficulty, the area, and what an open shrine wants ([gdr-1070](https://github.com/paxel/grimdawnresistor/issues/71)).
 - The plan gives a reason for every skill or constellation it takes out and for the first point of each one it takes: in words, then the worth it went by, split into its parts ([gdr-1071](https://github.com/paxel/grimdawnresistor/issues/72)).
+- A totem or another summon that fights with the character's own damage counts for the plan by its damage and its heal, in a build without pets too ([gdr-1072](https://github.com/paxel/grimdawnresistor/issues/73)).
 
 ---
 

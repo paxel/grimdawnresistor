@@ -39,6 +39,9 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
             ("characterLifeRegen", 1.0),
             ("characterLifeRegenModifier", 1.0),
             ("characterHealIncreasePercent", 1.0),
+            // What a skill heals at once: percent of the life, and points.
+            ("skillLifePercent", 3.0),
+            ("skillLifeBonus", 0.02),
         ],
         Survive::Leech => &[("offensiveLifeLeechMin", 6.0), ("offensiveSlowLifeLeachMin", 0.1)],
         Survive::Dodge => &[

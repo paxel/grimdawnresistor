@@ -331,8 +331,8 @@ The plan has these parts:
   every one that gets its first point. Words first, then the numbers the plan went by:
 
   ```
-  why Wendigo Totem goes: pets are no damage source of this build. Its 4 points are worth 0.0
-      (nothing the answers ask for), 0.0 a point.
+  why Wendigo Totem goes: it deals vitality-decay damage, the build is about physical. Its 4
+      points are worth 1.9 (staying alive 1.9), 0.5 a point.
   why Bat goes: the plan does not end with it. Its 5 stars are worth 43.2 (damage bonuses 1.5,
       staying alive 3.0, its power 38.8), 8.6 a point; the stars the plan ends with bring 19.3
       a point.
@@ -347,7 +347,9 @@ The plan has these parts:
 
 Skills and stars are rated by weighted sums, the way the gear search rates items: every value a
 skill gives times a weight the answers decide. Nothing is simulated, so the plan is a sound
-starting point, not a proven best build. Two limits to know: a star's value does not look at
+starting point, not a proven best build. A totem or another summon that fights with the
+character's own damage counts by what it does itself, its damage and its heal; only a pet with
+damage of its own counts as a pet. Two limits to know: a star's value does not look at
 the weapon its constellation asks for, and skill points from quests are not counted.
 
 For a character with a plan the answers set the damage types and the weapons of the gear

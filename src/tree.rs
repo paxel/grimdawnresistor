@@ -151,6 +151,8 @@ impl GameData {
             };
             let mut mastery: Option<Mastery> = None;
             let mut skills: Vec<SkillNode> = Vec::new();
+            // The skills among them that are summons with the character's damage.
+            let mut summons: Vec<usize> = Vec::new();
             // The skills a form brings along: they follow its level.
             let mut granted: Vec<String> = Vec::new();
             for slot in 1..=99 {
@@ -218,6 +220,27 @@ impl GameData {
                     _ => None,
                 };
                 let mut node = self.node(name, shown, kind, parent, &record, max_level)?;
+                // A summon that fights with the character's own damage is
+                // no pet: it is what its own skills do, pressed now and then.
+                if kind == SkillKind::Pet
+                    && let Some((stats, radius)) = self.summon(&record, max_level)?
+                {
+                    node.kind = SkillKind::Buff;
+                    node.stats = stats;
+                    node.radius = radius;
+                    summons.push(skills.len());
+                }
+                // What a modifier gives such a summon counts like a
+                // modifier of a skill of the character.
+                if kind == SkillKind::PetModifier && parent.is_some_and(|parent| summons.contains(&parent)) {
+                    node.kind = SkillKind::Modifier;
+                    let behind = self.behind(&record)?;
+                    for (level, stats) in node.stats.iter_mut().enumerate() {
+                        for other in &behind {
+                            self.add_stats(stats, other, level)?;
+                        }
+                    }
+                }
                 for given in record.texts("grantedSkills") {
                     if let Some(record) = self.db.record(given)? {
                         let shown = record
@@ -241,6 +264,55 @@ impl GameData {
             }
         }
         Ok(masteries)
+    }
+
+    /// What a summon does at each level of its skill, and how far it
+    /// reaches, when it fights with the character's damage; `None` for a
+    /// pet with damage of its own. Every level has an object of its own,
+    /// which names its skills and their levels.
+    fn summon(&self, record: &Record, max_level: u32) -> Result<Option<(Vec<Stats>, f32)>> {
+        let objects = record.texts("spawnObjects");
+        let mut all = Vec::new();
+        let mut radius: f32 = 0.0;
+        for level in 0..max_level as usize {
+            let Some(name) = objects.get(level).or(objects.last()) else {
+                return Ok(None);
+            };
+            let Some(object) = self.db.record(name)? else {
+                return Ok(None);
+            };
+            if object.text("Class") != Some("PetPlayerScaling") {
+                return Ok(None);
+            }
+            let mut stats = Stats::default();
+            for slot in 1..=40 {
+                let Some(skill) = object.text(&format!("skillName{slot}")) else {
+                    continue;
+                };
+                let field = format!("skillLevel{slot}");
+                let points = object
+                    .text(&field)
+                    .and_then(|text| text.trim().parse::<f32>().ok())
+                    .unwrap_or_else(|| object.number(&field));
+                if points < 1.0 {
+                    continue;
+                }
+                let Some(skill) = self.db.record(skill)? else {
+                    continue;
+                };
+                let at_level = points as usize - 1;
+                self.add_stats(&mut stats, &skill, at_level)?;
+                radius = radius.max(skill.number("skillTargetRadius"));
+                if let Some(buff) = skill.text("buffSkillName")
+                    && let Some(buff) = self.db.record(buff)?
+                {
+                    self.add_stats(&mut stats, &buff, at_level)?;
+                    radius = radius.max(buff.number("skillTargetRadius"));
+                }
+            }
+            all.push(stats);
+        }
+        Ok(Some((all, radius)))
     }
 
     /// The records a skill keeps part of itself in: its buff, the skill

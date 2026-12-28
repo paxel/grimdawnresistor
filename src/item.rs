@@ -268,7 +268,8 @@ fn equation_type(class: &str) -> Option<&'static str> {
 }
 
 /// The fields that describe what an item gives.
-const STAT_PREFIXES: [&str; 4] = ["defensive", "offensive", "character", "retaliation"];
+/// The last one is what a skill heals; items have no such field.
+const STAT_PREFIXES: [&str; 5] = ["defensive", "offensive", "character", "retaliation", "skillLife"];
 
 impl Stats {
     /// The value of a field, 0 when the item does not have it.
