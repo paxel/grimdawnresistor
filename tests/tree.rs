@@ -45,6 +45,34 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
             ("skillTier", int(1)),
             ("skillMaxLevel", int(16)),
             ("petBonusName", text(&name("raven_petbonus"))),
+            (
+                "spawnObjects",
+                common::Field::Text(vec![name("pets/raven_01"), name("pets/raven_02")]),
+            ),
+        ],
+    );
+    // The creature of each level names its own passive with that level,
+    // and one that follows the level of the character.
+    for (id, level) in [("pets/raven_01", "1"), ("pets/raven_02", "2")] {
+        g.arz.record(
+            &name(id),
+            &[
+                ("Class", text("Pet")),
+                ("skillName1", text(&name("pets/raven_innate"))),
+                ("skillLevel1", text(level)),
+                ("skillName2", text(&name("pets/raven_innate"))),
+                ("skillLevel2", text("charLevel*1")),
+            ],
+        );
+    }
+    g.arz.record(
+        &name("pets/raven_innate"),
+        &[
+            ("Class", text("Skill_Passive")),
+            (
+                "offensiveTotalDamageModifier",
+                common::Field::Float(vec![0.0, 12.0]),
+            ),
         ],
     );
     g.arz.record(
@@ -129,6 +157,11 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
     // What a skill gives all pets grows with its level.
     assert_eq!(skills[0].stats[0].get("pet:characterLifeModifier"), 5.0);
     assert_eq!(skills[0].stats[1].get("pet:characterLifeModifier"), 9.0);
+    // What its own passive gives the creature is read at the level of
+    // the skill, once.
+    assert_eq!(skills[0].kind, SkillKind::Pet);
+    assert_eq!(skills[0].creature[0].get("offensiveTotalDamageModifier"), 0.0);
+    assert_eq!(skills[0].creature[1].get("offensiveTotalDamageModifier"), 12.0);
     // The raven is one pet; nothing says how many, and it stays.
     assert!(skills[0].pets.is_empty());
     assert_eq!(skills[0].lasts, 0.0);

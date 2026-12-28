@@ -504,3 +504,28 @@ fn a_pressed_skill_counts_by_the_share_of_the_time_it_lasts() {
         weights.parts(&lasting, 1).pressed
     );
 }
+
+#[test]
+fn a_pet_grows_by_what_its_own_scaling_gives_it() {
+    let master = weighting(|q| q.source = "pets".to_string());
+    let plain = node(SkillKind::Pet, &[&[], &[]]);
+    let mut grown = plain.clone();
+    grown.creature = vec![
+        stats(&[]),
+        stats(&[
+            ("offensiveTotalDamageModifier", 50.0),
+            ("characterLifeModifier", 20.0),
+        ]),
+    ];
+    // At its first level the creature has nothing yet; then its damage
+    // and its life count.
+    assert!(master.skill(&grown, 1) < master.skill(&plain, 1));
+    let mut strong = grown.clone();
+    strong.creature[1] = stats(&[("offensiveTotalDamageModifier", 150.0)]);
+    assert!(master.skill(&strong, 2) > master.skill(&grown, 2));
+    // A bonus to all pets counts more than the same bonus of one creature.
+    let one = master.skill(&strong, 2) - master.skill(&grown, 2);
+    let all = master.stats(&stats(&[("pet:offensiveTotalDamageModifier", 100.0)]))
+        - master.stats(&stats(&[("pet:characterLifeModifier", 20.0)]));
+    assert!(all > one);
+}

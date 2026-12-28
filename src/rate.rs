@@ -69,6 +69,9 @@ const BESIDE_PETS: f32 = 0.2;
 /// What a pet is worth by itself, and per level, for a build about pets.
 const PET: f32 = 60.0;
 const PET_LEVEL: f32 = 8.0;
+/// What a bonus to all pets counts against the same bonus to one pet:
+/// every pet of the build has it.
+const PET_BONUS: f32 = 4.0;
 /// What a level of a skill of a pet counts whatever it does.
 const PET_SKILL: f32 = 2.0;
 /// What keeps the pets alive, with the worth of a point: a dead pet
@@ -393,7 +396,21 @@ impl Weighting {
             true => limit.min(node.lasts / node.cooldown),
             false => limit,
         };
-        (PET + PET_LEVEL * level as f32, kept)
+        // What a level gives the creature, where the game says it.
+        let own = match node
+            .creature
+            .get((level as usize).min(node.creature.len().max(1)) - 1)
+        {
+            Some(stats) => {
+                let mut own = Stats::default();
+                for (field, amount) in stats.iter() {
+                    own.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);
+                }
+                self.pets.score(&own) + self.pet_alive(&own)
+            }
+            None => PET_LEVEL * level as f32,
+        };
+        (PET + own, kept)
     }
 
     /// What hits with a weapon count for the build: all, part or nothing.
@@ -541,7 +558,7 @@ impl Weighting {
             + self.attributes(stats)
             + self.turned(stats);
         self.own_share() * own
-            + self.pet_share() * (self.pets.score(stats) + self.pet_alive(stats))
+            + self.pet_share() * PET_BONUS * (self.pets.score(stats) + self.pet_alive(stats))
             + self.weakened(stats)
     }
 

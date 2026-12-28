@@ -131,6 +131,9 @@ pub struct SkillNode {
     /// How many pets a summoning skill keeps at once at each level, or
     /// how many a modifier adds to them. Empty for every other skill.
     pub pets: Vec<f32>,
+    /// For a summoning skill: what the creature's own passives give it
+    /// at each level of the skill. Empty when it has none.
+    pub creature: Vec<Stats>,
     /// The seconds a pet lasts; 0 when it stays until it dies.
     pub lasts: f32,
     /// For a skill of a pet: an aura, which the character and the other
@@ -288,12 +291,17 @@ impl GameData {
                             .collect(),
                     ));
                 }
+                // A pet grows with the level of its skill by its own passives.
+                if kind == SkillKind::Pet {
+                    node.creature = self.creature(&record, self.top(&record, &[], max_level))?;
+                }
                 // A summon that fights with the character's own damage is
                 // no pet: it is what its own skills do, pressed now and then.
                 if kind == SkillKind::Pet
                     && let Some((stats, radius)) = self.summon(&record, self.top(&record, &[], max_level))?
                 {
                     node.kind = SkillKind::Buff;
+                    node.creature = Vec::new();
                     node.summon = true;
                     node.stats = stats;
                     node.radius = radius;
@@ -392,6 +400,51 @@ impl GameData {
             all.push(stats);
         }
         Ok(Some((all, radius)))
+    }
+
+    /// What the passives of a pet give it at each level of its skill:
+    /// the ones the creature names with a level of their own. Empty when
+    /// no level has any.
+    fn creature(&self, record: &Record, max_level: u32) -> Result<Vec<Stats>> {
+        let objects = record.texts("spawnObjects");
+        let mut all = Vec::new();
+        for level in 0..max_level as usize {
+            let mut stats = Stats::default();
+            let object = match objects.get(level).or(objects.last()) {
+                Some(name) => self.db.record(name)?,
+                None => None,
+            };
+            for slot in 1..=40 {
+                let Some(object) = &object else {
+                    break;
+                };
+                let Some(skill) = object.text(&format!("skillName{slot}")) else {
+                    continue;
+                };
+                // A level that follows the character is no level of the skill.
+                let points = object
+                    .text(&format!("skillLevel{slot}"))
+                    .and_then(|text| text.trim().parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                if points < 1.0 {
+                    continue;
+                }
+                let Some(skill) = self.db.record(skill)? else {
+                    continue;
+                };
+                if skill
+                    .text("Class")
+                    .is_some_and(|class| class.starts_with("Skill_Passive"))
+                {
+                    stats.add_record(&skill, points as usize - 1);
+                }
+            }
+            all.push(stats);
+        }
+        match all.iter().all(Stats::is_empty) {
+            true => Ok(Vec::new()),
+            false => Ok(all),
+        }
     }
 
     /// The highest level a skill reaches with the levels of items.
@@ -515,6 +568,7 @@ impl GameData {
                 .is_some_and(|class| ["Charge", "Leap", "Blink"].iter().any(|way| class.contains(way))),
             also: Vec::new(),
             summon: false,
+            creature: Vec::new(),
             pets: match record.numbers("petLimit") {
                 limit if limit.is_empty() => Vec::new(),
                 limit => (0..top as usize).map(|level| at(&limit, level)).collect(),
