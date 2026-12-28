@@ -303,7 +303,12 @@ plan for the chosen character, or for a new one with "New character" on.
 | Staying alive, second | `--second-survive` | the same, or none                                  |
 | Play style            | `--style`          | `few` buttons or `many` active skills              |
 | Area or single target | `--focus`          | `area` or `single`                                 |
+| Content               | `--content`        | `farming`, or `hard` content                       |
 | Skills to keep        | `--keep`           | names of skills, e.g. `"Werewolf,Voracity"`        |
+
+Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
+staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
+that fires when the health is low counts most.
 
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the

@@ -1,4 +1,4 @@
-//! The build wizard: ten questions about a build, and the answers to them.
+//! The build wizard: questions about a build, and the answers to them.
 //!
 //! The answers are all a plan is made from: the same answers give the same
 //! plan, and a changed answer gives a new one.
@@ -49,6 +49,15 @@ pub enum Focus {
     Area,
     /// One strong enemy.
     Single,
+}
+
+/// What the build is played against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// Farming: fights the build wins anyway, the faster the better.
+    Farming,
+    /// Hard content: Shattered Realm, bosses. Staying alive counts more.
+    Hard,
 }
 
 /// The values a question takes, each with the words it is shown as.
@@ -128,10 +137,12 @@ pub const SECOND_SURVIVE: Choices = &[
 pub const STYLES: Choices = &[("few", "few buttons"), ("many", "many active skills")];
 pub const FOCUS: Choices = &[("area", "area first"), ("single", "single target first")];
 
+pub const CONTENT: Choices = &[("farming", "farming"), ("hard", "hard content")];
+
 /// The word for "let the wizard choose" in the question for the masteries.
 pub const PROPOSE: &str = "propose";
 
-/// The ten answers as the player types or picks them, kept with the form
+/// The answers as the player types or picks them, kept with the form
 /// of the character.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -157,6 +168,8 @@ pub struct Questions {
     pub style: String,
     /// `area` or `single`.
     pub focus: String,
+    /// `farming` or `hard`.
+    pub content: String,
     /// Skills the plan keeps and fills, by name, separated by commas.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub keep: String,
@@ -179,13 +192,14 @@ impl Default for Questions {
             second_survive: String::new(),
             style: "few".to_string(),
             focus: "area".to_string(),
+            content: "farming".to_string(),
             keep: String::new(),
             planned: false,
         }
     }
 }
 
-/// The ten answers, checked.
+/// The answers, checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answers {
     /// The masteries the player named, as typed; empty lets the wizard
@@ -200,6 +214,7 @@ pub struct Answers {
     pub second_survive: Option<Survive>,
     pub style: Style,
     pub focus: Focus,
+    pub content: Content,
     /// The skills the player wants kept and filled, as typed.
     pub keep: Vec<String>,
 }
@@ -321,6 +336,10 @@ impl Questions {
             focus: match known("area or single target", &self.focus, FOCUS)? {
                 "single" => Focus::Single,
                 _ => Focus::Area,
+            },
+            content: match known("content", &self.content, CONTENT)? {
+                "hard" => Content::Hard,
+                _ => Content::Farming,
             },
         })
     }

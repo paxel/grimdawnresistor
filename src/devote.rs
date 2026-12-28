@@ -101,10 +101,13 @@ impl<'a> Sky<'a> {
                     .map(|star| StarParts {
                         damage: weights.damage(&star.stats),
                         alive: weights.alive(&star.stats),
-                        power: star
-                            .power
-                            .as_ref()
-                            .map_or(0.0, |power| weights.power(&power.stats, power.weapon_damage)),
+                        power: star.power.as_ref().map_or(0.0, |power| {
+                            weights.power(
+                                &power.stats,
+                                power.weapon_damage,
+                                power.trigger == crate::devotion::Trigger::LowHealth,
+                            )
+                        }),
                     })
                     .collect()
             })

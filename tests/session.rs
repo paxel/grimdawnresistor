@@ -526,7 +526,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels.len(), 11);
+    assert_eq!(labels.len(), 12);
     assert_eq!(labels[0], "Masteries");
     assert_ne!(session.entries().len(), gear);
     assert!(session.guide.is_none());

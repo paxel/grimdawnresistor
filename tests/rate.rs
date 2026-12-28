@@ -26,7 +26,7 @@ fn node(kind: SkillKind, levels: &[&[(&str, f32)]]) -> SkillNode {
         weapons: Vec::new(),
         dual_only: false,
         exclusive: false,
-        gives: Vec::new(),
+        ..SkillNode::default()
     }
 }
 
@@ -288,4 +288,39 @@ fn every_build_needs_all_ways_of_staying_alive_and_its_attributes() {
     assert!(armor.stats(&cunning) > fire.stats(&cunning));
     assert!(fire.stats(&spirit) > armor.stats(&spirit));
     assert_eq!(armor.stats(&spirit), 0.0);
+}
+
+#[test]
+fn a_skill_that_fires_at_low_health_saves_and_hard_content_counts_it_more() {
+    let levels: &[&[(&str, f32)]] = &[&[("damageAbsorptionPercent", 40.0)]];
+    let always = node(SkillKind::Passive, levels);
+    let mut low = node(SkillKind::Passive, levels);
+    low.low_health = true;
+    low.duration = 5.0;
+    low.cooldown = 5.0;
+    let farming = weighting(|_| {});
+    // It is on half of the time, and then it counts double: as much as a
+    // skill that is always there, under a name of its own.
+    let parts = farming.parts(&low, 1);
+    assert_eq!(parts.alive, 0.0);
+    assert_eq!(parts.saves, farming.parts(&always, 1).alive);
+    assert!(
+        parts.text().starts_with("saving you when low "),
+        "{}",
+        parts.text()
+    );
+    // One that is ready more often is worth more.
+    low.cooldown = 1.0;
+    assert!(farming.parts(&low, 1).saves > parts.saves);
+    // Hard content weighs all of staying alive higher, damage not.
+    let hard = weighting(|q| q.content = "hard".to_string());
+    assert!(hard.parts(&always, 1).alive > farming.parts(&always, 1).alive);
+    let bonus = stats(&[("offensivePhysicalModifier", 50.0)]);
+    assert_eq!(hard.stats(&bonus), farming.stats(&bonus));
+    // A celestial power that fires at low health counts the same way.
+    let shell = stats(&[("damageAbsorptionPercent", 40.0)]);
+    assert_eq!(
+        farming.power(&shell, 0.0, true),
+        farming.power(&shell, 0.0, false)
+    );
 }

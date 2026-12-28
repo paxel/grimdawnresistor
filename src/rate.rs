@@ -6,7 +6,7 @@ use crate::damage::{DamageGoal, DamageType, Weights};
 use crate::item::Stats;
 use crate::optimize::WeaponSetup;
 use crate::tree::{SkillKind, SkillNode};
-use crate::wizard::{Answers, Focus, Source, Style, Survive};
+use crate::wizard::{Answers, Content, Focus, Source, Style, Survive};
 
 /// What the second answer to a question counts against the first.
 const SECOND: f32 = 0.5;
@@ -17,6 +17,13 @@ const OTHER: f32 = 0.5;
 const SECOND_WAY: f32 = 0.75;
 /// What staying alive counts against damage.
 const ALIVE: f32 = 3.0;
+/// What hard content adds to that.
+const HARD: f32 = 1.5;
+/// What staying alive counts in a skill that fires when the health is
+/// low: it is there when it is needed.
+const EMERGENCY: f32 = 2.0;
+/// The share of the time such a skill is ready when it does not say.
+const READY: f32 = 0.5;
 /// What a point of an attribute gives: physique life and defensive
 /// ability, cunning offensive ability and a bonus to the damage of
 /// weapons, spirit a bonus to the damage of magic.
@@ -101,6 +108,8 @@ pub struct Parts {
     pub bonus: f32,
     /// What it does for staying alive.
     pub alive: f32,
+    /// What it does when the health is low.
+    pub saves: f32,
     /// What it does for the pets.
     pub pets: f32,
     /// What the attacks do that a form gives.
@@ -111,7 +120,7 @@ pub struct Parts {
 
 impl Parts {
     pub fn total(&self) -> f32 {
-        self.buttons * (self.bonus + self.alive + self.pressed + self.pets) + self.form
+        self.buttons * (self.bonus + self.alive + self.saves + self.pressed + self.pets) + self.form
     }
 
     /// The parts that are not nothing, as text: "staying alive 11.1, …".
@@ -120,6 +129,7 @@ impl Parts {
             ("damage when pressed", self.buttons * self.pressed),
             ("damage bonuses", self.buttons * self.bonus),
             ("staying alive", self.buttons * self.alive),
+            ("saving you when low", self.buttons * self.saves),
             ("pets", self.buttons * self.pets),
             ("the attacks of the form", self.form),
         ];
@@ -140,6 +150,7 @@ impl Parts {
             ("its damage when pressed", self.buttons * self.pressed),
             ("its bonuses to the damage", self.buttons * self.bonus),
             ("staying alive", self.buttons * self.alive),
+            ("saving you when the health is low", self.buttons * self.saves),
             ("the pets", self.buttons * self.pets),
             ("the attacks its form gives", self.form),
         ];
@@ -258,7 +269,19 @@ impl Weighting {
                 share * sum
             })
             .sum();
-        ALIVE * (ways + OTHER * (3.0 * weaker + resisted))
+        let content = match self.answers.content {
+            Content::Farming => 1.0,
+            Content::Hard => HARD,
+        };
+        content * ALIVE * (ways + OTHER * (3.0 * weaker + resisted))
+    }
+
+    /// The share of the time a skill that fires at low health can fire.
+    fn ready(node: &SkillNode) -> f32 {
+        match node.duration > 0.0 {
+            true => node.duration / (node.duration + node.cooldown),
+            false => READY,
+        }
     }
 
     /// What these values do to the enemy and to the hits that count more
@@ -442,6 +465,14 @@ impl Weighting {
                 }
             }
         }
+        // What fires when the health is low is on only then, and then it
+        // is what keeps the character alive.
+        if node.low_health {
+            let ready = Self::ready(node);
+            parts.saves = EMERGENCY * ready * parts.alive;
+            parts.alive = 0.0;
+            parts.bonus *= ready;
+        }
         // A form is what the attacks it gives do: the best of them counts.
         parts.form = node
             .gives
@@ -516,7 +547,11 @@ impl Weighting {
 
     /// What the celestial power of a star is worth: an attack that fires
     /// by itself now and then.
-    pub fn power(&self, stats: &Stats, weapon: f32) -> f32 {
+    pub fn power(&self, stats: &Stats, weapon: f32, low_health: bool) -> f32 {
+        let alive = match low_health {
+            true => EMERGENCY * READY * self.alive(stats),
+            false => self.alive(stats),
+        };
         let types = [Some(self.answers.damage), self.answers.second_damage];
         let flat: f32 = types
             .iter()
@@ -532,6 +567,6 @@ impl Weighting {
             .sum();
         self.own_share()
             * (SECOND * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0)) + self.offence(stats))
-            + self.alive(stats)
+            + alive
     }
 }

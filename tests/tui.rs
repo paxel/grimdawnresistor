@@ -570,6 +570,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Staying alive, second",
         "Play style",
         "Area or single target",
+        "Content",
         "Skills to keep",
         "Game folder",
         "Answer the questions and plan.",

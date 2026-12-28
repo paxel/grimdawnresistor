@@ -33,7 +33,7 @@ fn skill(name: &str, kind: SkillKind, tier: u32, levels: u32, field: &str, per_l
         weapons: Vec::new(),
         dual_only: false,
         exclusive: false,
-        gives: Vec::new(),
+        ..SkillNode::default()
     }
 }
 

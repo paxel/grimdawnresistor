@@ -16,9 +16,10 @@ pub const WEAPON_FLAGS: [&str; 14] = [
 ];
 
 /// What kind of thing a skill is for a build.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SkillKind {
     /// Pressed to deal damage.
+    #[default]
     Attack,
     /// Always on once it has a point.
     Passive,
@@ -70,7 +71,7 @@ impl SkillKind {
 }
 
 /// One skill of a mastery.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkillNode {
     /// The database record of the skill.
     pub record: String,
@@ -100,6 +101,10 @@ pub struct SkillNode {
     pub exclusive: bool,
     /// The attacks a form gives for no point; they have the form's level.
     pub gives: Vec<SkillNode>,
+    /// Fires by itself when the health of the character falls low.
+    pub low_health: bool,
+    /// The seconds it lasts once it is on; 0 when it has no end.
+    pub duration: f32,
 }
 
 impl SkillNode {
@@ -409,6 +414,8 @@ impl GameData {
             dual_only: record.number("dualWieldOnly") > 0.0,
             exclusive: own("exclusiveSkill").first().is_some_and(|flag| *flag > 0.0),
             gives: Vec::new(),
+            low_health: !own("lifeMonitorPercent").is_empty(),
+            duration: at(&own("skillActiveDuration"), max_level as usize),
         })
     }
 }

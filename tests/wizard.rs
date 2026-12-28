@@ -5,7 +5,7 @@ use grimdawnresistor::wizard::{Focus, Questions, Source, Style, Survive};
 
 #[test]
 fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
-    assert_eq!(WIZARD_FIELDS.len(), 11);
+    assert_eq!(WIZARD_FIELDS.len(), 12);
     let answers = Questions::default().answers().unwrap();
     assert!(answers.masteries.is_empty());
     assert_eq!(answers.source, Source::Melee);
@@ -50,6 +50,7 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         second_survive: "leech".to_string(),
         style: "many".to_string(),
         focus: "single".to_string(),
+        content: "Hard".to_string(),
         keep: " Werewolf ,, blood of dreeg".to_string(),
         planned: false,
     };
@@ -65,6 +66,11 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
     assert_eq!(answers.second_survive, None);
     assert_eq!(answers.style, Style::Many);
     assert_eq!(answers.focus, Focus::Single);
+    assert_eq!(answers.content, grimdawnresistor::wizard::Content::Hard);
+    assert_eq!(
+        Questions::default().answers().unwrap().content,
+        grimdawnresistor::wizard::Content::Farming
+    );
 }
 
 #[test]

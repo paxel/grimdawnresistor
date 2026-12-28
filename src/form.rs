@@ -123,7 +123,7 @@ fn number<T: std::str::FromStr>(what: &str, text: &str) -> Result<T> {
 }
 
 /// The questions of the build wizard, in the order they are asked.
-pub const WIZARD_FIELDS: [Field; 11] = [
+pub const WIZARD_FIELDS: [Field; 12] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
@@ -183,6 +183,12 @@ pub const WIZARD_FIELDS: [Field; 11] = [
         label: "Area or single target",
         hint: "what the build is to kill first",
         kind: Kind::Choice(wizard::FOCUS),
+    },
+    Field {
+        id: FieldId::BuildContent,
+        label: "Content",
+        hint: "farming, or hard content where staying alive counts more",
+        kind: Kind::Choice(wizard::CONTENT),
     },
     Field {
         id: FieldId::BuildKeep,
@@ -329,6 +335,7 @@ pub enum FieldId {
     BuildSecondSurvive,
     BuildStyle,
     BuildFocus,
+    BuildContent,
     BuildKeep,
 }
 
@@ -555,6 +562,7 @@ impl Form {
             FieldId::BuildSecondSurvive => &self.build.second_survive,
             FieldId::BuildStyle => &self.build.style,
             FieldId::BuildFocus => &self.build.focus,
+            FieldId::BuildContent => &self.build.content,
             FieldId::BuildKeep => &self.build.keep,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
@@ -590,6 +598,7 @@ impl Form {
             FieldId::BuildSecondSurvive => &mut self.build.second_survive,
             FieldId::BuildStyle => &mut self.build.style,
             FieldId::BuildFocus => &mut self.build.focus,
+            FieldId::BuildContent => &mut self.build.content,
             FieldId::BuildKeep => &mut self.build.keep,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
