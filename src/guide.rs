@@ -487,7 +487,13 @@ fn star_reasons(sky: &Sky, own: &Taken, before: &Taken, wanted: &Taken, step: &D
             parts.total() / out.len().max(1) as f32
         );
         let name = &constellation.name;
+        // Stars the plan ends with go only to come back: the held ones
+        // stood in each other's way.
+        let back = out.iter().all(|star| wanted[c][*star]);
         lines.push(note(match own[c].contains(&true) {
+            true if back => format!(
+                "    why {name} goes: the stars held now stand in the way of the ones the plan ends with, so it starts over; {name} comes back later."
+            ),
             true => format!("    why {name} goes: the plan does not end with it. {numbers}"),
             false => format!(
                 "    why {name} goes: it was taken for its affinity ({}), and the stars that stay hold without it now. {numbers}",

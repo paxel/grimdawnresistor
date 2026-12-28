@@ -536,31 +536,38 @@ impl<'a> Sky<'a> {
             return steps;
         }
         let have = have.max(Self::held(start)).min(self.points);
-        // All the character holds comes out, a constellation at a time
-        // and one first that the others hold without.
-        let mut now = start.clone();
-        let mut take_out = Vec::new();
-        while Self::held(&now) > 0 {
-            let held = |c: &usize| now[*c].contains(&true);
-            let free = |c: &usize| {
-                let mut without = now.clone();
-                without[*c].fill(false);
-                self.valid(&without)
-            };
-            let all = 0..now.len();
-            let Some(c) = all.clone().filter(held).find(free).or(all.clone().find(held)) else {
-                break;
-            };
-            for star in (0..now[c].len()).rev() {
-                if now[c][star] {
-                    take_out.push(StarRef {
-                        constellation: c,
-                        star,
-                    });
-                }
+        let later = |fresh: Vec<DevotionStep>| fresh.into_iter().filter(move |step| step.point > have);
+        // Where the way from no star stands with the points of now.
+        let early: Vec<DevotionStep> = fresh.iter().filter(|step| step.point <= have).cloned().collect();
+        let base = Self::after(&empty, &early);
+        // The stars both have stay, when the game lets the others go and
+        // come one at a time.
+        let keep = |c: usize, star: usize| base[c][star];
+        let (take_out, left, held) = self.clear(start, &keep);
+        let mut now = left;
+        let mut put_in: Vec<StarRef> = Vec::new();
+        let mut holds = held;
+        for star in early.iter().flat_map(|step| step.put_in.iter().copied()) {
+            if base[star.constellation][star.star] && !now[star.constellation][star.star] {
+                now[star.constellation][star.star] = true;
+                holds &= self.valid(&now);
+                put_in.push(star);
             }
-            now[c].fill(false);
         }
+        if holds && now == base {
+            let mut moved = Vec::new();
+            if !take_out.is_empty() || !put_in.is_empty() {
+                moved.push(DevotionStep {
+                    point: have,
+                    take_out,
+                    put_in,
+                });
+            }
+            moved.extend(later(fresh));
+            return moved;
+        }
+        // If not, all the character holds comes out.
+        let (take_out, _, _) = self.clear(start, &|_, _| false);
         // Then the way from no star, as far as the points go now, star
         // by star as it was found: each one holds when it comes.
         let mut moved = Vec::new();
@@ -581,8 +588,46 @@ impl<'a> Sky<'a> {
             step.put_in.extend(early.put_in.iter().copied());
         }
         moved.push(step);
-        moved.extend(fresh.into_iter().filter(|step| step.point > have));
+        moved.extend(later(fresh));
         moved
+    }
+
+    /// Takes out the stars `keep` does not name, a constellation at a
+    /// time and one first that the others hold without. Gives the stars
+    /// taken, what is left, and whether the stars held after each one.
+    fn clear(&self, start: &Taken, keep: &dyn Fn(usize, usize) -> bool) -> (Vec<StarRef>, Taken, bool) {
+        let mut now = start.clone();
+        let mut out = Vec::new();
+        let mut held = true;
+        loop {
+            let without = |now: &Taken, c: usize| {
+                let mut next = now.clone();
+                for star in 0..next[c].len() {
+                    next[c][star] &= keep(c, star);
+                }
+                next
+            };
+            let goes: Vec<usize> = (0..now.len()).filter(|c| without(&now, *c) != now).collect();
+            let Some(c) = goes
+                .iter()
+                .copied()
+                .find(|c| self.valid(&without(&now, *c)))
+                .or(goes.first().copied())
+            else {
+                return (out, now, held);
+            };
+            let next = without(&now, c);
+            for star in (0..now[c].len()).rev() {
+                if now[c][star] && !next[c][star] {
+                    out.push(StarRef {
+                        constellation: c,
+                        star,
+                    });
+                }
+            }
+            held &= self.valid(&next);
+            now = next;
+        }
     }
 
     /// The stars held after these steps.
