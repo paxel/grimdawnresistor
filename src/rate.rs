@@ -636,24 +636,29 @@ impl Weighting {
         node.weapons.iter().any(|flag| held.contains(flag))
     }
 
-    /// What an attack of these values is worth when it is pressed: its
-    /// flat damage and its share of the weapon's damage, by how well it
-    /// fits the damage source, the area and the buttons the answers want.
-    fn attack(&self, node: &SkillNode, stats: &Stats, weapon: f32) -> f32 {
-        let flat = self.flat(stats);
-        let swings = weapon > 0.0;
+    /// How well an attack fits the damage source of the build: one that
+    /// swings the weapon, or one that does not.
+    fn fit(&self, swings: bool) -> f32 {
         let wanted = |source: Source| match source {
             Source::Melee | Source::Ranged => swings,
             Source::Spells => !swings,
             Source::Pets => false,
         };
-        let fit = if wanted(self.answers.source) {
+        if wanted(self.answers.source) {
             1.0
         } else if self.answers.second_source.is_some_and(wanted) {
             SECOND
         } else {
             OFF_SOURCE
-        };
+        }
+    }
+
+    /// What an attack of these values is worth when it is pressed: its
+    /// flat damage and its share of the weapon's damage, by how well it
+    /// fits the damage source, the area and the buttons the answers want.
+    fn attack(&self, node: &SkillNode, stats: &Stats, weapon: f32) -> f32 {
+        let flat = self.flat(stats);
+        let fit = self.fit(weapon > 0.0);
         let reach = match (self.answers.focus, node.radius > 0.0) {
             (Focus::Area, true) => 1.0 + node.radius.min(8.0) / 8.0,
             (Focus::Single, false) => 1.25,
@@ -821,8 +826,14 @@ impl Weighting {
                         rest.add(field, amount);
                     }
                 }
-                parts.bonus = self.damage(&rest);
-                parts.alive = self.alive(stats);
+                // The character has it while the attack is used: it counts
+                // by how the attack fits the build.
+                let used = base.map_or(1.0, |base| {
+                    let top = (base.max_level as usize).min(base.weapon_damage.len().max(1)) - 1;
+                    self.fit(base.weapon_damage.get(top).copied().unwrap_or(0.0) > 0.0)
+                });
+                parts.bonus = used * self.damage(&rest);
+                parts.alive = used * self.alive(stats);
             }
             SkillKind::Modifier | SkillKind::Transmuter => {
                 let pressed = self.attack(node, stats, weapon);

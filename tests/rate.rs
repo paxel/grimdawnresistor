@@ -529,3 +529,28 @@ fn a_pet_grows_by_what_its_own_scaling_gives_it() {
         - master.stats(&stats(&[("pet:characterLifeModifier", 20.0)]));
     assert!(all > one);
 }
+
+#[test]
+fn what_a_modifier_gives_through_an_attack_counts_by_how_the_attack_fits() {
+    let gift: &[&[(&str, f32)]] = &[&[
+        ("characterDefensiveAbility", 100.0),
+        ("characterAttackSpeedModifier", 10.0),
+    ]];
+    let modifier = node(SkillKind::Modifier, gift);
+    let mut swing = node(SkillKind::Attack, &[&[("offensivePhysicalMin", 50.0)]]);
+    swing.weapon_damage = vec![120.0];
+    let spell = node(SkillKind::Attack, &[&[("offensivePhysicalMin", 50.0)]]);
+    // A build of spells never swings: what hangs on the weapon attack is
+    // worth less to it than the same on a spell.
+    let caster = weighting(|q| q.source = "spells".to_string());
+    let on_swing = caster.parts_on(&modifier, Some(&swing), 1);
+    let on_spell = caster.parts_on(&modifier, Some(&spell), 1);
+    assert!(on_spell.alive > 0.0);
+    assert!(on_swing.alive < on_spell.alive);
+    // For a build of weapons it is the other way round.
+    let fighter = weighting(|_| {});
+    assert!(
+        fighter.parts_on(&modifier, Some(&swing), 1).total()
+            > fighter.parts_on(&modifier, Some(&spell), 1).total()
+    );
+}
