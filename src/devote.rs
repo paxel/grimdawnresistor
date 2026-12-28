@@ -235,16 +235,8 @@ impl<'a> Sky<'a> {
     /// hold each other at the end can still be out of reach: the helpers
     /// on the way need points too.
     fn reaches(&self, wanted: &Taken) -> bool {
-        let mut now = self.empty();
-        for step in self.plan(&now.clone(), wanted, 0) {
-            for star in step.take_out {
-                now[star.constellation][star.star] = false;
-            }
-            for star in step.put_in {
-                now[star.constellation][star.star] = true;
-            }
-        }
-        now == *wanted
+        let empty = self.empty();
+        Self::after(&empty, &self.walk(&empty, wanted, 0)) == *wanted
     }
 
     fn whole(&self, set: &[usize]) -> Taken {
@@ -531,6 +523,73 @@ impl<'a> Sky<'a> {
     /// one for every point after that. A point whose star lets helpers go
     /// gets a second step that takes them out and spends their points.
     pub fn plan(&self, start: &Taken, wanted: &Taken, have: u32) -> Vec<DevotionStep> {
+        let steps = self.walk(start, wanted, have);
+        if Self::after(start, &steps) == *wanted {
+            return steps;
+        }
+        // The stars the character holds can stand in the way: the points
+        // run out before the helpers can go. Then the first step moves the
+        // character onto the way from no star, which gets there.
+        let empty = self.empty();
+        let fresh = self.walk(&empty, wanted, 0);
+        if Self::after(&empty, &fresh) != *wanted {
+            return steps;
+        }
+        let have = have.max(Self::held(start)).min(self.points);
+        let early: Vec<DevotionStep> = fresh.iter().filter(|step| step.point <= have).cloned().collect();
+        let base = Self::after(&empty, &early);
+        let mut take_out = Vec::new();
+        for c in 0..start.len() {
+            for star in (0..start[c].len()).rev() {
+                if start[c][star] && !base[c][star] {
+                    take_out.push(StarRef {
+                        constellation: c,
+                        star,
+                    });
+                }
+            }
+        }
+        // In the order the way from no star takes them, so that each
+        // hangs on one that is there.
+        let put_in: Vec<StarRef> = early
+            .iter()
+            .flat_map(|step| step.put_in.iter().copied())
+            .filter(|star| base[star.constellation][star.star] && !start[star.constellation][star.star])
+            .fold(Vec::new(), |mut all: Vec<StarRef>, star| {
+                if !all.contains(&star) {
+                    all.push(star);
+                }
+                all
+            });
+        let mut moved = Vec::new();
+        if !take_out.is_empty() || !put_in.is_empty() {
+            moved.push(DevotionStep {
+                point: have,
+                take_out,
+                put_in,
+            });
+        }
+        moved.extend(fresh.into_iter().filter(|step| step.point > have));
+        moved
+    }
+
+    /// The stars held after these steps.
+    fn after(start: &Taken, steps: &[DevotionStep]) -> Taken {
+        let mut now = start.clone();
+        for step in steps {
+            for star in &step.take_out {
+                now[star.constellation][star.star] = false;
+            }
+            for star in &step.put_in {
+                now[star.constellation][star.star] = true;
+            }
+        }
+        now
+    }
+
+    /// The steps the rules of thumb find; they can end short of the
+    /// wanted stars.
+    fn walk(&self, start: &Taken, wanted: &Taken, have: u32) -> Vec<DevotionStep> {
         let mut now = start.clone();
         let mut steps = Vec::new();
         let mut helper = None;

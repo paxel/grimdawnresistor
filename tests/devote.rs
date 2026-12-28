@@ -191,3 +191,43 @@ fn the_trigger_of_a_power_is_read_from_its_controller() {
     assert_eq!(of("@selfat25%health"), Trigger::LowHealth);
     assert_eq!(of("@selfonlowhealth"), Trigger::LowHealth);
 }
+
+#[test]
+fn the_plan_ends_at_the_wanted_stars_wherever_the_character_stands() {
+    let all = sky();
+    let sky = Sky::new(&all, &weights(), 9);
+    let wanted = sky.target();
+    // Every way of holding stars the rules allow: each constellation
+    // filled from its first star up to some star.
+    let mut starts = vec![sky.empty()];
+    for (c, constellation) in all.iter().enumerate() {
+        let mut more = Vec::new();
+        for start in &starts {
+            for count in 1..=constellation.stars.len() {
+                let mut next = start.clone();
+                next[c][..count].fill(true);
+                more.push(next);
+            }
+        }
+        starts.extend(more);
+    }
+    let mut checked = 0;
+    for start in starts.iter().filter(|start| sky.valid(start)) {
+        let mut now = start.clone();
+        for step in sky.plan(start, &wanted, Sky::held(start)) {
+            for star in &step.take_out {
+                assert!(now[star.constellation][star.star]);
+                now[star.constellation][star.star] = false;
+            }
+            for star in &step.put_in {
+                assert!(!now[star.constellation][star.star]);
+                now[star.constellation][star.star] = true;
+            }
+            assert!(sky.valid(&now), "{:?}", names(&sky, start));
+            assert!(Sky::held(&now) <= step.point, "{:?}", names(&sky, start));
+        }
+        assert_eq!(now, wanted, "from {:?}", names(&sky, start));
+        checked += 1;
+    }
+    assert!(checked > 50, "{checked}");
+}
