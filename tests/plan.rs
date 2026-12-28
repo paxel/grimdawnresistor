@@ -685,3 +685,49 @@ fn late_skills_share_the_way_up_the_bar() {
     let small = build.target(&Allocation::empty(&masteries), 40);
     assert_eq!(small.skills[0], vec![0, 0]);
 }
+
+#[test]
+fn a_skill_with_its_modifier_takes_the_job_from_the_skill_that_came_first() {
+    let bare = |name: &str, skills: Vec<SkillNode>| Mastery {
+        bar: vec![Stats::default(); 50],
+        ..mastery(name, skills)
+    };
+    // Two attacks that wait between two uses: both would be the second
+    // attack, and the build presses one.
+    let attack = |name: &str, tier: u32| {
+        let mut node = skill(name, SkillKind::Attack, tier, 1, "offensivePhysicalMin", 10.0);
+        node.cooldown = 3.0;
+        node
+    };
+    let hangs = |name: &str, base: usize, tier: u32, levels: u32, each: f32| {
+        let mut node = skill(
+            name,
+            SkillKind::Modifier,
+            tier,
+            levels,
+            "characterOffensiveAbility",
+            each,
+        );
+        node.parent = Some(base);
+        node
+    };
+    let one = bare(
+        "One",
+        vec![
+            attack("Early", 1),
+            hangs("Early More", 0, 1, 1, 100.0),
+            attack("Late", 1),
+            hangs("Late More", 2, 9, 12, 100.0),
+        ],
+    );
+    let masteries = vec![&one];
+    let answers = Questions::default().answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&answers), &answers);
+    // The early attack and its modifier are the best first steps and hold
+    // the job; the late one with twelve times the modifier is worth more.
+    let target = build.target(&Allocation::empty(&masteries), 70);
+    assert_eq!(target.skills[0], vec![0, 0, 1, 12]);
+    // Without the points for the way up, the early one stays.
+    let small = build.target(&Allocation::empty(&masteries), 30);
+    assert_eq!(small.skills[0], vec![1, 1, 0, 0]);
+}

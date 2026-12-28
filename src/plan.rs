@@ -643,6 +643,13 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// A plan without the tries of [`Self::target`]: enough to sort many
+    /// pairs of masteries.
+    fn rough(&self, start: &Allocation, points: u32) -> Allocation {
+        let filled = self.floor(start, points);
+        self.settle(&filled, points - (filled.spent() - start.spent()))
+    }
+
     /// Where `points` points serve the build best: the steps that bring
     /// most per point, then every move of points from one skill to another
     /// that makes the build worth more. The moves undo what the first part
@@ -651,48 +658,93 @@ impl<'a> Build<'a> {
         // What the player wants kept comes first and is not moved again.
         let filled = self.floor(start, points);
         let points = points - (filled.spent() - start.spent());
-        let mut best = self.settle(&filled, points);
+        let first = self.settle(&filled, points);
+        let mut best = self.greedy(&filled, points);
         // The skills late in a mastery share the way up its bar, and no
-        // single one of them pays for it: the plan is made again from
-        // each higher level of a bar that opens skills, and the one
-        // worth most stays.
-        let mut bars = filled.bars.clone();
+        // single one of them pays for it. And a job is held by the skill
+        // that came first, though another one with its modifiers may be
+        // worth more. So the plan is made again from each higher level of
+        // a bar that opens skills, and with each skill that has a job
+        // holding it; the plan worth most stays, until none is better. The
+        // tries are weighed by their first part alone, the moves come at
+        // the end.
+        let budget = filled.spent() + points;
+        let mut floor = filled.clone();
         loop {
-            let mut better: Option<(f32, Allocation, Vec<u32>)> = None;
+            // Each try: where it starts from, and the plan it starts with.
+            let mut tries: Vec<(Allocation, Allocation)> = Vec::new();
             for (m, mastery) in self.masteries.iter().enumerate() {
                 for level in crate::tree::TIER_LEVELS {
-                    if level <= best.bars[m] || level > mastery.max_level {
-                        continue;
+                    if level > best.bars[m] && level <= mastery.max_level {
+                        let mut seed = floor.clone();
+                        seed.bars[m] = level;
+                        tries.push((seed.clone(), seed));
                     }
-                    let mut seed = filled.clone();
-                    seed.bars.clone_from(&bars);
-                    seed.bars[m] = level;
-                    let cost = seed.spent() - filled.spent();
-                    if cost > points {
-                        continue;
-                    }
-                    let next = self.settle(&seed, points - cost);
-                    let worth = self.worth(&next);
-                    if worth > self.worth(&best) + 0.01
-                        && better.as_ref().is_none_or(|(most, ..)| worth > *most)
+                }
+                for s in 0..mastery.skills.len() {
+                    // Only a skill the plan had no room for: one it could
+                    // have taken was weighed already.
+                    if self.jobs[m][s].is_empty()
+                        || best.skills[m][s] > 0
+                        || self.allowed(&self.with(&best, m, s, 1))
                     {
-                        better = Some((worth, next, seed.bars));
+                        continue;
                     }
+                    // The skills that hold its jobs give way, with what
+                    // hangs on them; only their points are planned anew.
+                    let (mut seed, mut plan) = (floor.clone(), best.clone());
+                    for (other, skills) in self.jobs.iter().enumerate() {
+                        for (skill, jobs) in skills.iter().enumerate() {
+                            if !jobs.iter().any(|job| self.jobs[m][s].contains(job)) {
+                                continue;
+                            }
+                            seed.skills[other][skill] = filled.skills[other][skill];
+                            plan.skills[other][skill] = filled.skills[other][skill];
+                            for hangs in 0..skills.len() {
+                                if self.base[other][hangs] == Some(skill) && plan.skills[other][skill] == 0 {
+                                    plan.skills[other][hangs] = 0;
+                                }
+                            }
+                        }
+                    }
+                    tries.push((self.with(&seed, m, s, 1), self.with(&plan, m, s, 1)));
+                }
+            }
+            let mut better: Option<(f32, Allocation, Allocation)> = None;
+            for (seed, plan) in tries {
+                if plan.spent() > budget || !self.allowed(&plan) || !self.allowed(&seed) {
+                    continue;
+                }
+                let next = self.greedy(&plan, budget - plan.spent());
+                let worth = self.worth(&next);
+                if worth > self.worth(&best) + 0.01 && better.as_ref().is_none_or(|(most, ..)| worth > *most)
+                {
+                    better = Some((worth, next, seed));
                 }
             }
             match better {
-                Some((_, next, raised)) => {
+                Some((_, next, seed)) => {
                     best = next;
-                    bars = raised;
+                    floor = seed;
                 }
-                None => return best,
+                None => break,
             }
+        }
+        let last = self.moves(&floor, best);
+        match self.worth(&last) > self.worth(&first) {
+            true => last,
+            false => first,
         }
     }
 
     /// The steps that bring most per point from `start`, then the moves.
     fn settle(&self, start: &Allocation, points: u32) -> Allocation {
-        let mut now = self.greedy(start, points);
+        self.moves(start, self.greedy(start, points))
+    }
+
+    /// Every move of points from one skill to another that makes the plan
+    /// worth more; what `start` holds stays.
+    fn moves(&self, start: &Allocation, mut now: Allocation) -> Allocation {
         loop {
             let worth = self.worth(&now);
             let mut best: Option<(f32, Allocation)> = None;
@@ -1130,23 +1182,45 @@ pub fn choose<'a>(
             best = Some((total, ordered));
         }
     };
+    let mut pairs: Vec<Vec<&'a Mastery>> = Vec::new();
     match chosen.len() {
         0 => {
             for (n, first) in open.iter().enumerate() {
                 for second in &open[n + 1..] {
-                    offer(vec![first, second]);
+                    pairs.push(vec![first, second]);
                 }
             }
         }
         1 => {
             for second in &open {
-                offer(vec![chosen[0], second]);
+                pairs.push(vec![chosen[0], second]);
             }
         }
-        _ => offer(chosen.clone()),
+        _ => pairs.push(chosen.clone()),
+    }
+    // Among many pairs a rough plan sorts first: the full one, with all
+    // its tries, is made for the few that lead.
+    if pairs.len() > FULL_PLANS {
+        let mut rough: Vec<((usize, f32), Vec<&'a Mastery>)> = pairs
+            .into_iter()
+            .map(|masteries| {
+                let build = Build::new(masteries.clone(), weights, answers);
+                let plan = build.rough(&Allocation::empty(&masteries), points);
+                ((build.kept().len(), build.worth(&plan)), masteries)
+            })
+            .collect();
+        rough.sort_by(|(a, _), (b, _)| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        rough.truncate(FULL_PLANS);
+        pairs = rough.into_iter().map(|(_, masteries)| masteries).collect();
+    }
+    for masteries in pairs {
+        offer(masteries);
     }
     Ok(best.map_or(chosen, |(_, masteries)| masteries))
 }
+
+/// The pairs of masteries the full plan is made for when many can be taken.
+const FULL_PLANS: usize = 3;
 
 /// The skill points a character has got by `level`.
 pub fn points_by(level: u32, points: &[u32]) -> u32 {
