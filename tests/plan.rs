@@ -648,3 +648,40 @@ fn a_build_has_one_skill_for_a_job_and_one_form() {
     let pressed = [2, 3, 4].iter().filter(|at| target.skills[0][**at] > 0).count();
     assert_eq!(pressed, 1);
 }
+
+#[test]
+fn late_skills_share_the_way_up_the_bar() {
+    // A bar that gives nothing, so that only the skills count.
+    let bare = |name: &str, skills: Vec<SkillNode>| Mastery {
+        bar: vec![Stats::default(); 50],
+        ..mastery(name, skills)
+    };
+    let field = "offensivePhysicalModifier";
+    let deep = bare(
+        "Deep",
+        vec![
+            skill("Late One", SkillKind::Passive, 9, 5, field, 40.0),
+            skill("Late Two", SkillKind::Passive, 9, 5, field, 40.0),
+        ],
+    );
+    let wide = bare(
+        "Wide",
+        vec![
+            skill("Early One", SkillKind::Passive, 1, 16, field, 4.0),
+            skill("Early Two", SkillKind::Passive, 1, 16, field, 4.0),
+            skill("Early Three", SkillKind::Passive, 1, 16, field, 4.0),
+            skill("Early Four", SkillKind::Passive, 1, 16, field, 4.0),
+        ],
+    );
+    let masteries = vec![&deep, &wide];
+    let answers = Questions::default().answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&answers), &answers);
+    // One late skill alone does not pay for 50 points of bar against the
+    // early ones; both together do.
+    let target = build.target(&Allocation::empty(&masteries), 60);
+    assert_eq!(target.bars[0], 50);
+    assert_eq!(target.skills[0], vec![5, 5]);
+    // With too few points for both, the early skills stay the better plan.
+    let small = build.target(&Allocation::empty(&masteries), 40);
+    assert_eq!(small.skills[0], vec![0, 0]);
+}

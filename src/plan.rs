@@ -651,7 +651,47 @@ impl<'a> Build<'a> {
         // What the player wants kept comes first and is not moved again.
         let filled = self.floor(start, points);
         let points = points - (filled.spent() - start.spent());
-        let start = &filled;
+        let mut best = self.settle(&filled, points);
+        // The skills late in a mastery share the way up its bar, and no
+        // single one of them pays for it: the plan is made again from
+        // each higher level of a bar that opens skills, and the one
+        // worth most stays.
+        let mut bars = filled.bars.clone();
+        loop {
+            let mut better: Option<(f32, Allocation, Vec<u32>)> = None;
+            for (m, mastery) in self.masteries.iter().enumerate() {
+                for level in crate::tree::TIER_LEVELS {
+                    if level <= best.bars[m] || level > mastery.max_level {
+                        continue;
+                    }
+                    let mut seed = filled.clone();
+                    seed.bars.clone_from(&bars);
+                    seed.bars[m] = level;
+                    let cost = seed.spent() - filled.spent();
+                    if cost > points {
+                        continue;
+                    }
+                    let next = self.settle(&seed, points - cost);
+                    let worth = self.worth(&next);
+                    if worth > self.worth(&best) + 0.01
+                        && better.as_ref().is_none_or(|(most, ..)| worth > *most)
+                    {
+                        better = Some((worth, next, seed.bars));
+                    }
+                }
+            }
+            match better {
+                Some((_, next, raised)) => {
+                    best = next;
+                    bars = raised;
+                }
+                None => return best,
+            }
+        }
+    }
+
+    /// The steps that bring most per point from `start`, then the moves.
+    fn settle(&self, start: &Allocation, points: u32) -> Allocation {
         let mut now = self.greedy(start, points);
         loop {
             let worth = self.worth(&now);
