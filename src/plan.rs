@@ -478,6 +478,11 @@ impl<'a> Build<'a> {
         odds
     }
 
+    /// The attribute the point of a level goes to; `None` for level 1.
+    pub fn attribute(&self, level: u32) -> Option<Attribute> {
+        self.attributes.get((level as usize).checked_sub(2)?).copied()
+    }
+
     /// The name of a place.
     pub fn name(&self, place: Place) -> &str {
         let mastery = self.masteries[place.mastery];

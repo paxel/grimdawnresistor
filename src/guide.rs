@@ -119,6 +119,9 @@ pub struct Standing {
     pub skills: Vec<(String, u32)>,
     /// The gear the plan counts: what the character wears.
     pub gear: crate::gear::Gear,
+    /// The gear from a later level on, when an item the player named
+    /// can be worn: the level, the gear then, the names that come in.
+    pub later: Vec<(u32, crate::gear::Gear, Vec<String>)>,
 }
 
 impl Default for Standing {
@@ -129,6 +132,7 @@ impl Default for Standing {
             devotion_points: 0,
             skills: Vec::new(),
             gear: crate::gear::Gear::default(),
+            later: Vec::new(),
         }
     }
 }
@@ -148,7 +152,14 @@ impl Standing {
         if let Some(weapons) = outfit.weapons() {
             answers.weapons = weapons;
         }
-        self.gear = game.gear_at(&outfit, u32::MAX)?;
+        // A named item counts from the level it can be worn.
+        let level = self.level.clamp(1, MAX_LEVEL);
+        self.gear = game.gear_at(&outfit, level)?;
+        self.later.clear();
+        for turn in outfit.turns(level) {
+            let names = outfit.arriving(turn).into_iter().map(str::to_string).collect();
+            self.later.push((turn, game.gear_at(&outfit, turn)?, names));
+        }
         Ok(())
     }
 
@@ -168,6 +179,7 @@ impl Standing {
                 .map(|skill| (crate::arz::normalize(&skill.record), skill.level))
                 .collect(),
             gear: crate::gear::Gear::default(),
+            later: Vec::new(),
         })
     }
 }
@@ -652,7 +664,9 @@ pub fn skill_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<Str
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
-    let weights = Weighting::of(answers).with(&standing.gear);
+    // The gear the build ends with decides the masteries and the stars.
+    let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
+    let weights = Weighting::of(answers).with(last);
     let mut guide = Guide::default();
 
     // The masteries: the ones the character has, then the ones named,
@@ -696,9 +710,41 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     if let Some(gear) = standing.gear.text() {
         guide.push(LineKind::Note, gear);
     }
+    for (from, gear, names) in &standing.later {
+        guide.push(
+            LineKind::Note,
+            format!(
+                "From level {from} with {}: {}",
+                names.join(", "),
+                gear.text().unwrap_or_default()
+            ),
+        );
+    }
 
     // The skills.
-    let build = Build::new(masteries.clone(), &weights, answers);
+    let level = standing.level.clamp(1, MAX_LEVEL);
+    // A build for every stretch of levels with gear of its own: what is
+    // worn now, then every named item from the level it can be worn.
+    let mut stretches: Vec<(u32, Build)> = vec![(
+        level,
+        Build::new(
+            masteries.clone(),
+            &Weighting::of(answers).with(&standing.gear),
+            answers,
+        ),
+    )];
+    for (from, gear, _) in &standing.later {
+        if *from > level && *from <= MAX_LEVEL {
+            stretches.push((
+                *from,
+                Build::new(masteries.clone(), &Weighting::of(answers).with(gear), answers),
+            ));
+        }
+    }
+    let build: &Build = match stretches.last() {
+        Some((_, build)) => build,
+        None => return Err(Error::Input("the plan has no level to start at".to_string())),
+    };
     for name in &answers.keep {
         let known = |node: &crate::tree::SkillNode| node.name.eq_ignore_ascii_case(name);
         if !masteries.iter().any(|mastery| mastery.skills.iter().any(known)) {
@@ -721,21 +767,59 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             start.skills[m][s] = has(&node.record).unwrap_or(0).min(node.max_level);
         }
     }
-    let level = standing.level.clamp(1, MAX_LEVEL);
-    let to_come = all_points - points_by(level, &tables.skill_points);
     // A character's points stay where they are, unless the build is worth
-    // clearly more with them elsewhere.
-    let kept = build.target(&start, standing.skill_points + to_come);
-    let free = build.target(&Allocation::empty(&masteries), kept.spent());
-    let moves = start.spent() > 0 && build.worth(&free) > MOVE_EDGE * build.worth(&kept);
-    let target = if moves { free } else { kept };
-    let steps = build.steps(
-        &start,
-        &target,
-        level,
-        standing.skill_points,
-        &tables.skill_points,
-    );
+    // clearly more with them elsewhere. Every stretch is planned with the
+    // gear it has, from where the one before ends.
+    let gained = |from: u32, until: u32| {
+        points_by(until, &tables.skill_points) - points_by(from, &tables.skill_points)
+    };
+    let mut steps: Vec<crate::plan::LevelStep> = Vec::new();
+    // Per stretch: its first level, where it wants to end, where it ends.
+    let mut plans: Vec<(u32, Allocation, Allocation)> = Vec::new();
+    let mut moves = false;
+    let mut from_here = start.clone();
+    let mut unspent = standing.skill_points;
+    for (n, (from, stretch)) in stretches.iter().enumerate() {
+        let until = stretches.get(n + 1).map_or(MAX_LEVEL, |(next, _)| next - 1);
+        let to_come = gained(*from, until);
+        let kept = stretch.target(&from_here, unspent + to_come);
+        let free = stretch.target(&Allocation::empty(&masteries), kept.spent());
+        let moved = from_here.spent() > 0 && stretch.worth(&free) > MOVE_EDGE * stretch.worth(&kept);
+        moves |= moved && n == 0;
+        let wanted = if moved { free } else { kept };
+        let mut part = stretch.steps(&from_here, &wanted, *from, unspent, &tables.skill_points);
+        part.retain(|step| step.level <= until);
+        // The first level of a later stretch is a level like any other.
+        if n > 0 {
+            match part.first_mut() {
+                Some(step) if step.level == *from => step.attribute = stretch.attribute(*from),
+                _ => part.insert(
+                    0,
+                    crate::plan::LevelStep {
+                        level: *from,
+                        take_out: Vec::new(),
+                        spend: Vec::new(),
+                        attribute: stretch.attribute(*from),
+                    },
+                ),
+            }
+        }
+        let mut reached = from_here.clone();
+        for step in &part {
+            for change in step.take_out.iter().chain(&step.spend) {
+                set(&mut reached, change.place, change.total);
+            }
+        }
+        let had = from_here.spent() + unspent + to_come;
+        unspent = had.saturating_sub(reached.spent()) + gained(until, (until + 1).min(MAX_LEVEL));
+        steps.extend(part);
+        plans.push((*from, wanted, reached.clone()));
+        from_here = reached;
+    }
+    let target = match plans.last() {
+        Some((_, wanted, _)) => wanted.clone(),
+        None => start.clone(),
+    };
 
     guide.push(
         LineKind::Title,
@@ -786,13 +870,6 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
 
     // Both plans along the levels, for the skill each power is bound to.
     let mut now = start.clone();
-    // Where the steps end: the target, but for points that cannot move.
-    let mut ends = start.clone();
-    for step in &steps {
-        for change in step.take_out.iter().chain(&step.spend) {
-            set(&mut ends, change.place, change.total);
-        }
-    }
     let own = taken.clone();
     let mut bound: Vec<(StarRef, Option<Place>)> = Vec::new();
     let mut level_lines: Vec<Line> = Vec::new();
@@ -800,9 +877,27 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     let mut next_point = 0;
     for reached in level..=MAX_LEVEL {
         let step = steps.iter().find(|step| step.level == reached);
-        let reasons = step.map_or(Vec::new(), |step| {
-            skill_reasons(&build, &now, &target, &ends, step)
-        });
+        // The reasons of a step come from the stretch it belongs to.
+        let stretch = plans
+            .iter()
+            .rposition(|(from, _, _)| *from <= reached)
+            .unwrap_or(0);
+        let reasons = match (step, plans.get(stretch), stretches.get(stretch)) {
+            (Some(step), Some((_, wanted, ends)), Some((_, stretch))) => {
+                skill_reasons(stretch, &now, wanted, ends, step)
+            }
+            _ => Vec::new(),
+        };
+        // A named item that can be worn from here on is a turning point.
+        if let Some((_, _, names)) = standing.later.iter().find(|(from, _, _)| *from == reached) {
+            level_lines.push(Line {
+                kind: LineKind::Turn,
+                text: format!(
+                    "From level {reached}: wear {}; the plan goes on with what it converts and adds.",
+                    names.join(", ")
+                ),
+            });
+        }
         if let Some(step) = step {
             for out in &step.take_out {
                 set(&mut now, out.place, out.total);
@@ -823,7 +918,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             for star in &point.put_in {
                 taken[star.constellation][star.star] = true;
             }
-            let after = bindings(&build, &now, &sky, &taken);
+            let after = bindings(build, &now, &sky, &taken);
             let binds: Vec<String> = point
                 .put_in
                 .iter()
@@ -844,7 +939,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             next_point += 1;
         }
         // The powers whose skill changes with this level.
-        let after = bindings(&build, &now, &sky, &taken);
+        let after = bindings(build, &now, &sky, &taken);
         let moved: Vec<String> = after
             .iter()
             .filter(|(power, _)| !fresh.contains(power))
@@ -862,7 +957,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             .collect();
         bound = after;
         match step {
-            Some(step) => level_lines.push(level_line(&build, step, &moved)),
+            Some(step) => level_lines.push(level_line(build, step, &moved)),
             None if !moved.is_empty() => level_lines.push(Line {
                 kind: LineKind::Step,
                 text: format!("Level {reached}: {}", moved.join("; ")),

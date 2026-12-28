@@ -452,3 +452,68 @@ fn a_constellation_that_goes_says_why() {
         "{text}"
     );
 }
+
+#[test]
+fn a_named_item_counts_from_the_level_it_can_be_worn() {
+    use grimdawnresistor::damage::DamageType;
+    use grimdawnresistor::gear::Gear;
+    // A fire build that holds nothing yet; from level 30 a weapon turns
+    // the physical damage of the swing into fire.
+    let questions = Questions {
+        damage: "fire".to_string(),
+        ..Questions::default()
+    };
+    let mut carver = Gear::default();
+    carver.names.push("Carver".to_string());
+    carver.convert(DamageType::Physical, DamageType::Fire, 100.0);
+    let standing = Standing {
+        later: vec![(30, carver, vec!["Carver".to_string()])],
+        ..Standing::default()
+    };
+    let with = guide(&tables(), &questions.answers().unwrap(), &standing).unwrap();
+    let without = guide_of(&questions);
+    // The plan names the gear to come, and has a turning point for it.
+    assert_eq!(
+        lines(
+            &with,
+            "From level 30 with Carver: Gear counted (1 items): 100% of physical damage becomes fire"
+        )
+        .len(),
+        1
+    );
+    let turn = with
+        .lines
+        .iter()
+        .position(|line| line.text.starts_with("From level 30: wear Carver; "))
+        .unwrap();
+    assert_eq!(with.lines[turn].kind, LineKind::Turn);
+    assert!(
+        with.lines[turn + 1].text.starts_with("Level 30: "),
+        "{}",
+        with.lines[turn + 1].text
+    );
+    assert!(lines(&without, "From level ").is_empty());
+    // Every level has its line once, with its attribute, in both plans.
+    for plan in [&with, &without] {
+        let levels = lines(plan, "Level ");
+        for level in 2..=100 {
+            let own: Vec<&&str> = levels
+                .iter()
+                .filter(|line| line.starts_with(&format!("Level {level}: ")))
+                .collect();
+            assert_eq!(own.len(), 1, "level {level}");
+            assert!(own[0].contains(" +1"), "{}", own[0]);
+        }
+    }
+    // Before the weapon can be worn the plan starts as the one without
+    // it; it is made for the points of those levels alone.
+    let early = |plan: &Guide| -> Vec<String> {
+        lines(plan, "Level ")
+            .into_iter()
+            .take_while(|line| !line.starts_with("Level 30: "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(early(&with).len(), 28);
+    assert_eq!(early(&with)[..5], early(&without)[..5]);
+}

@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build wizard fills jobs with the skills a build presses, one skill each (main attack, second attack, debuff, heal, movement), has one form on at a time, and asks for a number of buttons instead of few or many ([gdr-1077](https://github.com/paxel/grimdawnresistor/issues/78)).
 - The build wizard plans with the gear the character wears: damage the gear converts counts as the type it becomes, and the levels it adds to skills are added before a skill is rated ([gdr-1078](https://github.com/paxel/grimdawnresistor/issues/79)).
 - The build wizard asks which items or sets a build is made around; they take the place of what is worn, and the menu lists what you own first ([gdr-1079](https://github.com/paxel/grimdawnresistor/issues/80)).
+- An item a build is made around counts from the level it can be worn; the plan says from which level on and goes on with it ([gdr-1080](https://github.com/paxel/grimdawnresistor/issues/81)).
 
 ---
 

@@ -323,6 +323,10 @@ weapons decide the weapons of the build; one weapon for one hand fills both hand
 with two. In the front ends the menu is searched by typing and lists what a character or the
 shared stash holds first, marked with `*`.
 
+A named item counts from the level it can be worn. Up to that level the plan is made with what
+the character wears; a line "From level 94: wear ..." marks where the plan goes on with the
+item, and what it converts and adds.
+
 Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
 that fires when the health is low counts most.
