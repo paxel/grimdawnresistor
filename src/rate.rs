@@ -26,7 +26,7 @@ const EMERGENCY: f32 = 2.0;
 /// The share of what a heal, an aura or a debuff is worth when it is full
 /// that its first point brings: the effect is there, more points only
 /// make it bigger.
-const PRESENCE: f32 = 0.5;
+const PRESENCE: f32 = 0.3;
 /// The share of the time such a skill is ready when it does not say.
 const READY: f32 = 0.5;
 /// What a point of an attribute gives: physique life and defensive
