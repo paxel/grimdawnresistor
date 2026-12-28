@@ -787,7 +787,23 @@ impl Weighting {
                 });
                 let more = self.percent(stats) + stats.get("offensiveCritDamageModifier");
                 parts.pressed = self.attack(node, stats, weapon) + full * more / 100.0;
-                parts.bonus = self.weakened(stats);
+                // What else it gives, the character has: speed, offensive
+                // ability, attributes, what the enemy loses.
+                let mut rest = Stats::default();
+                for (field, amount) in stats.iter() {
+                    let of_the_attack = field.starts_with("offensive")
+                        && ![
+                            "ResistanceReduction",
+                            "SlowDefensiveAbility",
+                            "TotalDamageReduction",
+                        ]
+                        .iter()
+                        .any(|kept| field.contains(kept));
+                    if !of_the_attack {
+                        rest.add(field, amount);
+                    }
+                }
+                parts.bonus = self.damage(&rest);
                 parts.alive = self.alive(stats);
             }
             SkillKind::Modifier | SkillKind::Transmuter => {

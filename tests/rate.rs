@@ -378,6 +378,9 @@ fn what_a_modifier_gives_an_attack_counts_for_that_attack_alone() {
         &[&[("offensiveTotalResistanceReductionAbsoluteMin", 10.0)]],
     );
     assert!(fire.parts_on(&shred, Some(&weak), 1).bonus > 0.0);
+    // So does what it gives the character while the attack is used.
+    let keen = node(SkillKind::Modifier, &[&[("characterOffensiveAbility", 50.0)]]);
+    assert!(fire.parts_on(&keen, Some(&weak), 1).bonus > 0.0);
     // The modifier of an aura gives the character what it has.
     let aura = node(SkillKind::Aura, &[&[("offensiveFireModifier", 10.0)]]);
     assert!(fire.parts_on(&more, Some(&aura), 1).bonus > 0.0);
