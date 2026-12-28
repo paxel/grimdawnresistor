@@ -26,7 +26,7 @@ const EMERGENCY: f32 = 2.0;
 /// The share of what a heal, an aura or a debuff is worth when it is full
 /// that its first point brings: the effect is there, more points only
 /// make it bigger.
-const PRESENCE: f32 = 0.3;
+const PRESENCE: f32 = 0.5;
 /// The share of the time such a skill is ready when it does not say.
 const READY: f32 = 0.5;
 /// What a point of an attribute gives: physique life and defensive
@@ -64,6 +64,8 @@ const CRIT: f32 = 2.0;
 const REDUCTION: f32 = 8.0;
 /// What a point counts that the enemy's defensive ability loses.
 const SHRED: f32 = 0.1;
+/// What the character's own damage counts in a build of pets alone.
+const BESIDE_PETS: f32 = 0.2;
 /// What a pet is worth by itself, and per level, for a build about pets.
 const PET: f32 = 60.0;
 const PET_LEVEL: f32 = 8.0;
@@ -329,7 +331,7 @@ impl Weighting {
         if self.answers.source == Source::Pets {
             match self.answers.second_source {
                 Some(_) => SECOND,
-                None => OTHER,
+                None => BESIDE_PETS,
             }
         } else {
             1.0
