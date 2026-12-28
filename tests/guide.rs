@@ -147,7 +147,7 @@ fn the_plan_names_masteries_where_the_points_end_and_every_step() {
     assert_eq!(
         titles[1..],
         [
-            "Skills at level 100, without bonus levels from items",
+            "Skills at level 100: the points spent, without the levels of items",
             "Devotion at 55 points",
             "Skill points, level by level",
             "Devotion points, point by point"

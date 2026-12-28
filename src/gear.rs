@@ -9,7 +9,8 @@ use crate::Result;
 use crate::character::Character;
 use crate::damage::DamageType;
 use crate::game::GameData;
-use crate::item::{Item, Stats};
+use crate::item::{Item, ItemKind, Slot, Stats};
+use crate::optimize::WeaponSetup;
 use crate::save::SavedItem;
 
 /// The gear a plan is made with.
@@ -193,5 +194,266 @@ impl GameData {
             }
         }
         Ok(all)
+    }
+}
+
+/// An item a build can be made around, by its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named {
+    /// The name as the game shows it.
+    pub name: String,
+    /// The record of the item; for a set, the records of its pieces.
+    pub records: Vec<String>,
+    /// The level it takes to wear it; for a set, the highest of its pieces.
+    pub level: u32,
+}
+
+/// The folders of the database that hold no wearable items.
+const NO_GEAR: [&str; 8] = [
+    "lootaffixes",
+    "loottables",
+    "lootchests",
+    "lootsets",
+    "loreobjects",
+    "enemygear",
+    "transmutes",
+    "questitems",
+];
+
+impl GameData {
+    /// Every epic and legendary item and every set of the game, by name.
+    /// Of items with the same name the one of the highest level counts.
+    pub fn catalogue(&self) -> Result<Vec<Named>> {
+        let mut items: Vec<Named> = Vec::new();
+        let mut sets: Vec<(String, Named)> = Vec::new();
+        let names: Vec<String> = self
+            .db
+            .record_names()
+            .filter(|name| {
+                name.strip_prefix("records/items/")
+                    .is_some_and(|rest| !NO_GEAR.iter().any(|folder| rest.starts_with(folder)))
+            })
+            .map(str::to_string)
+            .collect();
+        for record in names {
+            let Some(base) = self.db.record(&record)? else {
+                continue;
+            };
+            let worn = base
+                .text("Class")
+                .and_then(crate::item::ItemKind::from_class)
+                .is_some();
+            let rare = matches!(base.text("itemClassification"), Some("Epic" | "Legendary"));
+            if !worn || !rare {
+                continue;
+            }
+            let tag = base.text("itemNameTag").or(base.text("description"));
+            let Some(name) = tag.map(|tag| self.text(tag)).filter(|name| !name.is_empty()) else {
+                continue;
+            };
+            let level = base.number("levelRequirement") as u32;
+            if let Some(set) = base.text("itemSetName").map(crate::arz::normalize) {
+                match sets.iter_mut().find(|(have, _)| *have == set) {
+                    Some((_, named)) => {
+                        named.records.push(record.clone());
+                        named.level = named.level.max(level);
+                    }
+                    None => {
+                        let shown = self
+                            .db
+                            .record(&set)?
+                            .and_then(|set| set.text("setName").map(|tag| self.text(tag)))
+                            .unwrap_or_default();
+                        if !shown.is_empty() {
+                            sets.push((
+                                set,
+                                Named {
+                                    name: shown,
+                                    records: vec![record.clone()],
+                                    level,
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+            match items
+                .iter_mut()
+                .find(|have| have.name.eq_ignore_ascii_case(&name))
+            {
+                Some(have) if have.level >= level => {}
+                Some(have) => {
+                    have.records = vec![record];
+                    have.level = level;
+                }
+                None => items.push(Named {
+                    name,
+                    records: vec![record],
+                    level,
+                }),
+            }
+        }
+        // A set and an item of the same name: the item keeps the name.
+        for (_, set) in sets {
+            if !items.iter().any(|have| have.name.eq_ignore_ascii_case(&set.name)) {
+                items.push(set);
+            }
+        }
+        items.sort_by_key(|named| named.name.to_lowercase());
+        Ok(items)
+    }
+}
+
+/// What a character wears and what the build is made around, slot by slot.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Outfit {
+    /// What the character wears now.
+    pub worn: Vec<(Slot, Item)>,
+    /// The items the player named, in the slots they take.
+    pub named: Vec<(Slot, Item)>,
+}
+
+impl Outfit {
+    /// The items in use at `level`: a named item from the level it can be
+    /// worn, the worn item of its slot before that.
+    pub fn items(&self, level: u32) -> Vec<&Item> {
+        let ready: Vec<&(Slot, Item)> = self
+            .named
+            .iter()
+            .filter(|(_, item)| item.requirements.level <= level)
+            .collect();
+        // A weapon for two hands leaves no room for what the other holds.
+        let both = ready
+            .iter()
+            .any(|(slot, item)| *slot == Slot::MainHand && item.kind.two_handed());
+        let mut items: Vec<&Item> = ready.iter().map(|(_, item)| item).collect();
+        for (slot, item) in &self.worn {
+            let taken = ready.iter().any(|(named, _)| named == slot) || (both && *slot == Slot::OffHand);
+            if !taken {
+                items.push(item);
+            }
+        }
+        items
+    }
+
+    /// The levels above `level` at which a named item comes in, lowest first.
+    pub fn turns(&self, level: u32) -> Vec<u32> {
+        let mut turns: Vec<u32> = self
+            .named
+            .iter()
+            .map(|(_, item)| item.requirements.level)
+            .filter(|needs| *needs > level)
+            .collect();
+        turns.sort_unstable();
+        turns.dedup();
+        turns
+    }
+
+    /// The names of the named items that come in at exactly `level`.
+    pub fn arriving(&self, level: u32) -> Vec<&str> {
+        self.named
+            .iter()
+            .filter(|(_, item)| item.requirements.level == level)
+            .map(|(_, item)| item.name.as_str())
+            .collect()
+    }
+
+    /// The weapons the named items ask for; `None` when they name none
+    /// or leave it open.
+    pub fn weapons(&self) -> Option<WeaponSetup> {
+        let hand = |slot: Slot| {
+            self.named
+                .iter()
+                .find(|(named, _)| *named == slot)
+                .map(|(_, item)| item.kind)
+        };
+        match (hand(Slot::MainHand), hand(Slot::OffHand)) {
+            (Some(main), _) if main.two_handed() => Some(WeaponSetup::TwoHand),
+            (_, Some(ItemKind::Shield)) => Some(WeaponSetup::Shield),
+            (_, Some(ItemKind::Focus)) => Some(WeaponSetup::OffHand),
+            (Some(_), Some(_)) => Some(WeaponSetup::Dual),
+            _ => None,
+        }
+    }
+}
+
+impl GameData {
+    /// The outfit of a build: what `character` wears, and the items
+    /// named in `around`. A set name stands for its pieces; a weapon for
+    /// one hand named alone fills both hands of a build with two.
+    pub fn outfit(&self, character: Option<&Character>, around: &[String], dual: bool) -> Result<Outfit> {
+        let mut outfit = Outfit::default();
+        if let Some(character) = character {
+            let weapons = character.weapons();
+            let saved = character
+                .gear
+                .iter()
+                .chain([&weapons.main_hand, &weapons.off_hand]);
+            for (slot, saved) in Slot::ALL.into_iter().zip(saved) {
+                if let Some(item) = self.resolve(saved)? {
+                    outfit.worn.push((slot, item));
+                }
+            }
+        }
+        if around.is_empty() {
+            return Ok(outfit);
+        }
+        let catalogue = self.catalogue()?;
+        for name in around {
+            let Some(named) = catalogue
+                .iter()
+                .find(|named| named.name.eq_ignore_ascii_case(name))
+            else {
+                let wanted = name.to_lowercase();
+                let close: Vec<&str> = catalogue
+                    .iter()
+                    .filter(|named| named.name.to_lowercase().contains(&wanted))
+                    .map(|named| named.name.as_str())
+                    .take(8)
+                    .collect();
+                return Err(crate::Error::Input(match close.is_empty() {
+                    true => format!("build around: no epic or legendary item or set is named {name}"),
+                    false => format!(
+                        "build around: no item or set is named {name}; did you mean: {}",
+                        close.join(", ")
+                    ),
+                }));
+            };
+            for record in &named.records {
+                let saved = SavedItem {
+                    base: record.clone(),
+                    ..SavedItem::default()
+                };
+                let Some(item) = self.resolve(&saved)? else {
+                    continue;
+                };
+                let free = |slot: &Slot| !outfit.named.iter().any(|(taken, _)| taken == slot);
+                let slots: &[Slot] = match item.kind {
+                    ItemKind::Shield | ItemKind::Focus => &[Slot::OffHand],
+                    kind if kind.two_handed() => &[Slot::MainHand],
+                    kind if kind.is_hand() => &[Slot::MainHand, Slot::OffHand],
+                    kind => kind.gear_slots(),
+                };
+                if let Some(slot) = slots.iter().find(|slot| free(slot)) {
+                    outfit.named.push((*slot, item));
+                }
+            }
+        }
+        let held = |slot: Slot| outfit.named.iter().find(|(named, _)| *named == slot);
+        if dual
+            && held(Slot::OffHand).is_none()
+            && let Some((_, item)) = held(Slot::MainHand)
+            && !item.kind.two_handed()
+        {
+            let second = item.clone();
+            outfit.named.push((Slot::OffHand, second));
+        }
+        Ok(outfit)
+    }
+
+    /// The gear of an outfit at a level.
+    pub fn gear_at(&self, outfit: &Outfit, level: u32) -> Result<Gear> {
+        let items: Vec<Item> = outfit.items(level).into_iter().cloned().collect();
+        self.gear_of(&items)
     }
 }

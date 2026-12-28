@@ -161,6 +161,10 @@ struct Cli {
     #[arg(long)]
     keep: Option<String>,
 
+    /// Wizard: items or sets the build is made around, separated by commas
+    #[arg(long, value_name = "LIST")]
+    build_around: Option<String>,
+
     /// Seconds the search may take
     #[arg(long, default_value_t = report::DEFAULT_TIME_LIMIT.as_secs())]
     time_limit: u64,
@@ -203,6 +207,7 @@ fn run(cli: &Cli) -> Result<String> {
         &cli.focus,
         &cli.content,
         &cli.keep,
+        &cli.build_around,
     ];
     let answered = answers.iter().any(|answer| answer.is_some());
     let build = Questions {
@@ -218,6 +223,7 @@ fn run(cli: &Cli) -> Result<String> {
         focus: answer(&cli.focus, defaults.focus),
         content: answer(&cli.content, defaults.content),
         keep: answer(&cli.keep, defaults.keep),
+        around: answer(&cli.build_around, defaults.around),
         // A gear search that is given answers is one for a character with a plan.
         planned: answered && !cli.wizard,
     };

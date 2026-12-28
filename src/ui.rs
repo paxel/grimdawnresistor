@@ -283,13 +283,21 @@ fn input(session: &mut Session, field: &'static Field, ui: &mut egui::Ui, label:
             // The menu stays open while names are ticked.
             let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
             let mut ticked = None;
+            let search = matches!(field.kind, Kind::Pick(crate::form::List::Items));
             let (button, _) = MenuButton::new(shown).config(stay).ui(ui, |ui| {
-                for name in session.choices(field) {
-                    let mut on = picked.iter().any(|have| have.eq_ignore_ascii_case(&name));
-                    if ui.checkbox(&mut on, name.as_str()).changed() {
-                        ticked = Some(name);
-                    }
+                // The menu of items is searched by typing.
+                if search {
+                    ui.text_edit_singleline(&mut session.menu_filter)
+                        .on_hover_text("type a part of the name");
                 }
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for name in session.choices(field) {
+                        let mut on = picked.iter().any(|have| have.eq_ignore_ascii_case(&name));
+                        if ui.checkbox(&mut on, name.as_str()).changed() {
+                            ticked = Some(name);
+                        }
+                    }
+                });
             });
             button.on_hover_text(field.hint).labelled_by(label);
             if let Some(name) = ticked {

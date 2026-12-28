@@ -305,6 +305,7 @@ plan for the chosen character, or for a new one with "New character" on.
 | Area or single target | `--focus`          | `area` or `single`                                 |
 | Content               | `--content`        | `farming`, or `hard` content                       |
 | Skills to keep        | `--keep`           | names of skills, e.g. `"Werewolf,Voracity"`        |
+| Build around          | `--build-around`   | names of items or sets, e.g. `"Sincarver"`         |
 
 The skills a build presses have jobs, and a build has one skill for each: a main attack, a
 debuff, a heal or shield, a way to get to the enemy, and as many second attacks as the buttons
@@ -315,6 +316,12 @@ The plan of a character counts the gear it wears: damage that the gear converts 
 type it becomes, so a skill with physical damage serves a pierce build that holds weapons
 turning physical into pierce, and the levels the gear adds to a skill are added before the
 skill is rated. The plan names what it counted in a line under the masteries.
+
+"Build around" names epic or legendary items or sets the build is made for, owned or not. Each
+takes the place of what is worn in its slot, a set name stands for all its pieces, and named
+weapons decide the weapons of the build; one weapon for one hand fills both hands of a build
+with two. In the front ends the menu is searched by typing and lists what a character or the
+shared stash holds first, marked with `*`.
 
 Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
@@ -329,8 +336,8 @@ The plan has these parts:
 
 - **Masteries**: a character keeps the ones it has. For a new character the wizard proposes
   the pair that serves the answers best, or the second one to a mastery that is named.
-- **Skills at level 100**: where the points end, for the bare character without bonus levels
-  from items.
+- **Skills at level 100**: where the points end. The list shows the points spent; the levels
+  the gear adds are counted in the rating, not shown.
 - **Devotion at 55 points**: the constellations the build ends with.
 - **Skill points, level by level**: one line for every level, with the attribute its point goes
   to. A character that exists gets the steps from the points it has; its points stay where they

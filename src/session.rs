@@ -31,6 +31,9 @@ struct Job {
     started: Instant,
 }
 
+/// The most names the menu of items shows beside the ticked ones.
+const MENU_ITEMS: usize = 200;
+
 /// One front end session.
 pub struct Session {
     env: Environment,
@@ -71,6 +74,10 @@ pub struct Session {
     planned: Option<(Questions, Option<String>)>,
     /// The skills the menu of "Skills to keep" offers, and for whom.
     skill_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
+    /// The names of the items a build can be made around, once read.
+    item_names: std::cell::RefCell<Option<Vec<String>>>,
+    /// What is typed into the open menu of items: only names with it show.
+    pub menu_filter: String,
     /// The result of the last search.
     pub proposal: Option<Proposal>,
     /// What went wrong last, for the user to read.
@@ -138,6 +145,8 @@ impl Session {
             shrine_list: None,
             planned: None,
             skill_names: std::cell::RefCell::new(None),
+            item_names: std::cell::RefCell::new(None),
+            menu_filter: String::new(),
             proposal: None,
             message: None,
             job: None,
@@ -354,6 +363,31 @@ impl Session {
                     *known = Some((who, names));
                 }
                 known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
+            }
+            Kind::Pick(List::Items) => {
+                let mut known = self.item_names.borrow_mut();
+                if known.is_none() {
+                    *known = Some(
+                        self.paths
+                            .as_ref()
+                            .and_then(|paths| guide::item_names(paths).ok())
+                            .unwrap_or_default(),
+                    );
+                }
+                // The ticked names first, then what fits the typed text;
+                // no more than a screen can hold a search for.
+                let picked = self.form.picked(field.id);
+                let ticked = |name: &String| picked.iter().any(|have| have.eq_ignore_ascii_case(name));
+                let wanted = self.menu_filter.to_lowercase();
+                let all = known.as_deref().unwrap_or_default();
+                let mut names: Vec<String> = all.iter().filter(|name| ticked(name)).cloned().collect();
+                names.extend(
+                    all.iter()
+                        .filter(|name| !ticked(name) && name.to_lowercase().contains(&wanted))
+                        .take(MENU_ITEMS)
+                        .cloned(),
+                );
+                names
             }
             Kind::Pick(List::Mules) => self
                 .characters

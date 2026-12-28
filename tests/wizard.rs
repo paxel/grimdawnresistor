@@ -5,7 +5,7 @@ use grimdawnresistor::wizard::{Focus, Questions, Source, Survive};
 
 #[test]
 fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
-    assert_eq!(WIZARD_FIELDS.len(), 12);
+    assert_eq!(WIZARD_FIELDS.len(), 13);
     let answers = Questions::default().answers().unwrap();
     assert!(answers.masteries.is_empty());
     assert_eq!(answers.source, Source::Melee);
@@ -24,7 +24,10 @@ fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
 fn every_choice_of_every_question_is_an_answer() {
     for field in &WIZARD_FIELDS {
         let Kind::Choice(values) = field.kind else {
-            assert!(matches!(field.id, FieldId::BuildMasteries | FieldId::BuildKeep));
+            assert!(matches!(
+                field.id,
+                FieldId::BuildMasteries | FieldId::BuildKeep | FieldId::BuildAround
+            ));
             continue;
         };
         for (value, _) in values {
@@ -52,10 +55,13 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         focus: "single".to_string(),
         content: "Hard".to_string(),
         keep: " Werewolf ,, blood of dreeg".to_string(),
+        around: "* Carver , Wolf Set,".to_string(),
         planned: false,
     };
     let answers = questions.answers().unwrap();
     assert_eq!(answers.keep, ["Werewolf", "blood of dreeg"]);
+    // The mark of an owned item is no part of its name.
+    assert_eq!(answers.around, ["Carver", "Wolf Set"]);
     assert_eq!(answers.masteries, ["Soldier", "occultist"]);
     assert_eq!(answers.source, Source::Pets);
     assert_eq!(answers.second_source, None);

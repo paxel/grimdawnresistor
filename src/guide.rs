@@ -134,6 +134,24 @@ impl Default for Standing {
 }
 
 impl Standing {
+    /// Gives the standing its gear: what the character wears, with the
+    /// items the answers name in their slots. Named weapons decide the
+    /// weapons of the build.
+    pub fn wear(
+        &mut self,
+        game: &GameData,
+        character: Option<&Character>,
+        answers: &mut Answers,
+    ) -> Result<()> {
+        let dual = answers.weapons == crate::optimize::WeaponSetup::Dual;
+        let outfit = game.outfit(character, &answers.around, dual)?;
+        if let Some(weapons) = outfit.weapons() {
+            answers.weapons = weapons;
+        }
+        self.gear = game.gear_at(&outfit, u32::MAX)?;
+        Ok(())
+    }
+
     /// Where the character of a savegame stands.
     pub fn of(character: &Character) -> Result<Self> {
         let Some(skills) = &character.skills else {
@@ -514,7 +532,7 @@ fn star_reasons(sky: &Sky, own: &Taken, before: &Taken, wanted: &Taken, step: &D
 /// Reads the game and makes the plan from the answers: for the character
 /// of that name, or for a new one. Nothing is written into a save.
 pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) -> Result<Guide> {
-    let answers = questions.answers()?;
+    let mut answers = questions.answers()?;
     let game = GameData::open(paths)?;
     let tables = Tables::read(&game)?;
     let (title, standing) = match character {
@@ -531,13 +549,17 @@ pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) ->
                 )));
             };
             let mut standing = Standing::of(hero)?;
-            standing.gear = game.worn(hero)?;
+            standing.wear(&game, Some(hero), &mut answers)?;
             (
                 format!("Build plan for {}, level {}", hero.name, hero.level),
                 standing,
             )
         }
-        None => ("Build plan for a new character".to_string(), Standing::default()),
+        None => {
+            let mut standing = Standing::default();
+            standing.wear(&game, None, &mut answers)?;
+            ("Build plan for a new character".to_string(), standing)
+        }
     };
     let mut plan = guide(&tables, &answers, &standing)?;
     plan.lines.insert(
@@ -548,6 +570,55 @@ pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) ->
         },
     );
     Ok(plan)
+}
+
+/// The names a build can be made around: every epic and legendary item
+/// and set of the game, the ones a character of the save folder or the
+/// shared stash holds first, marked with [`crate::wizard::OWNED`].
+pub fn item_names(paths: &GamePaths) -> Result<Vec<String>> {
+    let catalogue = GameData::open(paths)?.catalogue()?;
+    let mut held: Vec<String> = Vec::new();
+    let mut hold = |item: &crate::save::SavedItem| {
+        if !item.base.is_empty() {
+            held.push(crate::arz::normalize(&item.base));
+        }
+    };
+    for file in paths.character_files() {
+        let Ok(hero) = Character::open(&file) else {
+            continue;
+        };
+        hero.gear.iter().for_each(&mut hold);
+        for set in &hero.weapon_sets {
+            hold(&set.main_hand);
+            hold(&set.off_hand);
+        }
+        for placed in hero.bags.iter().chain(&hero.stash).flatten() {
+            hold(&placed.item);
+        }
+    }
+    for hardcore in [false, true] {
+        let file = paths
+            .save_dir
+            .join(crate::stash::SharedStash::file_name(hardcore));
+        if let Ok(stash) = crate::stash::SharedStash::open(&file) {
+            for placed in stash.tabs.iter().flatten() {
+                hold(&placed.item);
+            }
+        }
+    }
+    let owned = |named: &crate::gear::Named| named.records.iter().all(|record| held.contains(record));
+    let mut names: Vec<String> = catalogue
+        .iter()
+        .filter(|named| owned(named))
+        .map(|named| format!("{}{}", crate::wizard::OWNED, named.name))
+        .collect();
+    names.extend(
+        catalogue
+            .iter()
+            .filter(|named| !owned(named))
+            .map(|named| named.name.clone()),
+    );
+    Ok(names)
 }
 
 /// The names of the skills a plan can keep: the skills of the masteries
@@ -668,7 +739,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
 
     guide.push(
         LineKind::Title,
-        format!("Skills at level {MAX_LEVEL}, without bonus levels from items"),
+        format!("Skills at level {MAX_LEVEL}: the points spent, without the levels of items"),
     );
     if moves {
         guide.push(

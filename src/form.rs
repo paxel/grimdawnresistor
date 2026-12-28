@@ -123,7 +123,7 @@ fn number<T: std::str::FromStr>(what: &str, text: &str) -> Result<T> {
 }
 
 /// The questions of the build wizard, in the order they are asked.
-pub const WIZARD_FIELDS: [Field; 12] = [
+pub const WIZARD_FIELDS: [Field; 13] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
@@ -195,6 +195,12 @@ pub const WIZARD_FIELDS: [Field; 12] = [
         label: "Skills to keep",
         hint: "skills the plan never takes out, and fills",
         kind: Kind::Pick(List::Skills),
+    },
+    Field {
+        id: FieldId::BuildAround,
+        label: "Build around",
+        hint: "items or sets the build is made for; * marks what you own; type to search",
+        kind: Kind::Pick(List::Items),
     },
 ];
 
@@ -337,6 +343,7 @@ pub enum FieldId {
     BuildFocus,
     BuildContent,
     BuildKeep,
+    BuildAround,
 }
 
 /// How a field is filled in.
@@ -364,6 +371,9 @@ pub enum List {
     /// The skills of the masteries a plan can take; only the session
     /// knows them.
     Skills,
+    /// The items and sets a build can be made around; only the session
+    /// knows them.
+    Items,
 }
 
 impl List {
@@ -377,7 +387,7 @@ impl List {
                 .collect(),
             Self::Resistances => Resistance::ALL.iter().map(|r| r.name().to_string()).collect(),
             Self::Slots => Slot::ALL.iter().map(|slot| slot.name().to_string()).collect(),
-            Self::Mules | Self::Skills => Vec::new(),
+            Self::Mules | Self::Skills | Self::Items => Vec::new(),
         }
     }
 }
@@ -564,6 +574,7 @@ impl Form {
             FieldId::BuildFocus => &self.build.focus,
             FieldId::BuildContent => &self.build.content,
             FieldId::BuildKeep => &self.build.keep,
+            FieldId::BuildAround => &self.build.around,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
             FieldId::Weapons => &self.weapons,
@@ -600,6 +611,7 @@ impl Form {
             FieldId::BuildFocus => &mut self.build.focus,
             FieldId::BuildContent => &mut self.build.content,
             FieldId::BuildKeep => &mut self.build.keep,
+            FieldId::BuildAround => &mut self.build.around,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
             FieldId::Weapons => &mut self.weapons,

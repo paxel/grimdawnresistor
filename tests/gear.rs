@@ -184,3 +184,136 @@ fn the_levels_of_the_gear_come_on_top_of_the_points() {
     let more = pierce().with(&gear);
     assert_eq!(more.skill(&node, 2), worn.skill(&node, 2));
 }
+
+#[test]
+fn a_build_is_made_around_the_items_and_sets_the_player_names() {
+    let mut g = game("gear-around");
+    let legendary = ("itemClassification", text("Legendary"));
+    let sword = |level: i32| {
+        vec![
+            legendary.clone(),
+            ("levelRequirement", int(level)),
+            ("conversionInType", text("Physical")),
+            ("conversionOutType", text("Pierce")),
+            ("conversionPercentage", num(50.0)),
+        ]
+    };
+    // The same name twice: the one of the higher level counts.
+    g.gear("carver_low", "WeaponMelee_Sword", "Carver", &sword(50));
+    let carver = g.gear("carver", "WeaponMelee_Sword", "Carver", &sword(94));
+    g.gear(
+        "maul",
+        "WeaponMelee_Mace2h",
+        "Maul",
+        &[legendary.clone(), ("levelRequirement", int(75))],
+    );
+    let set = "records/items/lootsets/wolf.dbr";
+    let piece = |level: i32| {
+        vec![
+            ("itemClassification", text("Epic")),
+            ("levelRequirement", int(level)),
+            ("itemSetName", text(set)),
+        ]
+    };
+    g.gear("wolf_head", "ArmorProtective_Head", "Wolf Head", &piece(40));
+    g.gear("wolf_ring", "ArmorJewelry_Ring", "Wolf Ring", &piece(60));
+    g.arz.record(
+        set,
+        &[
+            ("setName", text("tag_wolf")),
+            (
+                "setMembers",
+                common::Field::Text(vec![
+                    "records/items/wolf_head.dbr".to_string(),
+                    "records/items/wolf_ring.dbr".to_string(),
+                ]),
+            ),
+            ("characterLife", common::Field::Float(vec![0.0, 500.0])),
+        ],
+    );
+    g.texts.push_str("tag_wolf=Wolf Pack\n");
+    // What is neither epic nor legendary has no name to build around.
+    let helm = g.gear("helm", "ArmorProtective_Head", "Helm", &[]);
+    let shield = g.gear("shield", "WeaponArmor_Shield", "Board", &[]);
+    let blade = g.gear("blade", "WeaponMelee_Sword", "Blade", &[]);
+    g.write();
+    let mut hero = character("Hero");
+    hero.gear[0] = item(&helm);
+    hero.weapons[0] = [item(&blade), item(&shield)];
+    hero.bags[0].push(item(&carver));
+    let file = hero.write(&g.save_dir());
+    let paths = GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    };
+    let data = GameData::open(&paths).unwrap();
+    let names: Vec<String> = data
+        .catalogue()
+        .unwrap()
+        .into_iter()
+        .map(|named| named.name)
+        .collect();
+    assert_eq!(names, ["Carver", "Maul", "Wolf Head", "Wolf Pack", "Wolf Ring"]);
+    // The menu has what the player owns first, marked.
+    let menu = grimdawnresistor::guide::item_names(&paths).unwrap();
+    assert_eq!(menu, ["* Carver", "Maul", "Wolf Head", "Wolf Pack", "Wolf Ring"]);
+
+    let hero = Character::open(&file).unwrap();
+    let around = |names: &[&str], dual: bool| {
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        data.outfit(Some(&hero), &names, dual)
+    };
+    // Nothing named: what is worn.
+    let plain = around(&[], false).unwrap();
+    assert_eq!(
+        data.gear_at(&plain, 100).unwrap().names,
+        ["Helm", "Blade", "Board"]
+    );
+    assert_eq!(plain.weapons(), None);
+
+    // A sword named alone takes the main hand; with two weapons it fills
+    // both hands. It counts from the level it can be worn.
+    let one = around(&["carver"], false).unwrap();
+    assert_eq!(
+        data.gear_at(&one, 100).unwrap().names,
+        ["Carver", "Helm", "Board"]
+    );
+    let two = around(&["Carver"], true).unwrap();
+    assert_eq!(two.weapons(), Some(grimdawnresistor::optimize::WeaponSetup::Dual));
+    let late = data.gear_at(&two, 100).unwrap();
+    assert_eq!(late.names, ["Carver", "Carver", "Helm"]);
+    assert_eq!(late.becomes(DamageType::Physical, DamageType::Pierce), 1.0);
+    let early = data.gear_at(&two, 93).unwrap();
+    assert_eq!(early.names, ["Helm", "Blade", "Board"]);
+    assert_eq!(two.turns(50), [94]);
+    assert_eq!(two.arriving(94), ["Carver", "Carver"]);
+    assert!(two.turns(94).is_empty());
+
+    // A weapon for two hands leaves nothing in the other hand, and a set
+    // stands for its pieces, each from its own level, with the set bonus.
+    let set = around(&["Maul", "wolf pack"], false).unwrap();
+    assert_eq!(
+        set.weapons(),
+        Some(grimdawnresistor::optimize::WeaponSetup::TwoHand)
+    );
+    assert_eq!(set.turns(1), [40, 60, 75]);
+    assert_eq!(
+        data.gear_at(&set, 45).unwrap().names,
+        ["Wolf Head", "Blade", "Board"]
+    );
+    let full = data.gear_at(&set, 80).unwrap();
+    assert_eq!(full.names, ["Maul", "Wolf Head", "Wolf Ring"]);
+    assert_eq!(full.stats.get("characterLife"), 500.0);
+
+    // A name the game does not have is said, with what comes close.
+    let error = around(&["wolf"], false).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "build around: no item or set is named wolf; did you mean: Wolf Head, Wolf Pack, Wolf Ring"
+    );
+    let error = around(&["Helm"], false).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "build around: no epic or legendary item or set is named Helm"
+    );
+}

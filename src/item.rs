@@ -137,6 +137,11 @@ impl ItemKind {
         })
     }
 
+    /// True for a weapon that takes both hands.
+    pub fn two_handed(self) -> bool {
+        matches!(self, Self::TwoHand | Self::Ranged2h)
+    }
+
     /// True for everything held in a hand.
     pub fn is_hand(self) -> bool {
         matches!(

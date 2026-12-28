@@ -159,12 +159,29 @@ impl Tui {
             KeyCode::Down => self.menu = Some((row + 1).min(names.len().saturating_sub(1))),
             KeyCode::Home => self.menu = Some(0),
             KeyCode::End => self.menu = Some(names.len().saturating_sub(1)),
-            KeyCode::Enter | KeyCode::Char(' ') => {
+            KeyCode::Enter => {
                 if let Some(name) = names.get(row) {
                     self.session.form.toggle(field.id, name);
                 }
             }
-            KeyCode::Esc | KeyCode::Left | KeyCode::Tab | KeyCode::Char('q') => self.menu = None,
+            KeyCode::Char(' ') if self.session.menu_filter.is_empty() => {
+                if let Some(name) = names.get(row) {
+                    self.session.form.toggle(field.id, name);
+                }
+            }
+            // The menu of items is searched by typing.
+            KeyCode::Char(letter) if matches!(field.kind, Kind::Pick(crate::form::List::Items)) => {
+                self.session.menu_filter.push(letter);
+                self.menu = Some(0);
+            }
+            KeyCode::Backspace => {
+                self.session.menu_filter.pop();
+                self.menu = Some(0);
+            }
+            KeyCode::Esc | KeyCode::Left | KeyCode::Tab | KeyCode::Char('q') => {
+                self.menu = None;
+                self.session.menu_filter.clear();
+            }
             _ => {}
         }
     }

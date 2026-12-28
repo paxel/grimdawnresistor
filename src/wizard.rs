@@ -138,6 +138,9 @@ pub const FOCUS: Choices = &[("area", "area first"), ("single", "single target f
 
 pub const CONTENT: Choices = &[("farming", "farming"), ("hard", "hard content")];
 
+/// What marks an item the player owns in the menu of "Build around".
+pub const OWNED: &str = "* ";
+
 /// The word for "let the wizard choose" in the question for the masteries.
 pub const PROPOSE: &str = "propose";
 
@@ -173,6 +176,10 @@ pub struct Questions {
     /// Skills the plan keeps and fills, by name, separated by commas.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub keep: String,
+    /// Items and sets the build is made around, by name, separated by
+    /// commas; they take the place of what is worn in their slots.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub around: String,
     /// True once the wizard made a plan from these answers: from then on
     /// the gear search shows attribute moves as deviations from the plan.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -194,6 +201,7 @@ impl Default for Questions {
             focus: "area".to_string(),
             content: "farming".to_string(),
             keep: String::new(),
+            around: String::new(),
             planned: false,
         }
     }
@@ -218,6 +226,8 @@ pub struct Answers {
     pub content: Content,
     /// The skills the player wants kept and filled, as typed.
     pub keep: Vec<String>,
+    /// The items and sets the build is made around, as typed.
+    pub around: Vec<String>,
 }
 
 fn known(what: &str, text: &str, choices: Choices) -> Result<&'static str> {
@@ -315,6 +325,13 @@ impl Questions {
             SECOND_SURVIVE,
         )?;
         Ok(Answers {
+            around: self
+                .around
+                .split(',')
+                .map(|name| name.trim().trim_start_matches(OWNED).trim())
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect(),
             keep: self
                 .keep
                 .split(',')

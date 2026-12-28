@@ -572,6 +572,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Area or single target",
         "Content",
         "Skills to keep",
+        "Build around",
         "Game folder",
         "Answer the questions and plan.",
         "s plan",
