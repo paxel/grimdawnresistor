@@ -55,6 +55,10 @@ const RESISTANCES: [(&str, f32); 11] = [
 const ATTACK_FLAT: f32 = 0.15;
 /// What a percent of weapon damage of an attack counts.
 const WEAPON_DAMAGE: f32 = 0.25;
+/// The seconds one use of a skill takes: nothing is used more often.
+const USE: f32 = 0.5;
+/// The seconds between two uses at which damage counts as it stands.
+const PACE: f32 = 2.0;
 /// What an attack counts whose source the answers did not name.
 const OFF_SOURCE: f32 = 0.3;
 /// What a percent of crit damage counts.
@@ -695,6 +699,11 @@ impl Weighting {
     /// flat damage and its share of the weapon's damage, by how well it
     /// fits the damage source, the area and the buttons the answers want.
     fn attack(&self, node: &SkillNode, stats: &Stats, weapon: f32) -> f32 {
+        self.attack_every(node, node.cooldown, stats, weapon)
+    }
+
+    /// The same for an attack that waits `wait` seconds between two uses.
+    fn attack_every(&self, node: &SkillNode, wait: f32, stats: &Stats, weapon: f32) -> f32 {
         let flat = self.flat(stats);
         let fit = self.fit(weapon > 0.0);
         let reach = match (self.answers.focus, node.radius > 0.0) {
@@ -702,9 +711,9 @@ impl Weighting {
             (Focus::Single, false) => 1.25,
             _ => 1.0,
         };
-        // A skill that waits long between two uses does less of its damage.
-        // A transmuter can carry less wait as a negative number.
-        let often = 1.0 / (1.0 + node.cooldown.max(0.0) / 4.0);
+        // Damage counts by how often it is dealt: a skill without a wait
+        // is used again and again, one that waits only when it is ready.
+        let often = PACE / wait.max(USE);
         fit * reach * often * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0))
     }
 
@@ -850,7 +859,9 @@ impl Weighting {
                         .map_or(0.0, |stats| self.attack(base, stats, weapon))
                 });
                 let more = self.percent(stats) + stats.get("offensiveCritDamageModifier");
-                parts.pressed = self.attack(node, stats, weapon) + full * more / 100.0;
+                // What it adds is dealt as often as the attack is used.
+                let wait = base.map_or(0.0, |base| base.cooldown) + node.cooldown;
+                parts.pressed = self.attack_every(node, wait, stats, weapon) + full * more / 100.0;
                 // What else it gives, the character has: speed, offensive
                 // ability, attributes, what the enemy loses.
                 let mut rest = Stats::default();

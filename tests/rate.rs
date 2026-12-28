@@ -554,3 +554,22 @@ fn what_a_modifier_gives_through_an_attack_counts_by_how_the_attack_fits() {
             > fighter.parts_on(&modifier, Some(&spell), 1).total()
     );
 }
+
+#[test]
+fn damage_counts_by_how_often_it_is_dealt() {
+    let weights = weighting(|q| q.source = "spells".to_string());
+    let hit: &[&[(&str, f32)]] = &[&[("offensivePhysicalMin", 100.0)]];
+    let spam = node(SkillKind::Attack, hit);
+    let mut waits = spam.clone();
+    waits.cooldown = 4.0;
+    let mut long = spam.clone();
+    long.cooldown = 8.0;
+    // Used every half second against once in four: eight times the damage.
+    assert!((weights.skill(&spam, 1) - 8.0 * weights.skill(&waits, 1)).abs() < 1e-3);
+    assert!((weights.skill(&waits, 1) - 2.0 * weights.skill(&long, 1)).abs() < 1e-3);
+    // What a modifier adds is dealt as often as its attack is used.
+    let more = node(SkillKind::Modifier, hit);
+    let on_spam = weights.parts_on(&more, Some(&spam), 1).pressed;
+    let on_wait = weights.parts_on(&more, Some(&waits), 1).pressed;
+    assert!((on_spam - 8.0 * on_wait).abs() < 1e-3);
+}

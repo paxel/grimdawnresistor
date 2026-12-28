@@ -536,6 +536,9 @@ fn a_named_item_counts_from_the_level_it_can_be_worn() {
     let mut sparks = skill("Sparks", SkillKind::Attack, 1, 10, "offensiveFireMin", 6.0);
     sparks.weapon_damage = (1..=10).map(|level| 100.0 + 10.0 * level as f32).collect();
     few.masteries[1].skills.push(sparks);
+    // The whirl waits long between two uses: the points go to what is
+    // used all the time.
+    few.masteries[0].skills[1].cooldown = 30.0;
     let answers = questions.answers().unwrap();
     let scarce = guide(&few, &answers, &standing).unwrap();
     let bare = guide(&few, &answers, &Standing::default()).unwrap();
