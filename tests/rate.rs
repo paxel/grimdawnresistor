@@ -353,3 +353,32 @@ fn the_first_point_of_an_effect_counts_for_the_effect_being_there() {
     );
     assert_eq!(weighting(|_| {}).parts(&bonus, 1).presence, 0.0);
 }
+
+#[test]
+fn what_a_modifier_gives_an_attack_counts_for_that_attack_alone() {
+    let fire = weighting(|q| {
+        q.source = "spells".to_string();
+        q.damage = "fire".to_string();
+    });
+    let more = node(SkillKind::Modifier, &[&[("offensiveFireModifier", 100.0)]]);
+    let weak = node(SkillKind::Attack, &[&[("offensiveFireMin", 10.0)]]);
+    let strong = node(SkillKind::Attack, &[&[("offensiveFireMin", 100.0)]]);
+    // The bonus is no bonus of the build: it doubles what the attack deals.
+    let on_weak = fire.parts_on(&more, Some(&weak), 1);
+    assert_eq!(on_weak.bonus, 0.0);
+    assert!((on_weak.pressed - fire.parts(&weak, 1).pressed).abs() < 1e-3);
+    assert!(fire.parts_on(&more, Some(&strong), 1).pressed > on_weak.pressed);
+    // Crit damage of the attack is the attack's as well.
+    let crit = node(SkillKind::Modifier, &[&[("offensiveCritDamageModifier", 50.0)]]);
+    assert_eq!(fire.parts_on(&crit, Some(&weak), 1).bonus, 0.0);
+    assert!(fire.parts_on(&crit, Some(&weak), 1).pressed > 0.0);
+    // What it takes from the enemy helps every hit of the build.
+    let shred = node(
+        SkillKind::Modifier,
+        &[&[("offensiveTotalResistanceReductionAbsoluteMin", 10.0)]],
+    );
+    assert!(fire.parts_on(&shred, Some(&weak), 1).bonus > 0.0);
+    // The modifier of an aura gives the character what it has.
+    let aura = node(SkillKind::Aura, &[&[("offensiveFireModifier", 10.0)]]);
+    assert!(fire.parts_on(&more, Some(&aura), 1).bonus > 0.0);
+}

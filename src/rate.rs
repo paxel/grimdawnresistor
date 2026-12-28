@@ -294,6 +294,15 @@ impl Weighting {
         self.asked(kind) * (1.0 - self.gear.leaves(kind)) + turned
     }
 
+    /// The percent these values add to the damage of the build's types.
+    fn percent(&self, stats: &Stats) -> f32 {
+        DamageType::ALL
+            .iter()
+            .filter(|kind| **kind != DamageType::Pets)
+            .map(|kind| self.asked(*kind) * kind.percent(stats))
+            .sum()
+    }
+
     /// The flat damage in these values that counts for the build.
     fn flat(&self, stats: &Stats) -> f32 {
         DamageType::ALL
@@ -568,10 +577,16 @@ impl Weighting {
     /// The worth of `level` points in the skill, split into what it comes
     /// from.
     pub fn parts(&self, node: &SkillNode, level: u32) -> Parts {
-        let mut parts = self.sized(node, level);
+        self.parts_on(node, None, level)
+    }
+
+    /// The same for a skill that hangs on `base`: what a modifier gives an
+    /// attack in percent counts for that attack alone.
+    pub fn parts_on(&self, node: &SkillNode, base: Option<&SkillNode>, level: u32) -> Parts {
+        let mut parts = self.sized(node, base, level);
         // A heal, an aura or a debuff is there with its first point.
         if level > 0 && level < node.max_level && Self::effect(node) {
-            let full = self.sized(node, node.max_level);
+            let full = self.sized(node, base, node.max_level);
             parts.presence = PRESENCE * (full.bonus + full.alive + full.saves).max(0.0);
         } else if level > 0 && Self::effect(node) {
             // At its full size the share is part of what it is worth.
@@ -594,7 +609,7 @@ impl Weighting {
     }
 
     /// The worth of `level` points by the size of what the skill gives.
-    fn sized(&self, node: &SkillNode, level: u32) -> Parts {
+    fn sized(&self, node: &SkillNode, base: Option<&SkillNode>, level: u32) -> Parts {
         let mut parts = Parts::default();
         if level == 0 || !self.usable(node) {
             return parts;
@@ -643,6 +658,24 @@ impl Weighting {
             SkillKind::PetModifier => parts.pets = self.pet_share() * PET_LEVEL * level as f32,
             // A modifier adds to the skill it hangs on: flat damage and
             // weapon damage count as that skill's do.
+            // What it gives an attack in percent and in crit damage, that
+            // attack has and no other: it counts by what the attack deals
+            // when it is full. What it does to the enemy helps every hit.
+            SkillKind::Modifier | SkillKind::Transmuter
+                if base.is_some_and(|base| base.kind == SkillKind::Attack) =>
+            {
+                let full = base.map_or(0.0, |base| {
+                    let top = (base.max_level as usize).min(base.stats.len().max(1)) - 1;
+                    let weapon = base.weapon_damage.get(top).copied().unwrap_or(0.0);
+                    base.stats
+                        .get(top)
+                        .map_or(0.0, |stats| self.attack(base, stats, weapon))
+                });
+                let more = self.percent(stats) + stats.get("offensiveCritDamageModifier");
+                parts.pressed = self.attack(node, stats, weapon) + full * more / 100.0;
+                parts.bonus = self.weakened(stats);
+                parts.alive = self.alive(stats);
+            }
             SkillKind::Modifier | SkillKind::Transmuter => {
                 let pressed = self.attack(node, stats, weapon);
                 if self.stats(stats) >= pressed {

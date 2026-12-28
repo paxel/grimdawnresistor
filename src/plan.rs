@@ -252,7 +252,10 @@ impl<'a> Build<'a> {
                         let base = node.parent.and_then(|parent| mastery.skills.get(parent));
                         let dead = base.is_some_and(|base| !weights.usable(base));
                         (0..=node.max_level)
-                            .map(|level| if dead { 0.0 } else { weights.skill(node, level) })
+                            .map(|level| match dead {
+                                true => 0.0,
+                                false => weights.parts_on(node, base, level).total(),
+                            })
                             .collect()
                     })
                     .collect()
@@ -393,7 +396,7 @@ impl<'a> Build<'a> {
         let base = self.base[place.mastery][place.skill?].and_then(|parent| mastery.skills.get(parent));
         Some(match base.is_some_and(|base| !self.weights.usable(base)) {
             true => Parts::default(),
-            false => self.weights.parts(node, points),
+            false => self.weights.parts_on(node, base, points),
         })
     }
 
