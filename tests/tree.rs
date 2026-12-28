@@ -172,9 +172,19 @@ fn a_summon_with_the_characters_damage_is_read_as_what_it_does_itself() {
                 ("skillLevel2", text(level)),
                 ("skillName3", text(&name("pets/pact"))),
                 ("skillLevel3", text("0")),
+                ("skillName4", text(&name("pets/immune"))),
+                ("skillLevel4", text("1")),
             ],
         );
     }
+    // What makes the totem immune is the totem's own.
+    g.arz.record(
+        &name("pets/immune"),
+        &[
+            ("Class", text("Skill_Passive")),
+            ("defensiveFire", levels(&[100.0])),
+        ],
+    );
     g.arz.record(
         &name("pets/aura"),
         &[
@@ -240,6 +250,7 @@ fn a_summon_with_the_characters_damage_is_read_as_what_it_does_itself() {
     assert_eq!(totem.stats[1].get("offensiveLifeMin"), 38.0);
     assert_eq!(totem.stats[1].get("skillLifePercent"), 4.0);
     assert_eq!(totem.stats[1].get("offensiveLifeLeechMin"), 0.0);
+    assert_eq!(totem.stats[1].get("defensiveFire"), 0.0);
     assert_eq!((totem.radius, totem.cooldown), (5.0, 4.0));
     // What its modifier gives counts for the character too.
     let pact = &skills[1];

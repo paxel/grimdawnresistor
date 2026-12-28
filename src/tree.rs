@@ -348,6 +348,14 @@ impl GameData {
                 let Some(skill) = self.db.record(skill)? else {
                     continue;
                 };
+                // A passive of the summon is the summon's own: what makes
+                // a totem immune protects the totem, not the character.
+                if skill
+                    .text("Class")
+                    .is_some_and(|class| class.starts_with("Skill_Passive"))
+                {
+                    continue;
+                }
                 let at_level = points as usize - 1;
                 self.add_skill_stats(&mut stats, &skill, at_level)?;
                 radius = radius.max(skill.number("skillTargetRadius"));
