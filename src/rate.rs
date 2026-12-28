@@ -18,6 +18,13 @@ const ATTACK_FLAT: f32 = 0.15;
 const WEAPON_DAMAGE: f32 = 0.25;
 /// What an attack counts whose source the answers did not name.
 const OFF_SOURCE: f32 = 0.3;
+/// What a percent of crit damage counts.
+const CRIT: f32 = 2.0;
+/// What a percent point counts that the enemy's resistance to the build's
+/// damage loses: it raises all of the damage, not one bonus among many.
+const REDUCTION: f32 = 8.0;
+/// What a point counts that the enemy's defensive ability loses.
+const SHRED: f32 = 0.1;
 /// What a pet is worth by itself, and per level, for a build about pets.
 const PET: f32 = 60.0;
 const PET_LEVEL: f32 = 8.0;
@@ -134,9 +141,29 @@ pub struct Weighting {
 
 impl Weighting {
     pub fn of(answers: &Answers) -> Self {
+        // Speed counts for the source it serves: attacks for weapons,
+        // casting for spells.
+        let share = |wanted: fn(Source) -> bool| {
+            if wanted(answers.source) {
+                1.0
+            } else if answers.second_source.is_some_and(wanted) {
+                SECOND
+            } else if answers.source == Source::Pets && answers.second_source.is_none() {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let defaults = Weights::default();
+        let weights = Weights {
+            attack_speed: defaults.attack_speed
+                * share(|source| matches!(source, Source::Melee | Source::Ranged)),
+            cast_speed: defaults.cast_speed * share(|source| source == Source::Spells),
+            ..defaults
+        };
         let goal = |kind: DamageType| DamageGoal {
             types: vec![kind],
-            weights: Weights::default(),
+            weights,
         };
         Self {
             answers: answers.clone(),
@@ -192,13 +219,29 @@ impl Weighting {
             .sum()
     }
 
+    /// What these values do to the enemy and to the hits that count more
+    /// than a bonus: crit damage, the resistance the enemy loses to the
+    /// damage of the build, the defensive ability it loses.
+    fn offence(&self, stats: &Stats) -> f32 {
+        let lost = self.answers.damage.resistance_reduction(stats)
+            + self
+                .answers
+                .second_damage
+                .map_or(0.0, |kind| SECOND * kind.resistance_reduction(stats));
+        let enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
+        let shred = stats.get("offensiveSlowDefensiveAbilityMin") + enemy("offensiveSlowDefensiveAbilityMin")
+            - enemy("characterDefensiveAbility").min(0.0);
+        CRIT * stats.get("offensiveCritDamageModifier") + REDUCTION * lost + SHRED * shred
+    }
+
     /// What the damage of the build gains from these values.
     pub fn damage(&self, stats: &Stats) -> f32 {
         let own = self.main.score(stats)
             + self
                 .second
                 .as_ref()
-                .map_or(0.0, |goal| SECOND * goal.score(stats));
+                .map_or(0.0, |goal| SECOND * goal.score(stats))
+            + self.offence(stats);
         self.own_share() * own + self.pet_share() * self.pets.score(stats)
     }
 
@@ -301,6 +344,7 @@ impl Weighting {
             // else it has (a debuff, a bonus while it lasts) is simply there.
             SkillKind::Attack => {
                 parts.pressed = self.attack(node, stats, weapon);
+                parts.bonus = self.own_share() * self.offence(stats);
                 parts.alive = self.alive(stats);
             }
             // A pet is worth what the build makes of pets: nothing for a
@@ -415,6 +459,8 @@ impl Weighting {
                 }
             })
             .sum();
-        self.own_share() * SECOND * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0)) + self.alive(stats)
+        self.own_share()
+            * (SECOND * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0)) + self.offence(stats))
+            + self.alive(stats)
     }
 }

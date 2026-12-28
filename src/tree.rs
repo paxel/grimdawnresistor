@@ -237,7 +237,7 @@ impl GameData {
                     let behind = self.behind(&record)?;
                     for (level, stats) in node.stats.iter_mut().enumerate() {
                         for other in &behind {
-                            self.add_stats(stats, other, level)?;
+                            self.add_skill_stats(stats, other, level)?;
                         }
                     }
                 }
@@ -301,12 +301,12 @@ impl GameData {
                     continue;
                 };
                 let at_level = points as usize - 1;
-                self.add_stats(&mut stats, &skill, at_level)?;
+                self.add_skill_stats(&mut stats, &skill, at_level)?;
                 radius = radius.max(skill.number("skillTargetRadius"));
                 if let Some(buff) = skill.text("buffSkillName")
                     && let Some(buff) = self.db.record(buff)?
                 {
-                    self.add_stats(&mut stats, &buff, at_level)?;
+                    self.add_skill_stats(&mut stats, &buff, at_level)?;
                     radius = radius.max(buff.number("skillTargetRadius"));
                 }
             }
@@ -370,9 +370,9 @@ impl GameData {
         let mut stats = Vec::new();
         for level in 0..max_level as usize {
             let mut sum = Stats::default();
-            self.add_stats(&mut sum, record, level)?;
+            self.add_skill_stats(&mut sum, record, level)?;
             if let Some(buff) = buff {
-                self.add_stats(&mut sum, buff, level)?;
+                self.add_skill_stats(&mut sum, buff, level)?;
             }
             stats.push(sum);
         }

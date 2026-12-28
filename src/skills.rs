@@ -104,7 +104,27 @@ impl SkillGoal {
     }
 }
 
+/// Before the field of a value that a skill puts on the enemy, not on the
+/// character: what a debuff takes from resistances and defensive ability.
+pub const ENEMY_PREFIX: &str = "enemy:";
+
 impl GameData {
+    /// Adds what a skill record gives, like [`Self::add_stats`]; the values
+    /// of a debuff go to the enemy, under [`ENEMY_PREFIX`].
+    pub fn add_skill_stats(&self, stats: &mut Stats, record: &Record, index: usize) -> Result<()> {
+        let debuff = record.number("debufSkill") > 0.0
+            || record.text("Class").is_some_and(|class| class.contains("Debuf"));
+        if !debuff {
+            return self.add_stats(stats, record, index);
+        }
+        let mut enemy = Stats::default();
+        self.add_stats(&mut enemy, record, index)?;
+        for (field, value) in enemy.iter() {
+            stats.add(&format!("{ENEMY_PREFIX}{field}"), value);
+        }
+        Ok(())
+    }
+
     /// Adds what a record gives to summed item values: its own values, its
     /// bonus levels to skills and its bonuses to pets. `index` is the number
     /// of the value to take where a field has several.

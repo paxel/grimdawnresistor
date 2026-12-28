@@ -131,6 +131,34 @@ impl DamageType {
         }
     }
 
+    /// What the enemy's resistance to this damage loses by these values of
+    /// a skill, in percent points: what a debuff takes from it and what
+    /// an attack reduces.
+    pub fn resistance_reduction(self, stats: &Stats) -> f32 {
+        if self == Self::Pets {
+            return 0.0;
+        }
+        let part = match self {
+            Self::Bleeding => "Bleeding",
+            other => other.field_part().0,
+        };
+        let on_enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
+        // A debuff lowers a resistance by a negative value of its own.
+        let lowered = |field: &str| -on_enemy(field).min(0.0);
+        // An attack reduces it, whether the record is a debuff or not.
+        let reduced = |field: &str| stats.get(field) + on_enemy(field);
+        let mut lost = lowered(&format!("defensive{part}"))
+            + lowered("defensiveAllResistance")
+            + reduced(&format!("offensive{part}ResistanceReductionAbsoluteMin"))
+            + reduced("offensiveTotalResistanceReductionAbsoluteMin")
+            + reduced("offensiveTotalResistanceReductionPercentMin") / 2.0;
+        if ["Fire", "Cold", "Lightning"].contains(&part) {
+            lost += lowered("defensiveElementalResistance")
+                + reduced("offensiveElementalResistanceReductionAbsoluteMin");
+        }
+        lost
+    }
+
     fn is_elemental(self) -> bool {
         matches!(self, Self::Fire | Self::Cold | Self::Lightning)
     }

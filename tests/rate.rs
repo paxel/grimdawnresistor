@@ -228,3 +228,42 @@ fn what_is_at_odds_with_the_answers_is_said_in_words() {
     swing.weapon_damage = vec![120.0];
     assert!(melee.odds(&swing).is_empty());
 }
+
+#[test]
+fn crit_damage_and_what_the_enemy_loses_count_for_the_damage() {
+    let pierce = weighting(|q| q.damage = "pierce".to_string());
+    assert!(pierce.stats(&stats(&[("offensiveCritDamageModifier", 10.0)])) > 0.0);
+    // A debuff lowers the enemy's resistance to the damage of the build;
+    // its values are no loss of the character.
+    let cry = stats(&[
+        ("enemy:defensivePierce", -20.0),
+        ("enemy:characterDefensiveAbility", -100.0),
+    ]);
+    assert!(pierce.stats(&cry) > 0.0);
+    let fire = weighting(|q| q.damage = "fire".to_string());
+    assert!(pierce.stats(&cry) > fire.stats(&cry));
+    // Reduced resistance of every kind, and of all elements for one of them.
+    let all = stats(&[("offensiveTotalResistanceReductionAbsoluteMin", 10.0)]);
+    assert_eq!(pierce.stats(&all), fire.stats(&all));
+    let elemental = stats(&[("enemy:defensiveElementalResistance", -10.0)]);
+    assert!(fire.stats(&elemental) > 0.0);
+    assert_eq!(pierce.stats(&elemental), 0.0);
+    // A resistance point counts more than a percent of damage bonus.
+    let bonus = stats(&[("offensivePierceModifier", 10.0)]);
+    assert!(pierce.stats(&stats(&[("enemy:defensivePierce", -10.0)])) > pierce.stats(&bonus));
+    // An attack that carries a debuff is worth it beside its damage.
+    let attack = node(SkillKind::Attack, &[&[("enemy:defensivePierce", -20.0)]]);
+    assert!(pierce.parts(&attack, 1).bonus > 0.0);
+}
+
+#[test]
+fn speed_counts_for_the_source_it_serves() {
+    let melee = weighting(|_| {});
+    let spells = weighting(|q| q.source = "spells".to_string());
+    let attack = stats(&[("characterAttackSpeedModifier", 10.0)]);
+    let cast = stats(&[("characterSpellCastSpeedModifier", 10.0)]);
+    assert!(melee.stats(&attack) > 0.0 && melee.stats(&cast) == 0.0);
+    assert!(spells.stats(&cast) > 0.0 && spells.stats(&attack) == 0.0);
+    let both = weighting(|q| q.second_source = "spells".to_string());
+    assert_eq!(both.stats(&cast), melee.stats(&attack) / 2.0);
+}

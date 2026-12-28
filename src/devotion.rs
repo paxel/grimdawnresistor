@@ -186,11 +186,11 @@ impl GameData {
                 link: None,
             }));
         };
-        self.add_stats(&mut stats, &record, POWER_LEVEL)?;
+        self.add_skill_stats(&mut stats, &record, POWER_LEVEL)?;
         if let Some(buff) = record.text("buffSkillName")
             && let Some(buff) = self.db.record(buff)?
         {
-            self.add_stats(&mut stats, &buff, POWER_LEVEL)?;
+            self.add_skill_stats(&mut stats, &buff, POWER_LEVEL)?;
         }
         let weapon = record.numbers("weaponDamagePct");
         Ok(Some(Star {
