@@ -471,3 +471,36 @@ fn a_transmuter_that_shortens_the_wait_is_worth_a_number() {
     quick.cooldown = -4.0;
     assert!(weights.skill(&quick, 1).is_finite());
 }
+
+#[test]
+fn a_pressed_skill_counts_by_the_share_of_the_time_it_lasts() {
+    let weights = weighting(|q| q.damage = "fire".to_string());
+    let levels: &[&[(&str, f32)]] = &[&[
+        ("offensiveFireModifier", 100.0),
+        ("defensiveFire", 20.0),
+        ("skillLifePercent", 10.0),
+    ]];
+    let mut always = node(SkillKind::Buff, levels);
+    always.duration = 10.0;
+    always.cooldown = 10.0;
+    let mut short = always.clone();
+    short.cooldown = 40.0;
+    // Ten seconds of every forty: a quarter of the bonus.
+    let (full, part) = (weights.parts(&always, 1), weights.parts(&short, 1));
+    assert!((part.bonus - 0.25 * full.bonus).abs() < 1e-3);
+    // The heal comes at once, whatever the buff lasts.
+    let heal = weights.alive(&stats(&[("skillLifePercent", 10.0)]));
+    assert!((part.alive - heal - 0.25 * (full.alive - heal)).abs() < 1e-3);
+    // A debuff an attack leaves counts the same way; its damage does not.
+    let hit: &[&[(&str, f32)]] = &[&[("offensiveFireMin", 100.0), ("enemy:defensiveFire", -20.0)]];
+    let mut curse = node(SkillKind::Attack, hit);
+    curse.duration = 3.0;
+    curse.cooldown = 6.0;
+    let mut lasting = curse.clone();
+    lasting.duration = 6.0;
+    assert!((weights.parts(&curse, 1).bonus - 0.5 * weights.parts(&lasting, 1).bonus).abs() < 1e-3);
+    assert_eq!(
+        weights.parts(&curse, 1).pressed,
+        weights.parts(&lasting, 1).pressed
+    );
+}

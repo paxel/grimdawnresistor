@@ -817,6 +817,21 @@ impl Weighting {
                 }
             }
         }
+        // What a pressed skill gives while it lasts is there for the share
+        // of the time it lasts; what it heals at once is not.
+        let pressed = matches!(node.kind, SkillKind::Attack | SkillKind::Buff) && node.gives.is_empty();
+        if pressed && !node.low_health && node.duration > 0.0 && node.cooldown > node.duration {
+            let lasts = node.duration / node.cooldown;
+            let mut heal = Stats::default();
+            for (field, amount) in stats.iter() {
+                if field.starts_with("skillLife") {
+                    heal.add(field, amount);
+                }
+            }
+            let at_once = self.alive(&heal).min(parts.alive);
+            parts.alive = at_once + lasts * (parts.alive - at_once);
+            parts.bonus *= lasts;
+        }
         // What fires when the health is low is on only then, and then it
         // is what keeps the character alive.
         if node.low_health {
