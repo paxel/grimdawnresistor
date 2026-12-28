@@ -164,3 +164,67 @@ fn pets_count_for_a_pet_build_and_the_play_style_shifts_passives_and_attacks() {
     let many = weighting(|q| q.style = "many".to_string());
     assert!(melee.skill(&passive, 1) > many.skill(&passive, 1));
 }
+
+#[test]
+fn the_parts_of_a_worth_add_up_to_it_and_name_what_counts_most() {
+    let melee = weighting(|_| {});
+    let mut swing = node(
+        SkillKind::Attack,
+        &[&[("offensivePhysicalMin", 10.0), ("characterLife", 100.0)]],
+    );
+    swing.weapon_damage = vec![120.0];
+    let aura = node(
+        SkillKind::Aura,
+        &[&[
+            ("offensivePhysicalModifier", 20.0),
+            ("defensiveProtectionModifier", 5.0),
+        ]],
+    );
+    let pet = node(SkillKind::Pet, &[&[]]);
+    let mut form = node(SkillKind::Buff, &[&[]]);
+    form.gives = vec![swing.clone()];
+    for skill in [&swing, &aura, &pet, &form] {
+        for weights in [&melee, &weighting(|q| q.source = "pets".to_string())] {
+            assert_eq!(weights.parts(skill, 1).total(), weights.skill(skill, 1));
+        }
+    }
+    let parts = melee.parts(&swing, 1);
+    assert!(parts.pressed > 0.0 && parts.alive > 0.0 && parts.bonus == 0.0);
+    assert_eq!(parts.most(), Some("its damage when pressed"));
+    let text = parts.text();
+    assert!(text.starts_with("damage when pressed "), "{text}");
+    assert!(text.contains(", staying alive "), "{text}");
+    assert_eq!(melee.parts(&aura, 1).most(), Some("its bonuses to the damage"));
+    assert_eq!(melee.parts(&form, 1).most(), Some("the attacks its form gives"));
+    // Nothing is said plainly.
+    assert_eq!(melee.parts(&pet, 1).most(), None);
+    assert_eq!(melee.parts(&pet, 1).text(), "nothing the answers ask for");
+}
+
+#[test]
+fn what_is_at_odds_with_the_answers_is_said_in_words() {
+    let melee = weighting(|_| {});
+    // A pet in a build without pets.
+    let pet = node(SkillKind::Pet, &[&[]]);
+    assert_eq!(melee.odds(&pet), ["pets are no damage source of this build"]);
+    assert!(weighting(|q| q.source = "pets".to_string()).odds(&pet).is_empty());
+    // A spell of another damage type that waits long, in a melee build.
+    let mut curse = node(SkillKind::Attack, &[&[("offensiveLifeMin", 50.0)]]);
+    curse.cooldown = 6.0;
+    assert_eq!(
+        melee.odds(&curse),
+        [
+            "it is a spell, which is no damage source of this build",
+            "it waits 6 s between two uses",
+            "it deals vitality damage, the build is about physical"
+        ]
+    );
+    // A skill for a weapon the build does not hold.
+    let mut shot = node(SkillKind::Attack, &[&[("offensivePhysicalMin", 5.0)]]);
+    shot.weapons = vec!["Ranged2h"];
+    assert_eq!(melee.odds(&shot), ["the build cannot use it with its weapons"]);
+    // Nothing is at odds with a swing of the weapon.
+    let mut swing = node(SkillKind::Attack, &[&[("offensivePhysicalMin", 10.0)]]);
+    swing.weapon_damage = vec![120.0];
+    assert!(melee.odds(&swing).is_empty());
+}

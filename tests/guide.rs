@@ -160,6 +160,32 @@ fn the_plan_names_masteries_where_the_points_end_and_every_step() {
     assert!(levels[0].starts_with("Level 2: Soldier +"), "{}", levels[0]);
     assert!(levels[0].ends_with("; physique +1"), "{}", levels[0]);
     assert_eq!(levels.len(), 99);
+    // The first point of a skill and the first star of a constellation
+    // come with a reason, on a line of its own: words, then the worth and
+    // its parts.
+    let why = lines(&guide, "    why Whirl: ");
+    assert_eq!(why.len(), 1);
+    assert!(
+        why[0].starts_with("    why Whirl: for its damage when pressed. At 12 points it is worth "),
+        "{}",
+        why[0]
+    );
+    assert!(why[0].contains(" (damage when pressed "), "{}", why[0]);
+    assert!(why[0].ends_with(" a point."), "{}", why[0]);
+    let why = lines(&guide, "    why Bat: ");
+    assert_eq!(why.len(), 1);
+    assert!(
+        why[0].starts_with("    why Bat: the plan ends with 2 of its stars, worth "),
+        "{}",
+        why[0]
+    );
+    assert!(why[0].contains("its power "), "{}", why[0]);
+    let reasons = guide
+        .lines
+        .iter()
+        .filter(|line| line.text.starts_with("    why "));
+    assert!(reasons.clone().count() > 2);
+    assert!(reasons.clone().all(|line| line.kind == LineKind::Note));
     // A named mastery is not marked as proposed.
     let named = Questions {
         masteries: "soldier".to_string(),
@@ -324,5 +350,85 @@ fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
             .starts_with("Level 100: respec now: take out Swing -10 (0); put in Fire Hands +10 (10)"),
         "{}",
         turn[0].text
+    );
+    // What goes says why, with the numbers of what goes and what comes.
+    let at = guide
+        .lines
+        .iter()
+        .position(|line| line.kind == LineKind::Turn)
+        .unwrap();
+    let after: Vec<&str> = guide.lines[at + 1..]
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        after[0].starts_with(
+            "    why Swing goes: it hits with the weapon, which is no damage source of this build; \
+             it deals physical damage, the build is about fire. Its 10 points are worth "
+        ),
+        "{}",
+        after[0]
+    );
+    assert!(
+        after[1].starts_with("    What comes out was worth "),
+        "{}",
+        after[1]
+    );
+    assert!(
+        after[2].starts_with("    why Fire Hands: for its bonuses to the damage. At 10 points it is worth "),
+        "{}",
+        after[2]
+    );
+}
+
+#[test]
+fn a_constellation_that_goes_says_why() {
+    // A character that holds the turtle, whose stars give armour; the
+    // answers want damage and leech, and a third constellation serves them.
+    let questions = Questions {
+        survive: "leech".to_string(),
+        second_survive: String::new(),
+        ..Questions::default()
+    };
+    let mut tables = tables();
+    tables.devotion_points = 4;
+    let mut wolf = tables.constellations[0].clone();
+    wolf.name = "Wolf".to_string();
+    wolf.record = "records/ui/skills/devotion/constellations/wolf.dbr".to_string();
+    for (n, star) in wolf.stars.iter_mut().enumerate() {
+        star.record = format!("records/skills/devotion/wolf_{n}.dbr");
+        star.stats = stats(&[("offensivePhysicalModifier", 60.0)]);
+        star.power = None;
+    }
+    tables.constellations.push(wolf);
+    let standing = Standing {
+        level: 100,
+        skill_points: 0,
+        devotion_points: 0,
+        skills: vec![
+            ("records/skills/devotion/turtle_0.dbr".to_string(), 1),
+            ("records/skills/devotion/turtle_1.dbr".to_string(), 1),
+            ("records/skills/devotion/bat_0.dbr".to_string(), 1),
+            ("records/skills/devotion/bat_1.dbr".to_string(), 1),
+        ],
+    };
+    let guide = guide(&tables, &questions.answers().unwrap(), &standing).unwrap();
+    let text = guide.text();
+    let why = lines(&guide, "    why Turtle goes: ");
+    assert_eq!(why.len(), 1, "{text}");
+    assert!(
+        why[0].starts_with("    why Turtle goes: the plan does not end with it. Its 2 stars are worth "),
+        "{}",
+        why[0]
+    );
+    assert!(
+        why[0].contains(" a point; the stars the plan ends with bring "),
+        "{}",
+        why[0]
+    );
+    assert_eq!(
+        lines(&guide, "    why Wolf: the plan ends with 2 of its stars").len(),
+        1,
+        "{text}"
     );
 }

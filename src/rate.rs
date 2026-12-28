@@ -50,6 +50,68 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
     }
 }
 
+/// What a skill is worth to a build, split into what the worth comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Parts {
+    /// The damage it deals when it is pressed.
+    pub pressed: f32,
+    /// The bonuses to the damage of the build that are simply there.
+    pub bonus: f32,
+    /// What it does for staying alive.
+    pub alive: f32,
+    /// What it does for the pets.
+    pub pets: f32,
+    /// What the attacks do that a form gives.
+    pub form: f32,
+    /// What all but the form counts for the play style the answers want.
+    pub buttons: f32,
+}
+
+impl Parts {
+    pub fn total(&self) -> f32 {
+        self.buttons * (self.bonus + self.alive + self.pressed + self.pets) + self.form
+    }
+
+    /// The parts that are not nothing, as text: "staying alive 11.1, …".
+    pub fn text(&self) -> String {
+        let named = [
+            ("damage when pressed", self.buttons * self.pressed),
+            ("damage bonuses", self.buttons * self.bonus),
+            ("staying alive", self.buttons * self.alive),
+            ("pets", self.buttons * self.pets),
+            ("the attacks of the form", self.form),
+        ];
+        let parts: Vec<String> = named
+            .iter()
+            .filter(|(_, worth)| worth.abs() >= 0.05)
+            .map(|(name, worth)| format!("{name} {worth:.1}"))
+            .collect();
+        match parts.is_empty() {
+            true => "nothing the answers ask for".to_string(),
+            false => parts.join(", "),
+        }
+    }
+
+    /// The part that counts most, in words; `None` when all are nothing.
+    pub fn most(&self) -> Option<&'static str> {
+        let named = [
+            ("its damage when pressed", self.buttons * self.pressed),
+            ("its bonuses to the damage", self.buttons * self.bonus),
+            ("staying alive", self.buttons * self.alive),
+            ("the pets", self.buttons * self.pets),
+            ("the attacks its form gives", self.form),
+        ];
+        named
+            .iter()
+            .filter(|(_, worth)| *worth > 0.0)
+            .fold(None, |best: Option<(&str, f32)>, (name, worth)| match best {
+                Some((_, most)) if most >= *worth => best,
+                _ => Some((name, *worth)),
+            })
+            .map(|(name, _)| name)
+    }
+}
+
 const WAYS: [Survive; 5] = [
     Survive::Armor,
     Survive::Life,
@@ -211,46 +273,127 @@ impl Weighting {
     /// What `level` points in the skill are worth to the build; 0 for a
     /// skill the build cannot use.
     pub fn skill(&self, node: &SkillNode, level: u32) -> f32 {
+        self.parts(node, level).total()
+    }
+
+    /// The worth of `level` points in the skill, split into what it comes
+    /// from.
+    pub fn parts(&self, node: &SkillNode, level: u32) -> Parts {
+        let mut parts = Parts::default();
         if level == 0 || !self.usable(node) {
-            return 0.0;
+            return parts;
         }
         let at = (level.min(node.max_level) - 1) as usize;
         let Some(stats) = node.stats.get(at) else {
-            return 0.0;
+            return parts;
         };
         let weapon = node.weapon_damage.get(at).copied().unwrap_or(0.0);
-        let buttons = match (self.answers.style, node.kind) {
+        parts.buttons = match (self.answers.style, node.kind) {
             (Style::Few, SkillKind::Passive | SkillKind::Aura) => 1.2,
             (Style::Many, SkillKind::Attack | SkillKind::Buff) => 1.2,
             _ => 1.0,
         };
-        let worth = match node.kind {
+        match node.kind {
             // Flat damage of an attack is dealt when it is pressed; what
             // else it has (a debuff, a bonus while it lasts) is simply there.
-            SkillKind::Attack => self.attack(node, stats, weapon) + self.alive(stats),
+            SkillKind::Attack => {
+                parts.pressed = self.attack(node, stats, weapon);
+                parts.alive = self.alive(stats);
+            }
+            // A pet is worth what the build makes of pets: nothing for a
+            // build without them.
             SkillKind::Pet => {
-                // A pet is worth what the build makes of pets: nothing
-                // for a build without them.
-                self.pet_share() * (PET + PET_LEVEL * level as f32 + self.stats(stats))
+                parts.pets = self.pet_share() * (PET + PET_LEVEL * level as f32 + self.stats(stats));
             }
             SkillKind::Passive | SkillKind::Aura | SkillKind::Buff => {
-                self.stats(stats) + self.attack(node, &Stats::default(), weapon)
+                parts.bonus = self.damage(stats);
+                parts.alive = self.alive(stats);
+                parts.pressed = self.attack(node, &Stats::default(), weapon);
             }
+            // What a pet learns counts like more levels of the pet.
+            SkillKind::PetModifier => parts.pets = self.pet_share() * PET_LEVEL * level as f32,
             // A modifier adds to the skill it hangs on: flat damage and
             // weapon damage count as that skill's do.
-            // What a pet learns counts like more levels of the pet.
-            SkillKind::PetModifier => self.pet_share() * PET_LEVEL * level as f32,
             SkillKind::Modifier | SkillKind::Transmuter => {
-                self.stats(stats).max(self.attack(node, stats, weapon))
+                let pressed = self.attack(node, stats, weapon);
+                if self.stats(stats) >= pressed {
+                    parts.bonus = self.damage(stats);
+                    parts.alive = self.alive(stats);
+                } else {
+                    parts.pressed = pressed;
+                }
             }
-        };
+        }
         // A form is what the attacks it gives do: the best of them counts.
-        let given = node
+        parts.form = node
             .gives
             .iter()
             .map(|given| self.skill(given, level))
             .fold(0.0, f32::max);
-        buttons * worth + given
+        parts
+    }
+
+    /// What keeps the worth of a skill low for this build, in words; empty
+    /// when nothing about the skill is at odds with the answers.
+    pub fn odds(&self, node: &SkillNode) -> Vec<String> {
+        let mut odds = Vec::new();
+        if !self.usable(node) {
+            odds.push("the build cannot use it with its weapons".to_string());
+            return odds;
+        }
+        let top = node.max_level.saturating_sub(1) as usize;
+        let stats = node.stats.get(top);
+        let weapon = node.weapon_damage.get(top).copied().unwrap_or(0.0);
+        match node.kind {
+            SkillKind::Pet | SkillKind::PetModifier => {
+                if self.pet_share() == 0.0 {
+                    odds.push("pets are no damage source of this build".to_string());
+                }
+                return odds;
+            }
+            SkillKind::Attack => {
+                let swings = weapon > 0.0;
+                let wanted = |source: Source| match source {
+                    Source::Melee | Source::Ranged => swings,
+                    Source::Spells => !swings,
+                    Source::Pets => false,
+                };
+                if !wanted(self.answers.source) && !self.answers.second_source.is_some_and(wanted) {
+                    odds.push(match swings {
+                        true => {
+                            "it hits with the weapon, which is no damage source of this build".to_string()
+                        }
+                        false => "it is a spell, which is no damage source of this build".to_string(),
+                    });
+                }
+                if node.cooldown >= 4.0 {
+                    odds.push(format!("it waits {} s between two uses", node.cooldown.round()));
+                }
+            }
+            _ => {}
+        }
+        // The damage it deals itself, against the damage the build is about.
+        if let Some(stats) = stats {
+            let asked = [Some(self.answers.damage), self.answers.second_damage];
+            let own = DamageType::ALL.iter().map(|kind| (kind.flat(stats), *kind)).fold(
+                None,
+                |best: Option<(f32, DamageType)>, (flat, kind)| match best {
+                    Some((most, _)) if most >= flat => best,
+                    _ => (flat > 0.0).then_some((flat, kind)),
+                },
+            );
+            if let Some((_, kind)) = own
+                && !asked.contains(&Some(kind))
+                && asked.iter().flatten().all(|kind| kind.flat(stats) <= 0.0)
+            {
+                odds.push(format!(
+                    "it deals {} damage, the build is about {}",
+                    kind.name(),
+                    self.answers.damage.name()
+                ));
+            }
+        }
+        odds
     }
 
     /// What the celestial power of a star is worth: an attack that fires

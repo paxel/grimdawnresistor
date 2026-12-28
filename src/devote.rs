@@ -43,37 +43,80 @@ fn short(have: &Affinity, need: &Affinity) -> Affinity {
     short
 }
 
+/// What a star is worth to a build, split into what the worth comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StarParts {
+    /// The bonuses to the damage of the build.
+    pub damage: f32,
+    /// What it does for staying alive.
+    pub alive: f32,
+    /// What its celestial power does.
+    pub power: f32,
+}
+
+impl StarParts {
+    pub fn total(&self) -> f32 {
+        self.damage + self.alive + self.power
+    }
+
+    /// The parts that are not nothing, as text.
+    pub fn text(&self) -> String {
+        let named = [
+            ("damage bonuses", self.damage),
+            ("staying alive", self.alive),
+            ("its power", self.power),
+        ];
+        let parts: Vec<String> = named
+            .iter()
+            .filter(|(_, worth)| worth.abs() >= 0.05)
+            .map(|(name, worth)| format!("{name} {worth:.1}"))
+            .collect();
+        match parts.is_empty() {
+            true => "nothing the answers ask for".to_string(),
+            false => parts.join(", "),
+        }
+    }
+}
+
 /// The devotion tree with what each star is worth to a build.
 #[derive(Debug, Clone)]
 pub struct Sky<'a> {
     pub constellations: &'a [Constellation],
     /// Per constellation and star: what it is worth.
     worth: Vec<Vec<f32>>,
+    /// Per constellation and star: what that worth comes from.
+    parts: Vec<Vec<StarParts>>,
     /// The most points a character has.
     points: u32,
 }
 
 impl<'a> Sky<'a> {
     pub fn new(constellations: &'a [Constellation], weights: &Weighting, points: u32) -> Self {
-        let worth = constellations
+        let parts: Vec<Vec<StarParts>> = constellations
             .iter()
             .map(|constellation| {
                 constellation
                     .stars
                     .iter()
-                    .map(|star| {
-                        let power = star
+                    .map(|star| StarParts {
+                        damage: weights.damage(&star.stats),
+                        alive: weights.alive(&star.stats),
+                        power: star
                             .power
                             .as_ref()
-                            .map_or(0.0, |power| weights.power(&power.stats, power.weapon_damage));
-                        weights.stats(&star.stats) + power
+                            .map_or(0.0, |power| weights.power(&power.stats, power.weapon_damage)),
                     })
                     .collect()
             })
             .collect();
+        let worth = parts
+            .iter()
+            .map(|stars| stars.iter().map(StarParts::total).collect())
+            .collect();
         Self {
             constellations,
             worth,
+            parts,
             points,
         }
     }
@@ -102,6 +145,18 @@ impl<'a> Sky<'a> {
             }
         }
         worth
+    }
+
+    /// What these stars of a constellation are worth, split into parts.
+    pub fn parts(&self, constellation: usize, stars: impl Iterator<Item = usize>) -> StarParts {
+        let mut sum = StarParts::default();
+        for star in stars {
+            let part = self.parts[constellation][star];
+            sum.damage += part.damage;
+            sum.alive += part.alive;
+            sum.power += part.power;
+        }
+        sum
     }
 
     /// What one star is worth to the build.

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The wizard is a second mode of gdr next to the gear search: the window and the terminal front end start with a screen that offers both, and `Esc` goes back to it; on the command line it is `--wizard` ([gdr-1060](https://github.com/paxel/grimdawnresistor/issues/61), [gdr-1067](https://github.com/paxel/grimdawnresistor/issues/68)).
 - The wizard takes the names of skills to keep: the plan never takes them out and fills them first ([gdr-1069](https://github.com/paxel/grimdawnresistor/issues/70)).
 - `--shrines`, and a third entry of the start screen, list the devotion shrines of the game in the order of the story: restored or open on each difficulty, the area, and what an open shrine wants ([gdr-1070](https://github.com/paxel/grimdawnresistor/issues/71)).
+- The plan gives a reason for every skill or constellation it takes out and for the first point of each one it takes: in words, then the worth it went by, split into its parts ([gdr-1071](https://github.com/paxel/grimdawnresistor/issues/72)).
 
 ---
 

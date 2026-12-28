@@ -5,7 +5,7 @@
 //! not counted, and no skill goes above the most points it takes.
 
 use crate::damage::DamageType;
-use crate::rate::Weighting;
+use crate::rate::{Parts, Weighting};
 use crate::tree::{Mastery, SkillKind};
 use crate::wizard::{Answers, Source, Style, Survive};
 use crate::{Error, Result};
@@ -216,6 +216,8 @@ pub struct Build<'a> {
     attributes: Vec<Attribute>,
     /// The skills the player wants kept and filled.
     keep: Vec<Place>,
+    /// What rated the skills, for the reasons of the plan.
+    weights: Weighting,
 }
 
 impl<'a> Build<'a> {
@@ -279,6 +281,7 @@ impl<'a> Build<'a> {
             .max(pressed.len()),
             attributes: attributes(attribute_shares(answers)),
             keep,
+            weights: weights.clone(),
         }
     }
 
@@ -314,6 +317,69 @@ impl<'a> Build<'a> {
         now
     }
 
+    /// What `points` points in a skill are worth, split into what the
+    /// worth comes from; `None` for a bar.
+    pub fn parts(&self, place: Place, points: u32) -> Option<Parts> {
+        let mastery = self.masteries[place.mastery];
+        let node = &mastery.skills[place.skill?];
+        let base = node.parent.and_then(|parent| mastery.skills.get(parent));
+        Some(match base.is_some_and(|base| !self.weights.usable(base)) {
+            true => Parts::default(),
+            false => self.weights.parts(node, points),
+        })
+    }
+
+    /// What keeps a skill small in the build, in words: a rule the plan
+    /// keeps, then what about the skill is at odds with the answers.
+    pub fn odds(&self, target: &Allocation, place: Place) -> Vec<String> {
+        let mastery = self.masteries[place.mastery];
+        let Some(skill) = place.skill else {
+            return Vec::new();
+        };
+        let node = &mastery.skills[skill];
+        let mut odds = Vec::new();
+        if let Some(base) = node.parent.and_then(|parent| mastery.skills.get(parent))
+            && !self.weights.usable(base)
+        {
+            odds.push(format!(
+                "it hangs on {}, which the build cannot use with its weapons",
+                base.name
+            ));
+            return odds;
+        }
+        // The rules of `allowed` that a point more in it would break.
+        let others = |wanted: &dyn Fn(&crate::tree::SkillNode) -> bool| -> Vec<&str> {
+            let mut names = Vec::new();
+            for (m, other) in self.masteries.iter().enumerate() {
+                for (s, held) in other.skills.iter().enumerate() {
+                    let same = m == place.mastery && s == skill;
+                    if !same && target.skills[m][s] > 0 && wanted(held) {
+                        names.push(held.name.as_str());
+                    }
+                }
+            }
+            names
+        };
+        if node.kind == SkillKind::Attack {
+            let pressed = others(&|held| held.kind == SkillKind::Attack);
+            if pressed.len() >= self.attacks {
+                odds.push(format!(
+                    "the build presses {} skills to deal damage and has them: {}",
+                    self.attacks,
+                    pressed.join(", ")
+                ));
+            }
+        }
+        if node.exclusive {
+            let other = others(&|held| held.exclusive);
+            if let Some(other) = other.first() {
+                odds.push(format!("only one such skill can be on, and that is {other}"));
+            }
+        }
+        odds.extend(self.weights.odds(node));
+        odds
+    }
+
     /// The name of a place.
     pub fn name(&self, place: Place) -> &str {
         let mastery = self.masteries[place.mastery];
@@ -332,7 +398,8 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn worth_at(&self, place: Place, points: u32) -> f32 {
+    /// What `points` points in a place are worth to the build.
+    pub fn worth_at(&self, place: Place, points: u32) -> f32 {
         let values = match place.skill {
             Some(skill) => &self.skills[place.mastery][skill],
             None => &self.bars[place.mastery],

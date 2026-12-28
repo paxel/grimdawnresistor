@@ -327,6 +327,23 @@ The plan has these parts:
   more elsewhere.
 - **Celestial powers**: the line that brings a power names the skill to bind it to, and a later
   line says when it moves to a better skill.
+- **Reasons**: under a step, a line for every skill or constellation that loses points and for
+  every one that gets its first point. Words first, then the numbers the plan went by:
+
+  ```
+  why Wendigo Totem goes: pets are no damage source of this build. Its 4 points are worth 0.0
+      (nothing the answers ask for), 0.0 a point.
+  why Bat goes: the plan does not end with it. Its 5 stars are worth 43.2 (damage bonuses 1.5,
+      staying alive 3.0, its power 38.8), 8.6 a point; the stars the plan ends with bring 19.3
+      a point.
+  why Upheaval: for its bonuses to the damage. At 10 points it is worth 234.0 (damage when
+      pressed 90.0, damage bonuses 144.0), 23.4 a point.
+  ```
+
+  The worth is the weighted sum described below, split into what it comes from: the damage
+  when the skill is pressed, bonuses to the damage, staying alive, pets, the attacks of a form,
+  and for a star its celestial power. A reason shows what the plan thinks of a skill; when that
+  is wrong for the build, "Skills to keep" overrules it.
 
 Skills and stars are rated by weighted sums, the way the gear search rates items: every value a
 skill gives times a weight the answers decide. Nothing is simulated, so the plan is a sound

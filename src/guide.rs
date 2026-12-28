@@ -301,6 +301,205 @@ fn devotion_line(sky: &Sky, step: &DevotionStep, level: u32, binds: &[String]) -
     }
 }
 
+fn note(text: String) -> Line {
+    Line {
+        kind: LineKind::Note,
+        text,
+    }
+}
+
+/// "Its 1 point is" or "Its 4 points are".
+fn count(number: u32, before: &str, one: &str, many: &str) -> String {
+    match number {
+        1 => format!("{before} 1 {one}"),
+        number => format!("{before} {number} {many}"),
+    }
+}
+
+fn held(allocation: &Allocation, place: Place) -> u32 {
+    match place.skill {
+        Some(skill) => allocation.skills[place.mastery][skill],
+        None => allocation.bars[place.mastery],
+    }
+}
+
+/// The reasons of a level's step, a line each: why a skill loses points,
+/// and why a skill gets its first point. `before` is where the points
+/// were, `target` where the plan wants them, `ends` where its steps end.
+fn skill_reasons(
+    build: &Build,
+    before: &Allocation,
+    target: &Allocation,
+    ends: &Allocation,
+    step: &LevelStep,
+) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for out in step.take_out.iter().filter(|out| out.place.skill.is_some()) {
+        let had = held(before, out.place);
+        let name = build.name(out.place);
+        let goes = match out.total {
+            0 => format!("why {name} goes"),
+            left => format!("why {name} goes down to {left}"),
+        };
+        let odds = build.odds(target, out.place);
+        let worth = build.worth_at(out.place, had);
+        let cause = match odds.is_empty() {
+            true if worth < 0.05 => "nothing it gives is among what the answers ask for".to_string(),
+            true => "its points bring more elsewhere".to_string(),
+            false => odds.join("; "),
+        };
+        let parts = build.parts(out.place, had).unwrap_or_default();
+        lines.push(note(format!(
+            "    {goes}: {cause}. {} worth {worth:.1} ({}), {:.1} a point.",
+            count(had, "Its", "point is", "points are"),
+            parts.text(),
+            worth / had.max(1) as f32
+        )));
+    }
+    if !lines.is_empty() {
+        let lost: f32 = step
+            .take_out
+            .iter()
+            .map(|out| {
+                build.worth_at(out.place, held(before, out.place)) - build.worth_at(out.place, out.total)
+            })
+            .sum();
+        let gained: f32 = step
+            .spend
+            .iter()
+            .map(|spend| {
+                build.worth_at(spend.place, spend.total)
+                    - build.worth_at(spend.place, spend.total.saturating_sub(spend.points))
+            })
+            .sum();
+        lines.push(note(format!(
+            "    What comes out was worth {lost:.1} where it was; what goes in at this level adds {gained:.1}."
+        )));
+    }
+    for spend in step
+        .spend
+        .iter()
+        .filter(|spend| spend.place.skill.is_some() && held(before, spend.place) == 0)
+    {
+        let name = build.name(spend.place);
+        let end = held(ends, spend.place).max(spend.total);
+        let worth = build.worth_at(spend.place, end);
+        let parts = build.parts(spend.place, end).unwrap_or_default();
+        lines.push(note(match parts.most() {
+            Some(most) => format!(
+                "    why {name}: for {most}. {} it is worth {worth:.1} ({}), {:.1} a point.",
+                count(end, "At", "point", "points"),
+                parts.text(),
+                worth / end.max(1) as f32
+            ),
+            None => format!(
+                "    why {name}: it is worth nothing by itself; a skill that hangs on it, or one to keep, needs it."
+            ),
+        }));
+    }
+    lines
+}
+
+fn affinity_text(affinity: &crate::devotion::Affinity) -> String {
+    let kinds: Vec<String> = affinity
+        .iter()
+        .zip(crate::devotion::AFFINITIES)
+        .filter(|(points, _)| **points > 0)
+        .map(|(points, kind)| format!("{points} {kind}"))
+        .collect();
+    match kinds.is_empty() {
+        true => "no affinity".to_string(),
+        false => kinds.join(", "),
+    }
+}
+
+/// The reasons of a devotion point, a line each: why a constellation
+/// loses stars, and why one gets its first star. `before` is what was
+/// taken, `own` what the character came with, `wanted` where the plan ends.
+fn star_reasons(sky: &Sky, own: &Taken, before: &Taken, wanted: &Taken, step: &DevotionStep) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let of = |stars: &[StarRef]| {
+        let mut list: Vec<usize> = Vec::new();
+        for star in stars {
+            if !list.contains(&star.constellation) {
+                list.push(star.constellation);
+            }
+        }
+        list
+    };
+    let end_points = Sky::held(wanted).max(1) as f32;
+    let end_each = sky.worth(wanted) / end_points;
+    for c in of(&step.take_out) {
+        let constellation = &sky.constellations[c];
+        let out: Vec<usize> = step
+            .take_out
+            .iter()
+            .filter(|star| star.constellation == c)
+            .map(|star| star.star)
+            .collect();
+        let parts = sky.parts(c, out.iter().copied());
+        let numbers = format!(
+            "{} worth {:.1} ({}), {:.1} a point; the stars the plan ends with bring {end_each:.1} a point.",
+            count(out.len() as u32, "Its", "star is", "stars are"),
+            parts.total(),
+            parts.text(),
+            parts.total() / out.len().max(1) as f32
+        );
+        let name = &constellation.name;
+        lines.push(note(match own[c].contains(&true) {
+            true => format!("    why {name} goes: the plan does not end with it. {numbers}"),
+            false => format!(
+                "    why {name} goes: it was taken for its affinity ({}), and the stars that stay hold without it now. {numbers}",
+                affinity_text(&constellation.gives)
+            ),
+        }));
+    }
+    for c in of(&step.put_in) {
+        if before[c].contains(&true) {
+            continue;
+        }
+        let constellation = &sky.constellations[c];
+        let name = &constellation.name;
+        let stays: Vec<usize> = (0..wanted[c].len()).filter(|s| wanted[c][*s]).collect();
+        if stays.is_empty() {
+            // A helper: what of the end build waits for the affinity it gives.
+            let has = sky.affinity(before);
+            let waits: Vec<&str> = (0..sky.constellations.len())
+                .filter(|other| wanted[*other].contains(&true) && before[*other] != wanted[*other])
+                .filter(|other| {
+                    (0..5).any(|kind| {
+                        constellation.gives[kind] > 0 && sky.constellations[*other].requires[kind] > has[kind]
+                    })
+                })
+                .map(|other| sky.constellations[other].name.as_str())
+                .collect();
+            let needs = match waits.is_empty() {
+                true => "the constellations the plan ends with".to_string(),
+                false => waits.join(", "),
+            };
+            lines.push(note(format!(
+                "    why {name}: a helper. Complete it gives {}, which {needs} need; it comes out again later.",
+                affinity_text(&constellation.gives)
+            )));
+        } else {
+            let parts = sky.parts(c, stays.iter().copied());
+            // What it gives the others, when that is part of why it is there.
+            let gives = match constellation.gives.iter().any(|points| *points > 0) {
+                true => format!(" Complete it gives {}.", affinity_text(&constellation.gives)),
+                false => String::new(),
+            };
+            lines.push(note(format!(
+                "    why {name}: the plan ends with {} of its stars, worth {:.1} ({}), {:.1} a point.{gives}",
+                stays.len(),
+                parts.total(),
+                parts.text(),
+                parts.total() / stays.len() as f32
+            )));
+        }
+    }
+    lines
+}
+
 /// Reads the game and makes the plan from the answers: for the character
 /// of that name, or for a new one. Nothing is written into a save.
 pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) -> Result<Guide> {
@@ -499,12 +698,23 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
 
     // Both plans along the levels, for the skill each power is bound to.
     let mut now = start.clone();
+    // Where the steps end: the target, but for points that cannot move.
+    let mut ends = start.clone();
+    for step in &steps {
+        for change in step.take_out.iter().chain(&step.spend) {
+            set(&mut ends, change.place, change.total);
+        }
+    }
+    let own = taken.clone();
     let mut bound: Vec<(StarRef, Option<Place>)> = Vec::new();
     let mut level_lines: Vec<Line> = Vec::new();
     let mut point_lines: Vec<Line> = Vec::new();
     let mut next_point = 0;
     for reached in level..=MAX_LEVEL {
         let step = steps.iter().find(|step| step.level == reached);
+        let reasons = step.map_or(Vec::new(), |step| {
+            skill_reasons(&build, &now, &target, &ends, step)
+        });
         if let Some(step) = step {
             for out in &step.take_out {
                 set(&mut now, out.place, out.total);
@@ -518,6 +728,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         while let Some(point) = points.get(next_point)
             && level_of(point.point, have, level, tables.devotion_points) <= reached
         {
+            let why = star_reasons(&sky, &own, &taken, &wanted, point);
             for star in &point.take_out {
                 taken[star.constellation][star.star] = false;
             }
@@ -540,6 +751,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             // A point the plan has no star for gets no line.
             if !point.take_out.is_empty() || !point.put_in.is_empty() {
                 point_lines.push(devotion_line(&sky, point, reached, &binds));
+                point_lines.extend(why);
             }
             next_point += 1;
         }
@@ -569,6 +781,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             }),
             None => {}
         }
+        level_lines.extend(reasons);
     }
 
     guide.push(LineKind::Title, "Skill points, level by level");
