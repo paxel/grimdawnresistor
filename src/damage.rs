@@ -131,6 +131,22 @@ impl DamageType {
         }
     }
 
+    /// Moves a share of the flat damage of this type in these values to
+    /// another type: what a conversion does to the hits of one skill.
+    pub fn turn(self, to: Self, share: f32, stats: &mut Stats) {
+        let ((from, slow), (into, slower)) = (self.field_part(), to.field_part());
+        if slow || slower || self == to {
+            return;
+        }
+        for end in ["Min", "Max"] {
+            let moved = share.clamp(0.0, 1.0) * stats.get(&format!("offensive{from}{end}"));
+            if moved != 0.0 {
+                stats.add(&format!("offensive{from}{end}"), -moved);
+                stats.add(&format!("offensive{into}{end}"), moved);
+            }
+        }
+    }
+
     /// What the enemy's resistance to this damage loses by these values of
     /// a skill, in percent points: what a debuff takes from it and what
     /// an attack reduces.

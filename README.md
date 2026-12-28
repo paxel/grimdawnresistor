@@ -316,7 +316,8 @@ A buff that lasts half a minute or longer is kept up and takes no button.
 The plan of a character counts the gear it wears: damage that the gear converts counts as the
 type it becomes, so a skill with physical damage serves a pierce build that holds weapons
 turning physical into pierce, and the levels the gear adds to a skill are added before the
-skill is rated. The plan names what it counted in a line under the masteries.
+skill is rated. What an item does to a single skill (more damage, another damage type, a
+shorter wait) counts for that skill. The plan names what it counted in a line under the masteries.
 
 "Build around" names epic or legendary items or sets the build is made for, owned or not. Each
 takes the place of what is worn in its slot, a set name stands for all its pieces, and named

@@ -6,6 +6,7 @@
 //! by what they give, the wizard has to know what they change.
 
 use crate::Result;
+use crate::arz::Record;
 use crate::character::Character;
 use crate::damage::DamageType;
 use crate::game::GameData;
@@ -21,6 +22,22 @@ pub struct Gear {
     /// What the items and their sets give, summed.
     pub stats: Stats,
     /// The percent of the damage of one type that becomes another.
+    pub conversions: Vec<(DamageType, DamageType, f32)>,
+    /// What the items do to single skills.
+    pub changes: Vec<SkillChange>,
+}
+
+/// What an item does to one skill: the skill has it at every level.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SkillChange {
+    /// The record of the skill.
+    pub record: String,
+    /// The values it adds to the skill.
+    pub stats: Stats,
+    /// The seconds it adds to the wait between two uses; less than 0 for
+    /// a shorter wait.
+    pub cooldown: f32,
+    /// The percent of the skill's damage of one type that becomes another.
     pub conversions: Vec<(DamageType, DamageType, f32)>,
 }
 
@@ -129,6 +146,7 @@ impl GameData {
             for (from, to, percent) in self.conversions(&item.saved)? {
                 gear.convert(from, to, percent);
             }
+            gear.changes.extend(self.changes(&item.saved)?);
             if let Some(set) = &item.set {
                 match sets.iter_mut().find(|(name, _)| name == set) {
                     Some((_, pieces)) => *pieces += 1,
@@ -162,6 +180,55 @@ impl GameData {
         self.gear_of(&items)
     }
 
+    /// What an item does to single skills: the modifiers its record names
+    /// for them.
+    fn changes(&self, saved: &SavedItem) -> Result<Vec<SkillChange>> {
+        let mut all = Vec::new();
+        let Some(item) = self.db.record(&saved.base)? else {
+            return Ok(all);
+        };
+        for n in 1..=5 {
+            let (Some(skill), Some(modifier)) = (
+                item.text(&format!("modifiedSkillName{n}")),
+                item.text(&format!("modifierSkillName{n}")),
+            ) else {
+                continue;
+            };
+            let Some(modifier) = self.db.record(modifier)? else {
+                continue;
+            };
+            let mut stats = Stats::default();
+            stats.add_record(&modifier, 0);
+            all.push(SkillChange {
+                record: crate::arz::normalize(skill),
+                stats,
+                cooldown: modifier.number("skillCooldownTime"),
+                conversions: Self::converts(&modifier),
+            });
+        }
+        Ok(all)
+    }
+
+    /// The conversions a record names.
+    fn converts(record: &Record) -> Vec<(DamageType, DamageType, f32)> {
+        let mut all = Vec::new();
+        for n in ["", "2"] {
+            let percent = record.number(&format!("conversionPercentage{n}"));
+            let from = record.text(&format!("conversionInType{n}")).map(converted);
+            let to = record.text(&format!("conversionOutType{n}")).map(converted);
+            let (Some(from), Some(to)) = (from, to) else {
+                continue;
+            };
+            let share = percent / to.len().max(1) as f32;
+            for from in &from {
+                for into in &to {
+                    all.push((*from, *into, share));
+                }
+            }
+        }
+        all
+    }
+
     /// What an item converts of the damage, by its base, its affixes and
     /// what is put into it.
     fn conversions(&self, saved: &SavedItem) -> Result<Vec<(DamageType, DamageType, f32)>> {
@@ -178,20 +245,7 @@ impl GameData {
             let Some(record) = self.db.record(name)? else {
                 continue;
             };
-            for n in ["", "2"] {
-                let percent = record.number(&format!("conversionPercentage{n}"));
-                let from = record.text(&format!("conversionInType{n}")).map(converted);
-                let to = record.text(&format!("conversionOutType{n}")).map(converted);
-                let (Some(from), Some(to)) = (from, to) else {
-                    continue;
-                };
-                let share = percent / to.len().max(1) as f32;
-                for from in &from {
-                    for into in &to {
-                        all.push((*from, *into, share));
-                    }
-                }
-            }
+            all.extend(Self::converts(&record));
         }
         Ok(all)
     }

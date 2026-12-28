@@ -571,6 +571,7 @@ impl Weighting {
     /// The job of a skill that is pressed; `None` for one that is simply
     /// there: a passive, an aura, a modifier, a form, a buff kept up.
     pub fn job(&self, node: &SkillNode) -> Option<Job> {
+        let node = &*self.fitted(node, None);
         let top = node.max_level.saturating_sub(1) as usize;
         let stats = node.stats.get(top)?;
         let weapon = node.weapon_damage.get(top).copied().unwrap_or(0.0);
@@ -636,6 +637,43 @@ impl Weighting {
         node.weapons.iter().any(|flag| held.contains(flag))
     }
 
+    /// The skill as the gear makes it: with what an item gives this skill
+    /// alone, the wait it changes, and the damage it turns into another
+    /// type for the skill and for what hangs on it.
+    fn fitted<'n>(&self, node: &'n SkillNode, base: Option<&SkillNode>) -> std::borrow::Cow<'n, SkillNode> {
+        let own: Vec<&crate::gear::SkillChange> = self
+            .gear
+            .changes
+            .iter()
+            .filter(|change| change.record == node.record)
+            .collect();
+        let turns: Vec<(DamageType, DamageType, f32)> = self
+            .gear
+            .changes
+            .iter()
+            .filter(|change| {
+                change.record == node.record || base.is_some_and(|base| change.record == base.record)
+            })
+            .flat_map(|change| change.conversions.iter().copied())
+            .collect();
+        if own.is_empty() && turns.is_empty() {
+            return std::borrow::Cow::Borrowed(node);
+        }
+        let mut made = node.clone();
+        for change in own {
+            for stats in &mut made.stats {
+                stats.add_all(&change.stats);
+            }
+            made.cooldown = (made.cooldown + change.cooldown).max(0.0);
+        }
+        for stats in &mut made.stats {
+            for (from, to, percent) in &turns {
+                from.turn(*to, percent / 100.0, stats);
+            }
+        }
+        std::borrow::Cow::Owned(made)
+    }
+
     /// How well an attack fits the damage source of the build: one that
     /// swings the weapon, or one that does not.
     fn fit(&self, swings: bool) -> f32 {
@@ -685,6 +723,9 @@ impl Weighting {
     /// The same for a skill that hangs on `base`: what a modifier gives an
     /// attack in percent counts for that attack alone.
     pub fn parts_on(&self, node: &SkillNode, base: Option<&SkillNode>, level: u32) -> Parts {
+        let node = &*self.fitted(node, base);
+        let fitted = base.map(|base| self.fitted(base, None));
+        let base = fitted.as_deref();
         let mut parts = self.sized(node, base, level);
         // A heal, an aura or a debuff is there with its first point.
         if level > 0 && level < node.max_level && Self::effect(node) {
@@ -880,6 +921,7 @@ impl Weighting {
     /// What keeps the worth of a skill low for this build, in words; empty
     /// when nothing about the skill is at odds with the answers.
     pub fn odds(&self, node: &SkillNode) -> Vec<String> {
+        let node = &*self.fitted(node, None);
         let mut odds = Vec::new();
         if !self.usable(node) {
             odds.push("the build cannot use it with its weapons".to_string());

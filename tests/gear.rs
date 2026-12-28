@@ -357,3 +357,86 @@ fn a_build_is_made_around_the_items_and_sets_the_player_names() {
         "build around: no epic or legendary item or set is named Helm"
     );
 }
+
+#[test]
+fn what_an_item_does_to_one_skill_is_read_and_counts_for_that_skill_alone() {
+    let mut g = game("gear-skill-change");
+    let blast = "records/skills/playerclass05/blast.dbr";
+    let change = "records/skills/itemskills/skillmodifiers/amulet_blast.dbr";
+    g.arz.record(
+        change,
+        &[
+            ("Class", text("Skill_Modifier")),
+            ("offensiveFireMin", num(100.0)),
+            ("skillCooldownTime", num(-2.0)),
+            ("conversionInType", text("Aether")),
+            ("conversionOutType", text("Fire")),
+            ("conversionPercentage", num(100.0)),
+        ],
+    );
+    let amulet = g.gear(
+        "amulet",
+        "ArmorJewelry_Amulet",
+        "Herald",
+        &[
+            ("modifiedSkillName1", text(blast)),
+            ("modifierSkillName1", text(change)),
+        ],
+    );
+    g.write();
+    let mut hero = character("Hero");
+    hero.gear[0] = item(&amulet);
+    let file = hero.write(&g.save_dir());
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let gear = data.worn(&Character::open(&file).unwrap()).unwrap();
+    assert_eq!(gear.changes.len(), 1);
+    assert_eq!(gear.changes[0].record, blast);
+    assert_eq!(gear.changes[0].stats.get("offensiveFireMin"), 100.0);
+    assert_eq!(gear.changes[0].cooldown, -2.0);
+    assert_eq!(
+        gear.changes[0].conversions,
+        [(DamageType::Aether, DamageType::Fire, 100.0)]
+    );
+    // Nothing of it is a conversion of the whole build.
+    assert_eq!(gear.leaves(DamageType::Aether), 0.0);
+
+    let questions = Questions {
+        damage: "fire".to_string(),
+        source: "spells".to_string(),
+        ..Questions::default()
+    };
+    let plain = Weighting::of(&questions.answers().unwrap());
+    let worn = plain.clone().with(&gear);
+    let skill = |record: &str, field: &str| SkillNode {
+        record: record.to_string(),
+        kind: SkillKind::Attack,
+        max_level: 1,
+        stats: vec![stats(&[(field, 50.0)])],
+        weapon_damage: vec![0.0],
+        cooldown: 6.0,
+        ..SkillNode::default()
+    };
+    // The skill deals aether: nothing for a build of fire, until the item
+    // turns it into fire, adds its own and shortens the wait.
+    let aether = skill(blast, "offensiveAetherMin");
+    assert_eq!(plain.skill(&aether, 1), 0.0);
+    let fire = SkillNode {
+        cooldown: 4.0,
+        stats: vec![stats(&[("offensiveFireMin", 150.0)])],
+        ..skill("records/skills/playerclass05/same.dbr", "offensiveFireMin")
+    };
+    assert!((worn.skill(&aether, 1) - plain.skill(&fire, 1)).abs() < 1e-3);
+    // What hangs on the skill is turned as well; another skill is not.
+    let hangs = SkillNode {
+        kind: SkillKind::Modifier,
+        ..skill("records/skills/playerclass05/blast2.dbr", "offensiveAetherMin")
+    };
+    assert!(worn.parts_on(&hangs, Some(&aether), 1).total() > 0.0);
+    assert_eq!(worn.parts_on(&hangs, None, 1).total(), 0.0);
+    let other = skill("records/skills/playerclass05/other.dbr", "offensiveAetherMin");
+    assert_eq!(worn.skill(&other, 1), 0.0);
+}
