@@ -189,6 +189,8 @@ impl GameData {
             let mut skills: Vec<SkillNode> = Vec::new();
             // The skills among them that are summons with the character's damage.
             let mut summons: Vec<usize> = Vec::new();
+            // The modifiers that name the skills they hang on, by their place.
+            let mut hangs: Vec<(usize, Vec<String>)> = Vec::new();
             // The skills a form brings along: they follow its level.
             let mut granted: Vec<String> = Vec::new();
             for slot in 1..=99 {
@@ -274,14 +276,17 @@ impl GameData {
                         *stats = enemy;
                     }
                 }
+                // The other skills it can hang on can come later in the
+                // tree: they are looked up when all are read.
                 if parent.is_some() {
-                    node.also = record
-                        .texts("skillDependancy")
-                        .iter()
-                        .map(|named| crate::arz::normalize(named))
-                        .filter_map(|named| skills.iter().position(|skill| skill.record == named))
-                        .filter(|at| Some(*at) != parent)
-                        .collect();
+                    hangs.push((
+                        skills.len(),
+                        record
+                            .texts("skillDependancy")
+                            .iter()
+                            .map(|named| crate::arz::normalize(named))
+                            .collect(),
+                    ));
                 }
                 // A summon that fights with the character's own damage is
                 // no pet: it is what its own skills do, pressed now and then.
@@ -315,6 +320,14 @@ impl GameData {
                     }
                 }
                 skills.push(node);
+            }
+            for (at, named) in hangs {
+                let also = named
+                    .iter()
+                    .filter_map(|named| skills.iter().position(|skill| skill.record == *named))
+                    .filter(|other| Some(*other) != skills[at].parent && *other != at)
+                    .collect();
+                skills[at].also = also;
             }
             if let Some(mut mastery) = mastery {
                 mastery.skills = skills;

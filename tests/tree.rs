@@ -456,3 +456,64 @@ fn a_modifier_of_a_debuff_is_on_the_enemy_and_a_weapon_proc_knows_its_share() {
     assert!((part - 0.2 * life.parts(&always, 2).alive).abs() < 1e-3);
     assert_eq!(pets.parts(strike, 2).alive, 0.0);
 }
+
+#[test]
+fn a_modifier_of_two_forms_knows_the_one_that_comes_after_it_in_the_tree() {
+    use common::{Field, int, text};
+    let mut g = game("tree-hangs");
+    let folder = "records/skills/playerclass03";
+    let name = |id: &str| format!("{folder}/{id}.dbr");
+    g.arz.record(
+        &name("_classtree_class03"),
+        &[
+            ("skillName1", text(&name("_classtraining_class03"))),
+            ("skillName2", text(&name("raven1"))),
+            ("skillName3", text(&name("fury"))),
+            ("skillName4", text(&name("wolf1"))),
+        ],
+    );
+    g.arz.record(
+        &name("_classtraining_class03"),
+        &[
+            ("Class", text("Skill_Mastery")),
+            ("skillDisplayName", text("tagClass03")),
+            ("skillMaxLevel", int(50)),
+        ],
+    );
+    for (id, tag) in [("raven1", "tagRaven"), ("wolf1", "tagWolf")] {
+        g.arz.record(
+            &name(id),
+            &[
+                ("Class", text("Skill_Shapeshift")),
+                ("skillDisplayName", text(tag)),
+                ("skillMaxLevel", int(16)),
+            ],
+        );
+    }
+    g.arz.record(
+        &name("fury"),
+        &[
+            ("Class", text("Skill_Modifier")),
+            ("skillDisplayName", text("tagFury")),
+            ("skillMaxLevel", int(12)),
+            (
+                "skillDependancy",
+                Field::Text(vec![name("raven1"), name("wolf1")]),
+            ),
+        ],
+    );
+    g.texts
+        .push_str("tagClass03=Berserker\ntagRaven=Raven\ntagWolf=Wolf\ntagFury=Fury\n");
+    g.write();
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let masteries = data.masteries().unwrap();
+    let fury = &masteries[0].skills[1];
+    assert_eq!(fury.name, "Fury");
+    // It hangs on the first form, and can hang on the second, which the
+    // tree names after it.
+    assert_eq!((fury.parent, fury.also.as_slice()), (Some(0), &[2][..]));
+}
