@@ -207,6 +207,13 @@ fn a_build_is_made_around_the_items_and_sets_the_player_names() {
         "Maul",
         &[legendary.clone(), ("levelRequirement", int(75))],
     );
+    // A name with a comma of its own.
+    g.gear(
+        "band",
+        "ArmorJewelry_Ring",
+        "Band, Reforged",
+        &[legendary.clone(), ("levelRequirement", int(10))],
+    );
     let set = "records/items/lootsets/wolf.dbr";
     let piece = |level: i32| {
         vec![
@@ -253,10 +260,30 @@ fn a_build_is_made_around_the_items_and_sets_the_player_names() {
         .into_iter()
         .map(|named| named.name)
         .collect();
-    assert_eq!(names, ["Carver", "Maul", "Wolf Head", "Wolf Pack", "Wolf Ring"]);
+    assert_eq!(
+        names,
+        [
+            "Band, Reforged",
+            "Carver",
+            "Maul",
+            "Wolf Head",
+            "Wolf Pack",
+            "Wolf Ring"
+        ]
+    );
     // The menu has what the player owns first, marked.
     let menu = grimdawnresistor::guide::item_names(&paths).unwrap();
-    assert_eq!(menu, ["* Carver", "Maul", "Wolf Head", "Wolf Pack", "Wolf Ring"]);
+    assert_eq!(
+        menu,
+        [
+            "* Carver",
+            "Band Reforged",
+            "Maul",
+            "Wolf Head",
+            "Wolf Pack",
+            "Wolf Ring"
+        ]
+    );
 
     let hero = Character::open(&file).unwrap();
     let around = |names: &[&str], dual: bool| {
@@ -304,6 +331,19 @@ fn a_build_is_made_around_the_items_and_sets_the_player_names() {
     let full = data.gear_at(&set, 80).unwrap();
     assert_eq!(full.names, ["Maul", "Wolf Head", "Wolf Ring"]);
     assert_eq!(full.stats.get("characterLife"), 500.0);
+
+    // A name with a comma is found as typed, split at its comma, and as
+    // the menu shows it, without.
+    for typed in [
+        &["Band", "Reforged", "carver"][..],
+        &["Band Reforged", "Carver"][..],
+    ] {
+        let both = around(typed, false).unwrap();
+        assert_eq!(
+            data.gear_at(&both, 100).unwrap().names,
+            ["Band, Reforged", "Carver", "Helm", "Board"]
+        );
+    }
 
     // A name the game does not have is said, with what comes close.
     let error = around(&["wolf"], false).unwrap_err().to_string();

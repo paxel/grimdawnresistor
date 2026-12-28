@@ -619,17 +619,14 @@ pub fn item_names(paths: &GamePaths) -> Result<Vec<String>> {
         }
     }
     let owned = |named: &crate::gear::Named| named.records.iter().all(|record| held.contains(record));
+    // The answer is a list split at commas: a name is shown without its own.
+    let shown = |named: &crate::gear::Named| named.name.replace(',', "");
     let mut names: Vec<String> = catalogue
         .iter()
         .filter(|named| owned(named))
-        .map(|named| format!("{}{}", crate::wizard::OWNED, named.name))
+        .map(|named| format!("{}{}", crate::wizard::OWNED, shown(named)))
         .collect();
-    names.extend(
-        catalogue
-            .iter()
-            .filter(|named| !owned(named))
-            .map(|named| named.name.clone()),
-    );
+    names.extend(catalogue.iter().filter(|named| !owned(named)).map(shown));
     Ok(names)
 }
 

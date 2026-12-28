@@ -402,11 +402,27 @@ impl GameData {
             return Ok(outfit);
         }
         let catalogue = self.catalogue()?;
-        for name in around {
-            let Some(named) = catalogue
-                .iter()
-                .find(|named| named.name.eq_ignore_ascii_case(name))
-            else {
+        // A name may hold a comma itself, and the list is split at commas:
+        // names are compared without them, the longest run of parts first.
+        let plain = |name: &str| {
+            name.replace(',', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let mut at = 0;
+        while at < around.len() {
+            let found = (at + 1..=around.len().min(at + 3)).rev().find_map(|end| {
+                let wanted = plain(&around[at..end].join(" "));
+                catalogue
+                    .iter()
+                    .find(|named| plain(&named.name) == wanted)
+                    .map(|named| (named, end))
+            });
+            let name = &around[at];
+            at = found.map_or(at + 1, |(_, end)| end);
+            let Some((named, _)) = found else {
                 let wanted = name.to_lowercase();
                 let close: Vec<&str> = catalogue
                     .iter()
