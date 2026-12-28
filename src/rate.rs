@@ -10,8 +10,35 @@ use crate::wizard::{Answers, Focus, Source, Style, Survive};
 
 /// What the second answer to a question counts against the first.
 const SECOND: f32 = 0.5;
-/// What every way of staying alive counts that the answers did not name.
-const OTHER: f32 = 0.15;
+/// What every way of staying alive counts that the answers did not name:
+/// a build needs all of them, the answers say which it leans on.
+const OTHER: f32 = 0.5;
+/// What the second way the answers name counts.
+const SECOND_WAY: f32 = 0.75;
+/// What staying alive counts against damage.
+const ALIVE: f32 = 3.0;
+/// What a point of an attribute gives: physique life and defensive
+/// ability, cunning offensive ability and a bonus to the damage of
+/// weapons, spirit a bonus to the damage of magic.
+const PHYSIQUE_LIFE: f32 = 2.5;
+const PHYSIQUE_DEFENCE: f32 = 0.4;
+const CUNNING_OFFENCE: f32 = 0.4;
+const ATTRIBUTE_DAMAGE: f32 = 0.33;
+/// The resistances of the character a skill can raise, with the worth of
+/// a percent point; they count for every build alike.
+const RESISTANCES: [(&str, f32); 11] = [
+    ("defensivePhysical", 3.0),
+    ("defensivePierce", 1.0),
+    ("defensiveFire", 1.0),
+    ("defensiveCold", 1.0),
+    ("defensiveLightning", 1.0),
+    ("defensivePoison", 1.0),
+    ("defensiveLife", 1.0),
+    ("defensiveAether", 1.0),
+    ("defensiveChaos", 1.0),
+    ("defensiveBleeding", 1.0),
+    ("defensiveElementalResistance", 3.0),
+];
 /// What a point of flat damage of an attack counts.
 const ATTACK_FLAT: f32 = 0.15;
 /// What a percent of weapon damage of an attack counts.
@@ -41,7 +68,11 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
             ("defensiveAbsorptionModifier", 2.0),
             ("damageAbsorptionPercent", 3.0),
         ],
-        Survive::Life => &[("characterLife", 0.05), ("characterLifeModifier", 3.0)],
+        Survive::Life => &[
+            ("characterLife", 0.05),
+            ("characterLifeModifier", 3.0),
+            ("characterStrength", 0.05 * PHYSIQUE_LIFE),
+        ],
         Survive::Regeneration => &[
             ("characterLifeRegen", 1.0),
             ("characterLifeRegenModifier", 1.0),
@@ -56,6 +87,7 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
             ("characterDeflectProjectile", 5.0),
             ("characterDefensiveAbility", 0.2),
             ("characterDefensiveAbilityModifier", 3.0),
+            ("characterStrength", 0.2 * PHYSIQUE_DEFENCE),
         ],
     }
 }
@@ -198,12 +230,21 @@ impl Weighting {
 
     /// What staying alive is worth in these values.
     pub fn alive(&self, stats: &Stats) -> f32 {
-        WAYS.iter()
+        let enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
+        // What the enemy's damage loses, and what the character resists.
+        let weaker = stats.get("offensiveTotalDamageReductionPercentMin")
+            + enemy("offensiveTotalDamageReductionPercentMin");
+        let resisted: f32 = RESISTANCES
+            .iter()
+            .map(|(field, worth)| worth * stats.get(field).max(0.0))
+            .sum();
+        let ways: f32 = WAYS
+            .iter()
             .map(|way| {
                 let share = if *way == self.answers.survive {
                     1.0
                 } else if Some(*way) == self.answers.second_survive {
-                    SECOND
+                    SECOND_WAY
                 } else {
                     OTHER
                 };
@@ -216,7 +257,8 @@ impl Weighting {
                     .sum();
                 share * sum
             })
-            .sum()
+            .sum();
+        ALIVE * (ways + OTHER * (3.0 * weaker + resisted))
     }
 
     /// What these values do to the enemy and to the hits that count more
@@ -234,6 +276,34 @@ impl Weighting {
         CRIT * stats.get("offensiveCritDamageModifier") + REDUCTION * lost + SHRED * shred
     }
 
+    /// What cunning and spirit in these values do for the damage: cunning
+    /// for a build that hits with weapons, spirit for one of magic.
+    fn attributes(&self, stats: &Stats) -> f32 {
+        let weapons = |kind: DamageType| {
+            matches!(
+                kind,
+                DamageType::Physical | DamageType::Pierce | DamageType::InternalTrauma | DamageType::Bleeding
+            )
+        };
+        let share = |wanted: bool| {
+            let main = if weapons(self.answers.damage) == wanted {
+                1.0
+            } else {
+                0.0
+            };
+            let second = self
+                .answers
+                .second_damage
+                .map_or(0.0, |kind| if weapons(kind) == wanted { SECOND } else { 0.0 });
+            main + second
+        };
+        let cunning = stats.get("characterDexterity");
+        let spirit = stats.get("characterIntelligence");
+        let defaults = Weights::default();
+        cunning * (defaults.offensive_ability * CUNNING_OFFENCE + ATTRIBUTE_DAMAGE * share(true))
+            + spirit * ATTRIBUTE_DAMAGE * share(false)
+    }
+
     /// What the damage of the build gains from these values.
     pub fn damage(&self, stats: &Stats) -> f32 {
         let own = self.main.score(stats)
@@ -241,7 +311,8 @@ impl Weighting {
                 .second
                 .as_ref()
                 .map_or(0.0, |goal| SECOND * goal.score(stats))
-            + self.offence(stats);
+            + self.offence(stats)
+            + self.attributes(stats);
         self.own_share() * own + self.pet_share() * self.pets.score(stats)
     }
 

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The plan gives a reason for every skill or constellation it takes out and for the first point of each one it takes: in words, then the worth it went by, split into its parts ([gdr-1071](https://github.com/paxel/grimdawnresistor/issues/72)).
 - A totem or another summon that fights with the character's own damage counts for the plan by its damage and its heal, in a build without pets too ([gdr-1072](https://github.com/paxel/grimdawnresistor/issues/73)).
 - The build wizard counts crit damage and what a skill takes from the enemy's resistances and defensive ability, and speed only for the damage source it serves ([gdr-1073](https://github.com/paxel/grimdawnresistor/issues/74)).
+- Every plan of the build wizard counts all ways of staying alive, resistances and the attributes of the mastery bars; the ways the answers name weigh more ([gdr-1074](https://github.com/paxel/grimdawnresistor/issues/75)).
 
 ---
 

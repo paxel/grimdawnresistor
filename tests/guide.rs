@@ -241,19 +241,14 @@ fn every_power_is_bound_to_a_skill_and_moves_when_a_better_one_arrives() {
     assert_eq!(moved.len(), 1);
     assert!(moved[0].starts_with("Level "), "{}", moved[0]);
     assert!(moved[0].contains("Whirl +"), "{}", moved[0]);
-    // What fires when the character is hit goes to the aura, once the
-    // aura has a point; until then the swing carries it.
+    // What fires when the character is hit goes to the aura, which has
+    // its point before the star comes.
     let hit = lines(&guide, "bind Thorns to ");
-    assert_eq!(hit.len(), 2, "{hit:?}");
+    assert_eq!(hit.len(), 1, "{hit:?}");
     assert!(
-        hit[0].starts_with("Level ") && hit[0].ends_with("bind Thorns to Guard"),
+        hit[0].starts_with("Point ") && hit[0].ends_with("bind Thorns to Guard"),
         "{}",
         hit[0]
-    );
-    assert!(
-        hit[1].starts_with("Point ") && hit[1].ends_with("bind Thorns to Swing"),
-        "{}",
-        hit[1]
     );
     // The points the plan has no star for get no line.
     assert_eq!(lines(&guide, "Point ").len(), 4);

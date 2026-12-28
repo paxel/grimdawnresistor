@@ -267,3 +267,25 @@ fn speed_counts_for_the_source_it_serves() {
     let both = weighting(|q| q.second_source = "spells".to_string());
     assert_eq!(both.stats(&cast), melee.stats(&attack) / 2.0);
 }
+
+#[test]
+fn every_build_needs_all_ways_of_staying_alive_and_its_attributes() {
+    // A way the answers do not name counts half of a named one.
+    let armor = weighting(|_| {});
+    let life = weighting(|q| q.survive = "life".to_string());
+    let health = stats(&[("characterLife", 1000.0)]);
+    assert_eq!(armor.stats(&health), life.stats(&health) / 2.0);
+    // Physique is life and defensive ability; resistances and a weaker
+    // enemy count for every build alike.
+    assert!(armor.stats(&stats(&[("characterStrength", 100.0)])) > 0.0);
+    let resist = stats(&[("defensivePhysical", 10.0)]);
+    assert_eq!(armor.stats(&resist), life.stats(&resist));
+    assert!(armor.stats(&stats(&[("enemy:offensiveTotalDamageReductionPercentMin", 20.0)])) > 0.0);
+    // Cunning serves weapon damage, spirit the damage of magic.
+    let fire = weighting(|q| q.damage = "fire".to_string());
+    let cunning = stats(&[("characterDexterity", 100.0)]);
+    let spirit = stats(&[("characterIntelligence", 100.0)]);
+    assert!(armor.stats(&cunning) > fire.stats(&cunning));
+    assert!(fire.stats(&spirit) > armor.stats(&spirit));
+    assert_eq!(armor.stats(&spirit), 0.0);
+}
