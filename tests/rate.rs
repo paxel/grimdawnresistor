@@ -401,3 +401,20 @@ fn a_buff_that_is_pressed_has_a_job_of_its_own() {
     buff.duration = 60.0;
     assert_eq!(weights.job(&buff), None);
 }
+
+#[test]
+fn damage_a_skill_absorbs_counts_for_every_build() {
+    let dodge = weighting(|q| q.survive = "dodge".to_string());
+    let armor = weighting(|q| q.survive = "armor".to_string());
+    // A share of every hit counts whatever way the build stays alive.
+    let share = stats(&[("damageAbsorptionPercent", 20.0)]);
+    assert!(dodge.alive(&share) > 0.0);
+    assert_eq!(dodge.alive(&share), armor.alive(&share));
+    // It is worth what an enemy is worth that deals as much less.
+    let weaker = stats(&[("offensiveTotalDamageReductionPercentMin", 20.0)]);
+    assert_eq!(dodge.alive(&share), dodge.alive(&weaker));
+    // Points taken off a hit are the way of armor.
+    let points = stats(&[("damageAbsorption", 100.0)]);
+    assert!(armor.alive(&points) > dodge.alive(&points));
+    assert!(dodge.alive(&points) > 0.0);
+}

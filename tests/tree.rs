@@ -229,6 +229,7 @@ fn a_summon_with_the_characters_damage_is_read_as_what_it_does_itself() {
             ("skillTier", int(8)),
             ("skillMaxLevel", int(2)),
             ("offensiveLifeLeechMin", levels(&[4.0, 5.0])),
+            ("damageAbsorptionPercent", levels(&[6.0, 9.0])),
         ],
     );
     g.texts
@@ -259,6 +260,8 @@ fn a_summon_with_the_characters_damage_is_read_as_what_it_does_itself() {
         ("Blood Pact", SkillKind::Modifier, Some(0))
     );
     assert_eq!(pact.stats[1].get("offensiveLifeLeechMin"), 5.0);
+    // The share of every hit a skill absorbs is read at its level.
+    assert_eq!(pact.stats[1].get("damageAbsorptionPercent"), 9.0);
     // A build without pets counts both: the totem for a build about its
     // damage, the heal for one that stays alive by regeneration.
     use grimdawnresistor::rate::Weighting;

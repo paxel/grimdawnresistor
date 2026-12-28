@@ -80,7 +80,8 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
             ("defensiveBlockAmountModifier", 1.0),
             ("characterDefensiveBlockRecoveryReduction", 1.0),
             ("defensiveAbsorptionModifier", 2.0),
-            ("damageAbsorptionPercent", 3.0),
+            // Points taken off every hit, where armor takes a share.
+            ("damageAbsorption", 0.05),
         ],
         Survive::Life => &[
             ("characterLife", 0.05),
@@ -361,8 +362,10 @@ impl Weighting {
     pub fn alive(&self, stats: &Stats) -> f32 {
         let enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
         // What the enemy's damage loses, and what the character resists.
+        // A share absorbed of every hit is the same to the character.
         let weaker = stats.get("offensiveTotalDamageReductionPercentMin")
-            + enemy("offensiveTotalDamageReductionPercentMin");
+            + enemy("offensiveTotalDamageReductionPercentMin")
+            + stats.get("damageAbsorptionPercent");
         let resisted: f32 = RESISTANCES
             .iter()
             .map(|(field, worth)| worth * stats.get(field).max(0.0))

@@ -110,6 +110,9 @@ impl SkillGoal {
     }
 }
 
+/// The fields of damage a skill absorbs: a share of every hit, and points.
+pub const ABSORPTION: [&str; 2] = ["damageAbsorptionPercent", "damageAbsorption"];
+
 /// Before the field of a value that a skill puts on the enemy, not on the
 /// character: what a debuff takes from resistances and defensive ability.
 pub const ENEMY_PREFIX: &str = "enemy:";
@@ -121,6 +124,12 @@ impl GameData {
         let debuff = record.number("debufSkill") > 0.0
             || record.text("Class").is_some_and(|class| class.contains("Debuf"));
         if !debuff {
+            // What a skill takes off every hit the character suffers has
+            // no stat prefix of its own.
+            for field in ABSORPTION {
+                let values = record.numbers(field);
+                stats.add(field, values.get(index).or(values.last()).copied().unwrap_or(0.0));
+            }
             return self.add_stats(stats, record, index);
         }
         let mut enemy = Stats::default();
