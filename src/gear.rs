@@ -226,7 +226,7 @@ impl GameData {
     pub fn catalogue(&self) -> Result<Vec<Named>> {
         let mut items: Vec<Named> = Vec::new();
         let mut sets: Vec<(String, Named)> = Vec::new();
-        let names: Vec<String> = self
+        let mut names: Vec<String> = self
             .db
             .record_names()
             .filter(|name| {
@@ -235,6 +235,9 @@ impl GameData {
             })
             .map(str::to_string)
             .collect();
+        // The database lists its records in no order; the pieces of a set
+        // come in the same order every time.
+        names.sort_unstable();
         for record in names {
             let Some(base) = self.db.record(&record)? else {
                 continue;
