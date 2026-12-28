@@ -242,7 +242,7 @@ impl GameData {
                 // A summon that fights with the character's own damage is
                 // no pet: it is what its own skills do, pressed now and then.
                 if kind == SkillKind::Pet
-                    && let Some((stats, radius)) = self.summon(&record, max_level)?
+                    && let Some((stats, radius)) = self.summon(&record, self.top(&record, &[], max_level))?
                 {
                     node.kind = SkillKind::Buff;
                     node.stats = stats;
@@ -334,6 +334,16 @@ impl GameData {
         Ok(Some((all, radius)))
     }
 
+    /// The highest level a skill reaches with the levels of items.
+    fn top(&self, record: &Record, behind: &[Record], max_level: u32) -> u32 {
+        std::iter::once(record)
+            .chain(behind)
+            .map(|record| record.number("skillUltimateLevel") as u32)
+            .max()
+            .unwrap_or(0)
+            .max(max_level)
+    }
+
     /// The records a skill keeps part of itself in: its buff, the skill
     /// it gives a pet, and that skill's buff.
     fn behind(&self, record: &Record) -> Result<Vec<Record>> {
@@ -386,8 +396,10 @@ impl GameData {
             SkillKind::PetModifier => None,
             _ => behind.first(),
         };
+        // Items raise a skill past its points, up to its ultimate level.
+        let top = self.top(record, &behind, max_level);
         let mut stats = Vec::new();
-        for level in 0..max_level as usize {
+        for level in 0..top as usize {
             let mut sum = Stats::default();
             self.add_skill_stats(&mut sum, record, level)?;
             if let Some(buff) = buff {
@@ -417,7 +429,7 @@ impl GameData {
             max_level,
             parent,
             stats,
-            weapon_damage: (0..max_level as usize).map(|level| at(&weapon, level)).collect(),
+            weapon_damage: (0..top as usize).map(|level| at(&weapon, level)).collect(),
             cooldown: at(&own("skillCooldownTime"), 0),
             radius,
             weapons: WEAPON_FLAGS

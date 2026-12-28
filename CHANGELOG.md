@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build wizard asks whether the build is for farming or for hard content, which weighs staying alive higher, and rates a skill that fires at low health by what it saves ([gdr-1075](https://github.com/paxel/grimdawnresistor/issues/76)).
 - The build wizard counts the first point of a heal, an aura or a debuff for the effect being there, so a plan takes skills at one point ([gdr-1076](https://github.com/paxel/grimdawnresistor/issues/77)).
 - The build wizard fills jobs with the skills a build presses, one skill each (main attack, second attack, debuff, heal, movement), has one form on at a time, and asks for a number of buttons instead of few or many ([gdr-1077](https://github.com/paxel/grimdawnresistor/issues/78)).
+- The build wizard plans with the gear the character wears: damage the gear converts counts as the type it becomes, and the levels it adds to skills are added before a skill is rated ([gdr-1078](https://github.com/paxel/grimdawnresistor/issues/79)).
 
 ---
 

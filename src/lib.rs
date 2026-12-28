@@ -14,6 +14,7 @@ pub mod error;
 mod expr;
 pub mod form;
 pub mod game;
+pub mod gear;
 pub mod guide;
 pub mod item;
 pub mod launcher;

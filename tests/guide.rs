@@ -346,6 +346,7 @@ fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
             ("records/skills/rogue/_classtraining.dbr".to_string(), 1),
             ("records/skills/swing.dbr".to_string(), 10),
         ],
+        ..Standing::default()
     };
     let guide = guide(&tables, &questions.answers().unwrap(), &standing).unwrap();
     assert_eq!(lines(&guide, "they move at the turning points").len(), 1);
@@ -429,6 +430,7 @@ fn a_constellation_that_goes_says_why() {
             ("records/skills/devotion/bat_0.dbr".to_string(), 1),
             ("records/skills/devotion/bat_1.dbr".to_string(), 1),
         ],
+        ..Standing::default()
     };
     let guide = guide(&tables, &questions.answers().unwrap(), &standing).unwrap();
     let text = guide.text();

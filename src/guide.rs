@@ -108,7 +108,7 @@ impl Tables {
 }
 
 /// Where a character stands. The default is a new character.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Standing {
     pub level: u32,
     /// Skill points that are not spent.
@@ -117,6 +117,8 @@ pub struct Standing {
     pub devotion_points: u32,
     /// Masteries, skills and stars with points: database record and points.
     pub skills: Vec<(String, u32)>,
+    /// The gear the plan counts: what the character wears.
+    pub gear: crate::gear::Gear,
 }
 
 impl Default for Standing {
@@ -126,6 +128,7 @@ impl Default for Standing {
             skill_points: 0,
             devotion_points: 0,
             skills: Vec::new(),
+            gear: crate::gear::Gear::default(),
         }
     }
 }
@@ -146,6 +149,7 @@ impl Standing {
                 .iter()
                 .map(|skill| (crate::arz::normalize(&skill.record), skill.level))
                 .collect(),
+            gear: crate::gear::Gear::default(),
         })
     }
 }
@@ -511,7 +515,8 @@ fn star_reasons(sky: &Sky, own: &Taken, before: &Taken, wanted: &Taken, step: &D
 /// of that name, or for a new one. Nothing is written into a save.
 pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) -> Result<Guide> {
     let answers = questions.answers()?;
-    let tables = Tables::read(&GameData::open(paths)?)?;
+    let game = GameData::open(paths)?;
+    let tables = Tables::read(&game)?;
     let (title, standing) = match character {
         Some(name) => {
             let mut characters = Vec::new();
@@ -525,9 +530,11 @@ pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) ->
                     names.join(", ")
                 )));
             };
+            let mut standing = Standing::of(hero)?;
+            standing.gear = game.worn(hero)?;
             (
                 format!("Build plan for {}, level {}", hero.name, hero.level),
-                Standing::of(hero)?,
+                standing,
             )
         }
         None => ("Build plan for a new character".to_string(), Standing::default()),
@@ -574,7 +581,7 @@ pub fn skill_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<Str
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
-    let weights = Weighting::of(answers);
+    let weights = Weighting::of(answers).with(&standing.gear);
     let mut guide = Guide::default();
 
     // The masteries: the ones the character has, then the ones named,
@@ -615,6 +622,9 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         })
         .collect();
     guide.push(LineKind::Title, format!("Masteries: {}", shown.join(" + ")));
+    if let Some(gear) = standing.gear.text() {
+        guide.push(LineKind::Note, gear);
+    }
 
     // The skills.
     let build = Build::new(masteries.clone(), &weights, answers);

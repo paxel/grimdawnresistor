@@ -311,6 +311,11 @@ debuff, a heal or shield, a way to get to the enemy, and as many second attacks 
 leave (one with five buttons). The attacks of a form fill their jobs, and only one form is on.
 A buff that lasts half a minute or longer is kept up and takes no button.
 
+The plan of a character counts the gear it wears: damage that the gear converts counts as the
+type it becomes, so a skill with physical damage serves a pierce build that holds weapons
+turning physical into pierce, and the levels the gear adds to a skill are added before the
+skill is rated. The plan names what it counted in a line under the masteries.
+
 Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
 that fires when the health is low counts most.

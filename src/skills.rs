@@ -35,6 +35,12 @@ fn mastery_field(record: &str) -> String {
     format!("mastery:{folder}")
 }
 
+/// The bonus levels summed item values give to the skill of a record:
+/// to it alone, to its mastery and to all skills.
+pub fn bonus_levels(stats: &Stats, record: &str) -> f32 {
+    stats.get(&skill_field(record)) + stats.get(&mastery_field(record)) + stats.get(ALL_SKILLS)
+}
+
 /// A skill of the character that bonus levels can still raise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillTarget {

@@ -3,6 +3,7 @@
 //! gear search rates items. Nothing is simulated.
 
 use crate::damage::{DamageGoal, DamageType, Weights};
+use crate::gear::Gear;
 use crate::item::Stats;
 use crate::optimize::WeaponSetup;
 use crate::tree::{SkillKind, SkillNode};
@@ -222,6 +223,9 @@ pub struct Weighting {
     main: DamageGoal,
     second: Option<DamageGoal>,
     pets: DamageGoal,
+    /// The gear the build is made with: what it converts and the levels
+    /// it adds to skills.
+    gear: Gear,
 }
 
 impl Weighting {
@@ -255,7 +259,46 @@ impl Weighting {
             main: goal(answers.damage),
             second: answers.second_damage.map(goal),
             pets: goal(DamageType::Pets),
+            gear: Gear::default(),
         }
+    }
+
+    /// The same weights for a build that wears this gear.
+    pub fn with(mut self, gear: &Gear) -> Self {
+        self.gear = gear.clone();
+        self
+    }
+
+    /// What the damage types of the answers count: all for the first,
+    /// half for the second.
+    fn asked(&self, kind: DamageType) -> f32 {
+        if kind == self.answers.damage {
+            1.0
+        } else if Some(kind) == self.answers.second_damage {
+            SECOND
+        } else {
+            0.0
+        }
+    }
+
+    /// What flat damage of a type counts for the build: what stays of it
+    /// by what its type counts, and what the gear turns into the types of
+    /// the build.
+    fn flat_share(&self, kind: DamageType) -> f32 {
+        let turned: f32 = DamageType::ALL
+            .iter()
+            .map(|to| self.gear.becomes(kind, *to) * self.asked(*to))
+            .sum();
+        self.asked(kind) * (1.0 - self.gear.leaves(kind)) + turned
+    }
+
+    /// The flat damage in these values that counts for the build.
+    fn flat(&self, stats: &Stats) -> f32 {
+        DamageType::ALL
+            .iter()
+            .filter(|kind| **kind != DamageType::Pets)
+            .map(|kind| self.flat_share(*kind) * kind.flat(stats))
+            .sum()
     }
 
     /// What the pets count for the build: all, half or nothing.
@@ -341,6 +384,20 @@ impl Weighting {
         CRIT * stats.get("offensiveCritDamageModifier") + REDUCTION * lost + SHRED * shred
     }
 
+    /// What the gear changes of the flat damage in these values: more
+    /// for a type it turns into the build's, less for one it turns away.
+    fn turned(&self, stats: &Stats) -> f32 {
+        if self.gear.conversions.is_empty() {
+            return 0.0;
+        }
+        let plain: f32 = DamageType::ALL
+            .iter()
+            .filter(|kind| **kind != DamageType::Pets)
+            .map(|kind| self.asked(*kind) * kind.flat(stats))
+            .sum();
+        Weights::default().flat_damage * (self.flat(stats) - plain)
+    }
+
     /// What cunning and spirit in these values do for the damage: cunning
     /// for a build that hits with weapons, spirit for one of magic.
     fn attributes(&self, stats: &Stats) -> f32 {
@@ -377,7 +434,8 @@ impl Weighting {
                 .as_ref()
                 .map_or(0.0, |goal| SECOND * goal.score(stats))
             + self.offence(stats)
-            + self.attributes(stats);
+            + self.attributes(stats)
+            + self.turned(stats);
         self.own_share() * own + self.pet_share() * self.pets.score(stats)
     }
 
@@ -457,19 +515,7 @@ impl Weighting {
     /// flat damage and its share of the weapon's damage, by how well it
     /// fits the damage source, the area and the buttons the answers want.
     fn attack(&self, node: &SkillNode, stats: &Stats, weapon: f32) -> f32 {
-        let types = [Some(self.answers.damage), self.answers.second_damage];
-        let flat: f32 = types
-            .iter()
-            .enumerate()
-            .filter_map(|(n, kind)| Some((n, (*kind)?)))
-            .map(|(n, kind)| {
-                if n == 0 {
-                    kind.flat(stats)
-                } else {
-                    SECOND * kind.flat(stats)
-                }
-            })
-            .sum();
+        let flat = self.flat(stats);
         let swings = weapon > 0.0;
         let wanted = |source: Source| match source {
             Source::Melee | Source::Ranged => swings,
@@ -533,7 +579,9 @@ impl Weighting {
         if level == 0 || !self.usable(node) {
             return parts;
         }
-        let at = (level.min(node.max_level) - 1) as usize;
+        // The levels of the gear come on top of the points.
+        let level = level + self.gear.levels(&node.record);
+        let at = (level as usize).min(node.stats.len().max(1)) - 1;
         let Some(stats) = node.stats.get(at) else {
             return parts;
         };
@@ -645,6 +693,7 @@ impl Weighting {
             );
             if let Some((_, kind)) = own
                 && !asked.contains(&Some(kind))
+                && self.flat_share(kind) <= 0.0
                 && asked.iter().flatten().all(|kind| kind.flat(stats) <= 0.0)
             {
                 odds.push(format!(
@@ -664,19 +713,7 @@ impl Weighting {
             true => EMERGENCY * READY * self.alive(stats),
             false => self.alive(stats),
         };
-        let types = [Some(self.answers.damage), self.answers.second_damage];
-        let flat: f32 = types
-            .iter()
-            .enumerate()
-            .filter_map(|(n, kind)| Some((n, (*kind)?)))
-            .map(|(n, kind)| {
-                if n == 0 {
-                    kind.flat(stats)
-                } else {
-                    SECOND * kind.flat(stats)
-                }
-            })
-            .sum();
+        let flat = self.flat(stats);
         self.own_share()
             * (SECOND * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0)) + self.offence(stats))
             + alive
