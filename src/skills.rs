@@ -130,10 +130,10 @@ impl GameData {
                 let values = record.numbers(field);
                 stats.add(field, values.get(index).or(values.last()).copied().unwrap_or(0.0));
             }
-            return self.add_stats(stats, record, index);
+            return self.add_stats_at(stats, record, index, index);
         }
         let mut enemy = Stats::default();
-        self.add_stats(&mut enemy, record, index)?;
+        self.add_stats_at(&mut enemy, record, index, index)?;
         for (field, value) in enemy.iter() {
             stats.add(&format!("{ENEMY_PREFIX}{field}"), value);
         }
@@ -144,6 +144,13 @@ impl GameData {
     /// bonus levels to skills and its bonuses to pets. `index` is the number
     /// of the value to take where a field has several.
     pub fn add_stats(&self, stats: &mut Stats, record: &Record, index: usize) -> Result<()> {
+        self.add_stats_at(stats, record, index, 0)
+    }
+
+    /// The same; `pet_level` is the number of the value to take from a bonus
+    /// to pets that names no level: a skill gives its pets more with
+    /// every level of its own, an item has one value.
+    fn add_stats_at(&self, stats: &mut Stats, record: &Record, index: usize, pet_level: usize) -> Result<()> {
         stats.add_record(record, index);
         let level = |field: String| {
             let values = record.numbers(&field);
@@ -172,8 +179,7 @@ impl GameData {
             let mut bonus = Stats::default();
             bonus.add_record(
                 &pets,
-                // A skill gives its pets more with every level of its own.
-                granted.map_or(index, |level| (level as usize).saturating_sub(1)),
+                granted.map_or(pet_level, |level| (level as usize).saturating_sub(1)),
             );
             for (field, amount) in bonus.iter() {
                 stats.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);
