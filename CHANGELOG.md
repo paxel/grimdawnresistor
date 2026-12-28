@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build wizard counts crit damage and what a skill takes from the enemy's resistances and defensive ability, and speed only for the damage source it serves ([gdr-1073](https://github.com/paxel/grimdawnresistor/issues/74)).
 - Every plan of the build wizard counts all ways of staying alive, resistances and the attributes of the mastery bars; the ways the answers name weigh more ([gdr-1074](https://github.com/paxel/grimdawnresistor/issues/75)).
 - The build wizard asks whether the build is for farming or for hard content, which weighs staying alive higher, and rates a skill that fires at low health by what it saves ([gdr-1075](https://github.com/paxel/grimdawnresistor/issues/76)).
+- The build wizard counts the first point of a heal, an aura or a debuff for the effect being there, so a plan takes skills at one point ([gdr-1076](https://github.com/paxel/grimdawnresistor/issues/77)).
 
 ---
 

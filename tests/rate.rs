@@ -324,3 +324,32 @@ fn a_skill_that_fires_at_low_health_saves_and_hard_content_counts_it_more() {
         farming.power(&shell, 0.0, false)
     );
 }
+
+#[test]
+fn the_first_point_of_an_effect_counts_for_the_effect_being_there() {
+    let weights = weighting(|q| q.survive = "regeneration".to_string());
+    let levels: &[&[(&str, f32)]] = &[
+        &[("skillLifePercent", 3.0)],
+        &[("skillLifePercent", 4.0)],
+        &[("skillLifePercent", 6.0)],
+    ];
+    let heal = node(SkillKind::Passive, levels);
+    let first = weights.parts(&heal, 1);
+    assert!(first.presence > 0.0);
+    assert!(first.text().contains("being there"), "{}", first.text());
+    // The first point is worth more than any later one, and more points
+    // are still worth more.
+    let worth: Vec<f32> = (0..=3).map(|level| weights.skill(&heal, level)).collect();
+    assert!(worth[1] - worth[0] > worth[2] - worth[1]);
+    assert!(worth[1] - worth[0] > worth[3] - worth[2]);
+    assert!(worth[3] > worth[2] && worth[2] > worth[1]);
+    // A plain bonus is only as big as its points.
+    let bonus = node(
+        SkillKind::Passive,
+        &[
+            &[("offensivePhysicalModifier", 10.0)],
+            &[("offensivePhysicalModifier", 20.0)],
+        ],
+    );
+    assert_eq!(weighting(|_| {}).parts(&bonus, 1).presence, 0.0);
+}

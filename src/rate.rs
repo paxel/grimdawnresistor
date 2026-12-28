@@ -22,6 +22,10 @@ const HARD: f32 = 1.5;
 /// What staying alive counts in a skill that fires when the health is
 /// low: it is there when it is needed.
 const EMERGENCY: f32 = 2.0;
+/// The share of what a heal, an aura or a debuff is worth when it is full
+/// that its first point brings: the effect is there, more points only
+/// make it bigger.
+const PRESENCE: f32 = 0.3;
 /// The share of the time such a skill is ready when it does not say.
 const READY: f32 = 0.5;
 /// What a point of an attribute gives: physique life and defensive
@@ -110,6 +114,8 @@ pub struct Parts {
     pub alive: f32,
     /// What it does when the health is low.
     pub saves: f32,
+    /// What its first point brings by the effect being there at all.
+    pub presence: f32,
     /// What it does for the pets.
     pub pets: f32,
     /// What the attacks do that a form gives.
@@ -120,7 +126,8 @@ pub struct Parts {
 
 impl Parts {
     pub fn total(&self) -> f32 {
-        self.buttons * (self.bonus + self.alive + self.saves + self.pressed + self.pets) + self.form
+        self.buttons * (self.bonus + self.alive + self.saves + self.presence + self.pressed + self.pets)
+            + self.form
     }
 
     /// The parts that are not nothing, as text: "staying alive 11.1, …".
@@ -130,6 +137,7 @@ impl Parts {
             ("damage bonuses", self.buttons * self.bonus),
             ("staying alive", self.buttons * self.alive),
             ("saving you when low", self.buttons * self.saves),
+            ("being there", self.buttons * self.presence),
             ("pets", self.buttons * self.pets),
             ("the attacks of the form", self.form),
         ];
@@ -151,6 +159,7 @@ impl Parts {
             ("its bonuses to the damage", self.buttons * self.bonus),
             ("staying alive", self.buttons * self.alive),
             ("saving you when the health is low", self.buttons * self.saves),
+            ("what its first point brings", self.buttons * self.presence),
             ("the pets", self.buttons * self.pets),
             ("the attacks its form gives", self.form),
         ];
@@ -419,6 +428,33 @@ impl Weighting {
     /// The worth of `level` points in the skill, split into what it comes
     /// from.
     pub fn parts(&self, node: &SkillNode, level: u32) -> Parts {
+        let mut parts = self.sized(node, level);
+        // A heal, an aura or a debuff is there with its first point.
+        if level > 0 && level < node.max_level && Self::effect(node) {
+            let full = self.sized(node, node.max_level);
+            parts.presence = PRESENCE * (full.bonus + full.alive + full.saves).max(0.0);
+        } else if level > 0 && Self::effect(node) {
+            // At its full size the share is part of what it is worth.
+            let shift = PRESENCE * (parts.bonus + parts.alive + parts.saves).max(0.0);
+            parts.presence = shift;
+        }
+        parts
+    }
+
+    /// True for a skill whose first point brings an effect that is then
+    /// there: a heal, an aura, something pressed now and then, a debuff.
+    fn effect(node: &SkillNode) -> bool {
+        matches!(node.kind, SkillKind::Aura | SkillKind::Buff)
+            || node.stats.first().is_some_and(|stats| {
+                stats.iter().any(|(field, amount)| {
+                    amount != 0.0
+                        && (field.starts_with(crate::skills::ENEMY_PREFIX) || field.starts_with("skillLife"))
+                })
+            })
+    }
+
+    /// The worth of `level` points by the size of what the skill gives.
+    fn sized(&self, node: &SkillNode, level: u32) -> Parts {
         let mut parts = Parts::default();
         if level == 0 || !self.usable(node) {
             return parts;

@@ -356,9 +356,9 @@ fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
         .collect();
     assert_eq!(turn.len(), 1);
     assert!(
-        turn[0]
-            .text
-            .starts_with("Level 100: respec now: take out Swing -10 (0); put in Fire Hands +10 (10)"),
+        turn[0].text.starts_with(
+            "Level 100: respec now: take out Swing -10 (0); put in Guard +1 (1), Fire Hands +9 (9)"
+        ),
         "{}",
         turn[0].text
     );
@@ -385,10 +385,17 @@ fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
         "{}",
         after[1]
     );
+    // A skill that is in for its first point says so.
     assert!(
-        after[2].starts_with("    why Fire Hands: for its bonuses to the damage. At 10 points it is worth "),
+        after[2].starts_with("    why Guard: for what its first point brings. At 1 point it is worth "),
         "{}",
         after[2]
+    );
+    assert!(after[2].contains("being there "), "{}", after[2]);
+    assert!(
+        after[3].starts_with("    why Fire Hands: for its bonuses to the damage. At 9 points it is worth "),
+        "{}",
+        after[3]
     );
 }
 
