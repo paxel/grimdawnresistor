@@ -380,6 +380,9 @@ pub fn run_painted(paths: &GamePaths, options: &Options) -> Result<String> {
 /// Reads game and savegames and searches the best set. `stop` ends the
 /// search early when it is set; the proposal is then the best set so far.
 pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) -> Result<Proposal> {
+    // The game next to the search comes first: this thread and the ones
+    // the search starts take what the game leaves.
+    crate::idle::step_back();
     let data = GameData::open(paths)?;
     let mut characters = Vec::new();
     for file in paths.character_files() {

@@ -1589,6 +1589,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "libc",
  "lz4_flex",
  "microlp",
  "ratatui",

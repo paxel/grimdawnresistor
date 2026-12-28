@@ -16,6 +16,7 @@ pub mod form;
 pub mod game;
 pub mod gear;
 pub mod guide;
+pub mod idle;
 pub mod item;
 pub mod launcher;
 pub mod optimize;

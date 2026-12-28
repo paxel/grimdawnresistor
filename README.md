@@ -444,8 +444,8 @@ time limit and says so. To give no worse a set for it, `gdr` first searches the 
 resistance point first, for half the time at most, and goes on from that one. What is worn is
 a set to beat as well, so a search that runs out of time proposes nothing that is worse.
 
-The search runs on half the cores, so that the game next to it keeps the other half;
-`--threads` names another number. A search that ends on its own gives the same answer with any
+The search runs on half the cores and, on Linux, at the lowest priority: the game next to it
+comes first and the search takes the time the game leaves. `--threads` names another number. A search that ends on its own gives the same answer with any
 number of threads. One that runs out of time gives the best set its threads found until then,
 which can differ from run to run.
 

@@ -31,6 +31,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build wizard asks which items or sets a build is made around; they take the place of what is worn, and the menu lists what you own first ([gdr-1079](https://github.com/paxel/grimdawnresistor/issues/80)).
 - An item a build is made around counts from the level it can be worn; the plan says from which level on and goes on with it ([gdr-1080](https://github.com/paxel/grimdawnresistor/issues/81)).
 
+### Fixed
+
+- The game no longer stutters while a search runs next to it: on Linux the search runs at the lowest priority and takes the time the game leaves ([gdr-1093](https://github.com/paxel/grimdawnresistor/issues/95)).
+
 ---
 
 Historical changes have been moved to [OLDER_CHANGES.md](OLDER_CHANGES.md).
