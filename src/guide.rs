@@ -784,7 +784,10 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         let to_come = gained(*from, until);
         let kept = stretch.target(&from_here, unspent + to_come);
         let free = stretch.target(&Allocation::empty(&masteries), kept.spent());
-        let moved = from_here.spent() > 0 && stretch.worth(&free) > MOVE_EDGE * stretch.worth(&kept);
+        // New gear is a turning point: from there the plan goes for the
+        // build made for it, whenever that is worth more at all.
+        let edge = if n == 0 { MOVE_EDGE } else { 1.0 };
+        let moved = from_here.spent() > 0 && stretch.worth(&free) > edge * stretch.worth(&kept);
         moves |= moved && n == 0;
         let wanted = if moved { free } else { kept };
         let mut part = stretch.steps(&from_here, &wanted, *from, unspent, &tables.skill_points);

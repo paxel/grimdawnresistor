@@ -516,4 +516,43 @@ fn a_named_item_counts_from_the_level_it_can_be_worn() {
     };
     assert_eq!(early(&with).len(), 28);
     assert_eq!(early(&with)[..5], early(&without)[..5]);
+    let ends = |plan: &Guide| -> Vec<String> {
+        let from = plan
+            .lines
+            .iter()
+            .position(|l| l.text.starts_with("Skills at level"))
+            .unwrap();
+        plan.lines[from + 1..]
+            .iter()
+            .take_while(|l| l.kind == LineKind::Step)
+            .map(|l| l.text.clone())
+            .collect()
+    };
+    // With few points the end build is the one made for the weapon.
+    let mut few = tables();
+    few.skill_points = [vec![1; 40], vec![0; 59]].concat();
+    // A fire attack with the weapon, weaker than the swing once the
+    // swing's damage is fire too.
+    let mut sparks = skill("Sparks", SkillKind::Attack, 1, 10, "offensiveFireMin", 6.0);
+    sparks.weapon_damage = (1..=10).map(|level| 100.0 + 10.0 * level as f32).collect();
+    few.masteries[1].skills.push(sparks);
+    let answers = questions.answers().unwrap();
+    let scarce = guide(&few, &answers, &standing).unwrap();
+    let bare = guide(&few, &answers, &Standing::default()).unwrap();
+    let has = |plan: &Guide, skill: &str| ends(plan).iter().any(|line| line.starts_with(skill));
+    assert!(
+        has(&bare, "Sparks 10/10") && !has(&bare, "Swing"),
+        "{:?}",
+        ends(&bare)
+    );
+    assert!(
+        has(&scarce, "Swing 10/10") && !has(&scarce, "Sparks"),
+        "{:?}",
+        ends(&scarce)
+    );
+    // Up to the weapon the plan goes with the sparks; at its level it turns.
+    assert!(early(&scarce).iter().any(|line| line.contains("Sparks +")));
+    let turn = lines(&scarce, "Level 30: respec now: take out Sparks ");
+    assert_eq!(turn.len(), 1);
+    assert!(turn[0].contains("put in Swing +"), "{}", turn[0]);
 }
