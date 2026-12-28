@@ -463,3 +463,11 @@ fn a_pet_counts_by_how_many_there_are_and_its_skills_by_what_they_do() {
     assert!(master.stats(&bonds) > 0.0);
     assert_eq!(melee.stats(&bonds), 0.0);
 }
+
+#[test]
+fn a_transmuter_that_shortens_the_wait_is_worth_a_number() {
+    let weights = weighting(|_| {});
+    let mut quick = node(SkillKind::Transmuter, &[&[]]);
+    quick.cooldown = -4.0;
+    assert!(weights.skill(&quick, 1).is_finite());
+}

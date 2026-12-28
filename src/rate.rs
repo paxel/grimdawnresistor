@@ -376,7 +376,7 @@ impl Weighting {
                 own.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);
             }
         }
-        let often = 1.0 / (1.0 + node.cooldown / 4.0);
+        let often = 1.0 / (1.0 + node.cooldown.max(0.0) / 4.0);
         often * (WEAPON_DAMAGE * weapon.max(0.0) + ATTACK_FLAT * flat)
             + percent
             + self.pets.score(&own)
@@ -643,7 +643,8 @@ impl Weighting {
             _ => 1.0,
         };
         // A skill that waits long between two uses does less of its damage.
-        let often = 1.0 / (1.0 + node.cooldown / 4.0);
+        // A transmuter can carry less wait as a negative number.
+        let often = 1.0 / (1.0 + node.cooldown.max(0.0) / 4.0);
         fit * reach * often * (ATTACK_FLAT * flat + WEAPON_DAMAGE * weapon.max(0.0))
     }
 
