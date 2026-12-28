@@ -529,3 +529,122 @@ fn a_skill_the_player_wants_kept_is_filled_first_and_never_taken_out() {
     let kept = build.target(&start, 20);
     assert_eq!(kept.skills[0][3], warm);
 }
+
+/// A mastery of things to press: two main attacks, two cries that weaken,
+/// a charge, a form with claws and a modifier that hangs on either form.
+fn beast() -> Mastery {
+    let attack = |name: &str, weapon: f32| {
+        let mut node = skill(name, SkillKind::Attack, 1, 10, "offensivePhysicalMin", 10.0);
+        node.weapon_damage = vec![weapon; 10];
+        node
+    };
+    let cry = |name: &str, lost: f32| skill(name, SkillKind::Attack, 1, 10, "enemy:defensivePhysical", -lost);
+    let mut charge = attack("Charge", 150.0);
+    charge.moves = true;
+    let form = |name: &str, weapon: f32| {
+        let mut node = skill(name, SkillKind::Buff, 1, 10, "characterLife", 1.0);
+        node.gives = vec![attack("Claws", weapon)];
+        node
+    };
+    let mut fury = skill(
+        "Fury",
+        SkillKind::Modifier,
+        1,
+        10,
+        "offensivePhysicalModifier",
+        20.0,
+    );
+    fury.parent = Some(5);
+    fury.also = vec![6];
+    mastery(
+        "Beast",
+        vec![
+            attack("Strike", 200.0),
+            attack("Slash", 120.0),
+            cry("Howl", 4.0),
+            cry("Growl", 2.0),
+            charge,
+            form("Raven", 100.0),
+            form("Wolf", 300.0),
+            fury,
+        ],
+    )
+}
+
+#[test]
+fn a_build_has_one_skill_for_a_job_and_one_form() {
+    let beast = beast();
+    let masteries = vec![&beast];
+    let answers = Questions::default().answers().unwrap();
+    let weights = Weighting::of(&answers);
+    use grimdawnresistor::rate::Job;
+    let jobs: Vec<Option<Job>> = beast.skills.iter().map(|node| weights.job(node)).collect();
+    assert_eq!(
+        jobs,
+        [
+            Some(Job::Main),
+            Some(Job::Main),
+            Some(Job::Debuff),
+            Some(Job::Debuff),
+            Some(Job::Movement),
+            None,
+            None,
+            None
+        ]
+    );
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let taken = |name: &str| {
+        let at = beast.skills.iter().position(|node| node.name == name).unwrap();
+        target.skills[0][at]
+    };
+    // The better form is on and its claws are the main attack: no other
+    // main attack, no second form. The modifier hangs on the form taken.
+    assert_eq!((taken("Wolf"), taken("Raven")), (10, 0));
+    assert_eq!((taken("Strike"), taken("Slash")), (0, 0));
+    assert_eq!(taken("Fury"), 10);
+    // One debuff, the better one; the charge has a job of its own.
+    assert_eq!((taken("Howl"), taken("Growl")), (10, 0));
+    assert_eq!(taken("Charge"), 10);
+    // What is left out says which job is taken, and by whom.
+    let place = |name: &str| Place {
+        mastery: 0,
+        skill: beast.skills.iter().position(|node| node.name == name),
+    };
+    assert_eq!(
+        build.odds(&target, place("Strike")),
+        ["it would be a main attack of the build, and that is Wolf"]
+    );
+    assert_eq!(
+        build.odds(&target, place("Growl")),
+        ["it would be a debuff of the build, and that is Howl"]
+    );
+    assert!(
+        build
+            .odds(&target, place("Raven"))
+            .contains(&"only one form can be on, and that is Wolf".to_string())
+    );
+
+    // A skill the player names has the job, whatever else could do it.
+    let named = Questions {
+        keep: "Growl".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&named), &named);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    assert_eq!((target.skills[0][2], target.skills[0][3]), (0, 10));
+
+    // Two buttons: the form's attack and one more.
+    let two = Questions {
+        buttons: "2".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&two), &two);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let pressed = [2, 3, 4].iter().filter(|at| target.skills[0][**at] > 0).count();
+    assert_eq!(pressed, 1);
+}

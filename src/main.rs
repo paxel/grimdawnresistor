@@ -145,9 +145,9 @@ struct Cli {
     #[arg(long, value_name = "WAY")]
     second_survive: Option<String>,
 
-    /// Wizard: play style: few (buttons) or many (active skills)
-    #[arg(long)]
-    style: Option<String>,
+    /// Wizard: how many skills the build presses, 2 to 8
+    #[arg(long, value_name = "N")]
+    buttons: Option<String>,
 
     /// Wizard: what comes first: area or single (target)
     #[arg(long)]
@@ -199,7 +199,7 @@ fn run(cli: &Cli) -> Result<String> {
         &cli.second_damage,
         &cli.survive,
         &cli.second_survive,
-        &cli.style,
+        &cli.buttons,
         &cli.focus,
         &cli.content,
         &cli.keep,
@@ -214,7 +214,7 @@ fn run(cli: &Cli) -> Result<String> {
         second_damage: answer(&cli.second_damage, defaults.second_damage),
         survive: answer(&cli.survive, defaults.survive),
         second_survive: answer(&cli.second_survive, defaults.second_survive),
-        style: answer(&cli.style, defaults.style),
+        buttons: answer(&cli.buttons, defaults.buttons),
         focus: answer(&cli.focus, defaults.focus),
         content: answer(&cli.content, defaults.content),
         keep: answer(&cli.keep, defaults.keep),

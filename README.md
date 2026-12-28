@@ -301,10 +301,15 @@ plan for the chosen character, or for a new one with "New character" on.
 | Second damage type    | `--second-damage`  | the same, or none                                  |
 | Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
 | Staying alive, second | `--second-survive` | the same, or none                                  |
-| Play style            | `--style`          | `few` buttons or `many` active skills              |
+| Buttons               | `--buttons`        | how many skills the build presses, `2` to `8`      |
 | Area or single target | `--focus`          | `area` or `single`                                 |
 | Content               | `--content`        | `farming`, or `hard` content                       |
 | Skills to keep        | `--keep`           | names of skills, e.g. `"Werewolf,Voracity"`        |
+
+The skills a build presses have jobs, and a build has one skill for each: a main attack, a
+debuff, a heal or shield, a way to get to the enemy, and as many second attacks as the buttons
+leave (one with five buttons). The attacks of a form fill their jobs, and only one form is on.
+A buff that lasts half a minute or longer is kept up and takes no button.
 
 Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill

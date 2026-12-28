@@ -6,7 +6,7 @@ use crate::damage::{DamageGoal, DamageType, Weights};
 use crate::item::Stats;
 use crate::optimize::WeaponSetup;
 use crate::tree::{SkillKind, SkillNode};
-use crate::wizard::{Answers, Content, Focus, Source, Style, Survive};
+use crate::wizard::{Answers, Content, Focus, Source, Survive};
 
 /// What the second answer to a question counts against the first.
 const SECOND: f32 = 0.5;
@@ -102,6 +102,39 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
         ],
     }
 }
+
+/// What a skill that is pressed does for the build: its job. A build has
+/// one skill for each, and as many second attacks as its buttons allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Job {
+    /// The attack that is held down.
+    Main,
+    /// An attack beside it: for the area, or with a wait between uses.
+    Second,
+    /// Weakens the enemy and deals no damage by itself.
+    Debuff,
+    /// Heals or shields.
+    Heal,
+    /// Carries the character to the enemy.
+    Movement,
+}
+
+impl Job {
+    pub const ALL: [Job; 5] = [Job::Main, Job::Second, Job::Debuff, Job::Heal, Job::Movement];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Job::Main => "main attack",
+            Job::Second => "second attack",
+            Job::Debuff => "debuff",
+            Job::Heal => "heal",
+            Job::Movement => "movement",
+        }
+    }
+}
+
+/// From how many seconds on a buff counts as kept up, not as a button.
+const KEPT_UP: f32 = 30.0;
 
 /// What a skill is worth to a build, split into what the worth comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -354,6 +387,47 @@ impl Weighting {
         self.damage(stats) + self.alive(stats)
     }
 
+    /// The job of a skill that is pressed; `None` for one that is simply
+    /// there: a passive, an aura, a modifier, a form, a buff kept up.
+    pub fn job(&self, node: &SkillNode) -> Option<Job> {
+        let top = node.max_level.saturating_sub(1) as usize;
+        let stats = node.stats.get(top)?;
+        let weapon = node.weapon_damage.get(top).copied().unwrap_or(0.0);
+        let heals = stats
+            .iter()
+            .any(|(field, amount)| amount > 0.0 && field.starts_with("skillLife"));
+        let weakens = stats
+            .iter()
+            .any(|(field, _)| field.starts_with(crate::skills::ENEMY_PREFIX));
+        let flat: f32 = DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum();
+        match node.kind {
+            SkillKind::Attack if node.moves => Some(Job::Movement),
+            SkillKind::Attack if weapon <= 0.0 && flat <= 0.0 && weakens => Some(Job::Debuff),
+            SkillKind::Attack if weapon <= 0.0 && flat <= 0.0 && heals => Some(Job::Heal),
+            SkillKind::Attack => {
+                let swings = weapon > 0.0;
+                let wanted = match self.answers.source {
+                    Source::Melee | Source::Ranged => swings,
+                    Source::Spells => !swings,
+                    Source::Pets => false,
+                };
+                // What reaches around its target is for the area.
+                Some(match wanted && node.cooldown < 1.0 && node.radius <= 0.0 {
+                    true => Job::Main,
+                    false => Job::Second,
+                })
+            }
+            SkillKind::Buff if !node.gives.is_empty() => None,
+            SkillKind::Buff if node.duration >= KEPT_UP || (node.duration == 0.0 && node.cooldown == 0.0) => {
+                None
+            }
+            SkillKind::Buff if heals || self.alive(stats) > self.damage(stats) => Some(Job::Heal),
+            SkillKind::Buff if weakens => Some(Job::Debuff),
+            SkillKind::Buff => Some(Job::Second),
+            _ => None,
+        }
+    }
+
     /// False when the build cannot use the skill with the weapons it holds.
     pub fn usable(&self, node: &SkillNode) -> bool {
         let dual = self.answers.weapons == WeaponSetup::Dual;
@@ -464,9 +538,9 @@ impl Weighting {
             return parts;
         };
         let weapon = node.weapon_damage.get(at).copied().unwrap_or(0.0);
-        parts.buttons = match (self.answers.style, node.kind) {
-            (Style::Few, SkillKind::Passive | SkillKind::Aura) => 1.2,
-            (Style::Many, SkillKind::Attack | SkillKind::Buff) => 1.2,
+        parts.buttons = match (self.answers.buttons, node.kind) {
+            (..=3, SkillKind::Passive | SkillKind::Aura) => 1.2,
+            (6.., SkillKind::Attack | SkillKind::Buff) => 1.2,
             _ => 1.0,
         };
         match node.kind {
@@ -543,7 +617,9 @@ impl Weighting {
                     Source::Spells => !swings,
                     Source::Pets => false,
                 };
-                if !wanted(self.answers.source) && !self.answers.second_source.is_some_and(wanted) {
+                // A debuff or a way to the enemy is no damage source at all.
+                let deals = matches!(self.job(node), Some(Job::Main | Job::Second));
+                if deals && !wanted(self.answers.source) && !self.answers.second_source.is_some_and(wanted) {
                     odds.push(match swings {
                         true => {
                             "it hits with the weapon, which is no damage source of this build".to_string()

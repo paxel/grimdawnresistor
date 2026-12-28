@@ -5,9 +5,10 @@
 //! not counted, and no skill goes above the most points it takes.
 
 use crate::damage::DamageType;
+use crate::rate::Job;
 use crate::rate::{Parts, Weighting};
-use crate::tree::{Mastery, SkillKind};
-use crate::wizard::{Answers, Source, Style, Survive};
+use crate::tree::Mastery;
+use crate::wizard::{Answers, Source, Survive};
 use crate::{Error, Result};
 
 /// The highest level a character reaches.
@@ -210,8 +211,18 @@ pub struct Build<'a> {
     bars: Vec<Vec<f32>>,
     /// Per mastery and skill: the worth at 0, 1, 2, … points.
     skills: Vec<Vec<Vec<f32>>>,
-    /// The most skills the build presses to deal damage.
-    attacks: usize,
+    /// Per mastery and skill: the skill it hangs on. A skill that can
+    /// hang on several hangs on the one the build is worth most with.
+    base: Vec<Vec<Option<usize>>>,
+    /// Per mastery and skill: the jobs it fills when it has a point; a
+    /// form fills the jobs of the attacks it gives.
+    jobs: Vec<Vec<Vec<Job>>>,
+    /// How many skills each job takes, in the order of [`Job::ALL`].
+    limits: [usize; 5],
+    /// The most skills the build presses.
+    buttons: usize,
+    /// The most forms the build has; one, or the ones the player named.
+    forms: usize,
     /// The attribute of each level's point, the one of level 2 first.
     attributes: Vec<Attribute>,
     /// The skills the player wants kept and filled.
@@ -264,21 +275,78 @@ impl<'a> Build<'a> {
                     skill: Some(s),
                 });
                 for at in [Some(s), node.parent].into_iter().flatten() {
-                    if mastery.skills[at].kind == SkillKind::Attack && !pressed.contains(&(m, at)) {
+                    if !pressed.contains(&(m, at)) {
                         pressed.push((m, at));
                     }
                 }
             }
         }
+        let skills: Vec<Vec<Vec<f32>>> = skills;
+        // A skill that can hang on several hangs on one the player named,
+        // or on the one worth most.
+        let base = masteries
+            .iter()
+            .enumerate()
+            .map(|(m, mastery)| {
+                mastery
+                    .skills
+                    .iter()
+                    .map(|node| {
+                        let named = |at: &usize| {
+                            keep.contains(&Place {
+                                mastery: m,
+                                skill: Some(*at),
+                            })
+                        };
+                        let full = |at: &usize| skills[m][*at].last().copied().unwrap_or(0.0);
+                        let all = || node.parent.into_iter().chain(node.also.iter().copied());
+                        all().find(named).or_else(|| {
+                            all().fold(None, |best: Option<usize>, at| match best {
+                                Some(most) if full(&most) >= full(&at) => best,
+                                _ => Some(at),
+                            })
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let jobs: Vec<Vec<Vec<Job>>> = masteries
+            .iter()
+            .map(|mastery| {
+                mastery
+                    .skills
+                    .iter()
+                    .map(|node| match node.gives.is_empty() {
+                        true => weights.job(node).into_iter().collect(),
+                        false => node.gives.iter().filter_map(|given| weights.job(given)).collect(),
+                    })
+                    .collect()
+            })
+            .collect();
+        // One skill for a job, and as many second attacks as the buttons
+        // leave; what the player named has its place whatever it is.
+        let buttons = answers.buttons as usize;
+        let mut limits = [1, buttons.saturating_sub(4).max(1), 1, 1, 1];
+        let mut named = [0usize; 5];
+        let mut forms = 0;
+        for (m, s) in &pressed {
+            forms += usize::from(!masteries[*m].skills[*s].gives.is_empty());
+            for job in &jobs[*m][*s] {
+                named[*job as usize] += 1;
+            }
+        }
+        for (limit, named) in limits.iter_mut().zip(named) {
+            *limit = (*limit).max(named);
+        }
         Self {
             masteries,
             bars,
             skills,
-            attacks: match answers.style {
-                Style::Few => 2,
-                Style::Many => 6,
-            }
-            .max(pressed.len()),
+            base,
+            jobs,
+            limits,
+            buttons: buttons.max(named.iter().sum()),
+            forms: forms.max(1),
             attributes: attributes(attribute_shares(answers)),
             keep,
             weights: weights.clone(),
@@ -322,7 +390,7 @@ impl<'a> Build<'a> {
     pub fn parts(&self, place: Place, points: u32) -> Option<Parts> {
         let mastery = self.masteries[place.mastery];
         let node = &mastery.skills[place.skill?];
-        let base = node.parent.and_then(|parent| mastery.skills.get(parent));
+        let base = self.base[place.mastery][place.skill?].and_then(|parent| mastery.skills.get(parent));
         Some(match base.is_some_and(|base| !self.weights.usable(base)) {
             true => Parts::default(),
             false => self.weights.parts(node, points),
@@ -338,7 +406,7 @@ impl<'a> Build<'a> {
         };
         let node = &mastery.skills[skill];
         let mut odds = Vec::new();
-        if let Some(base) = node.parent.and_then(|parent| mastery.skills.get(parent))
+        if let Some(base) = self.base[place.mastery][skill].and_then(|parent| mastery.skills.get(parent))
             && !self.weights.usable(base)
         {
             odds.push(format!(
@@ -360,15 +428,45 @@ impl<'a> Build<'a> {
             }
             names
         };
-        if node.kind == SkillKind::Attack {
-            let pressed = others(&|held| held.kind == SkillKind::Attack);
-            if pressed.len() >= self.attacks {
+        // The jobs it would fill, and who has them.
+        let mut taken: Vec<(Job, &str)> = Vec::new();
+        let mut pressed = 0;
+        let mut form = None;
+        for (m, other) in self.masteries.iter().enumerate() {
+            for (s, held) in other.skills.iter().enumerate() {
+                if (m == place.mastery && s == skill) || target.skills[m][s] == 0 {
+                    continue;
+                }
+                pressed += self.jobs[m][s].len();
+                if !held.gives.is_empty() {
+                    form = Some(held.name.as_str());
+                }
+                taken.extend(self.jobs[m][s].iter().map(|job| (*job, held.name.as_str())));
+            }
+        }
+        let own = &self.jobs[place.mastery][skill];
+        for job in Job::ALL {
+            let wanted = own.iter().filter(|have| **have == job).count();
+            let holders: Vec<&str> = taken
+                .iter()
+                .filter(|(have, _)| *have == job)
+                .map(|(_, name)| *name)
+                .collect();
+            if wanted > 0 && holders.len() + wanted > self.limits[job as usize] {
                 odds.push(format!(
-                    "the build presses {} skills to deal damage and has them: {}",
-                    self.attacks,
-                    pressed.join(", ")
+                    "it would be a {} of the build, and that is {}",
+                    job.name(),
+                    holders.join(", ")
                 ));
             }
+        }
+        if !own.is_empty() && odds.is_empty() && pressed + own.len() > self.buttons {
+            odds.push(format!("the build presses {} skills and has them", self.buttons));
+        }
+        if !node.gives.is_empty()
+            && let Some(form) = form
+        {
+            odds.push(format!("only one form can be on, and that is {form}"));
         }
         if node.exclusive {
             let other = others(&|held| held.exclusive);
@@ -430,11 +528,12 @@ impl<'a> Build<'a> {
     }
 
     /// True when the allocation breaks no rule of the game or the answers:
-    /// bars high enough, base skills there, one exclusive skill, and no
-    /// more attacks than the play style wants.
+    /// bars high enough, base skills there, one exclusive skill, one form,
+    /// one skill for a job, and no more skills to press than buttons.
     fn allowed(&self, allocation: &Allocation) -> bool {
         let mut exclusive = 0;
-        let mut attacks = 0;
+        let mut filled = [0usize; 5];
+        let mut forms = 0;
         for (m, mastery) in self.masteries.iter().enumerate() {
             if allocation.bars[m] > mastery.max_level {
                 return false;
@@ -447,17 +546,23 @@ impl<'a> Build<'a> {
                 if points > node.max_level || allocation.bars[m] < node.mastery_level() {
                     return false;
                 }
-                if node
-                    .parent
-                    .is_some_and(|parent| allocation.skills[m][parent] == 0)
-                {
+                if self.base[m][s].is_some_and(|parent| allocation.skills[m][parent] == 0) {
                     return false;
                 }
                 exclusive += usize::from(node.exclusive);
-                attacks += usize::from(node.kind == SkillKind::Attack);
+                forms += usize::from(!node.gives.is_empty());
+                for job in &self.jobs[m][s] {
+                    filled[*job as usize] += 1;
+                }
             }
         }
-        exclusive <= 1 && attacks <= self.attacks
+        exclusive <= 1
+            && forms <= self.forms
+            && filled.iter().sum::<usize>() <= self.buttons
+            && filled
+                .iter()
+                .zip(self.limits)
+                .all(|(filled, limit)| *filled <= limit)
     }
 
     /// The allocation with `levels` more points in a skill, and with what
@@ -467,7 +572,7 @@ impl<'a> Build<'a> {
         let node = &self.masteries[mastery].skills[skill];
         next.skills[mastery][skill] += levels;
         let mut bar = node.mastery_level();
-        if let Some(parent) = node.parent {
+        if let Some(parent) = self.base[mastery][skill] {
             let base = &self.masteries[mastery].skills[parent];
             if next.skills[mastery][parent] == 0 {
                 next.skills[mastery][parent] = 1;
@@ -624,7 +729,7 @@ impl<'a> Build<'a> {
                 let have = now.skills[m][s];
                 if have >= target.skills[m][s]
                     || now.bars[m] < node.mastery_level()
-                    || node.parent.is_some_and(|parent| now.skills[m][parent] == 0)
+                    || self.base[m][s].is_some_and(|parent| now.skills[m][parent] == 0)
                 {
                     return None;
                 }
@@ -634,7 +739,7 @@ impl<'a> Build<'a> {
                     .skills
                     .iter()
                     .enumerate()
-                    .filter(|(o, other)| have == 0 && other.parent == Some(s) && target.skills[m][*o] > 0)
+                    .filter(|(o, _)| have == 0 && self.base[m][*o] == Some(s) && target.skills[m][*o] > 0)
                     .map(|(o, _)| {
                         let other = Place {
                             mastery: m,
@@ -691,7 +796,7 @@ impl<'a> Build<'a> {
                     || helpers.active.is_some_and(|active| active != place)
                     || have >= node.max_level
                     || now.bars[m] < node.mastery_level()
-                    || node.parent.is_some_and(|parent| now.skills[m][parent] == 0)
+                    || self.base[m][s].is_some_and(|parent| now.skills[m][parent] == 0)
                 {
                     continue;
                 }
@@ -811,7 +916,9 @@ impl<'a> Build<'a> {
                             .skills
                             .iter()
                             .enumerate()
-                            .any(|(o, other)| other.parent == Some(s) && without.skills[place.mastery][o] > 0)
+                            .any(|(o, _)| {
+                                self.base[place.mastery][o] == Some(s) && without.skills[place.mastery][o] > 0
+                            })
                 });
                 if hangs {
                     continue;

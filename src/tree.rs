@@ -105,6 +105,11 @@ pub struct SkillNode {
     pub low_health: bool,
     /// The seconds it lasts once it is on; 0 when it has no end.
     pub duration: f32,
+    /// Carries the character to the enemy: a charge, a leap, a blink.
+    pub moves: bool,
+    /// Other skills it can hang on instead of `parent`: a modifier of
+    /// two forms hangs on the one that is on.
+    pub also: Vec<usize>,
 }
 
 impl SkillNode {
@@ -225,6 +230,15 @@ impl GameData {
                     _ => None,
                 };
                 let mut node = self.node(name, shown, kind, parent, &record, max_level)?;
+                if parent.is_some() {
+                    node.also = record
+                        .texts("skillDependancy")
+                        .iter()
+                        .map(|named| crate::arz::normalize(named))
+                        .filter_map(|named| skills.iter().position(|skill| skill.record == named))
+                        .filter(|at| Some(*at) != parent)
+                        .collect();
+                }
                 // A summon that fights with the character's own damage is
                 // no pet: it is what its own skills do, pressed now and then.
                 if kind == SkillKind::Pet
@@ -416,6 +430,10 @@ impl GameData {
             gives: Vec::new(),
             low_health: !own("lifeMonitorPercent").is_empty(),
             duration: at(&own("skillActiveDuration"), max_level as usize),
+            moves: record
+                .text("Class")
+                .is_some_and(|class| ["Charge", "Leap", "Blink"].iter().any(|way| class.contains(way))),
+            also: Vec::new(),
         })
     }
 }

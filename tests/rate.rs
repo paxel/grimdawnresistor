@@ -159,10 +159,10 @@ fn pets_count_for_a_pet_build_and_the_play_style_shifts_passives_and_attacks() {
     let bonus = stats(&[("pet:offensiveTotalDamageModifier", 40.0)]);
     assert!(master.stats(&bonus) > 0.0);
     assert_eq!(melee.stats(&bonus), 0.0);
-    // Few buttons: a passive counts more than with many active skills.
+    // Few buttons: a passive counts more than with many skills to press.
     let passive = node(SkillKind::Passive, &[&[("offensivePhysicalModifier", 10.0)]]);
-    let many = weighting(|q| q.style = "many".to_string());
-    assert!(melee.skill(&passive, 1) > many.skill(&passive, 1));
+    let few = weighting(|q| q.buttons = "3".to_string());
+    assert!(few.skill(&passive, 1) > melee.skill(&passive, 1));
 }
 
 #[test]

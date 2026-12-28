@@ -33,15 +33,6 @@ pub enum Survive {
     Dodge,
 }
 
-/// How many skills the player wants to press.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Style {
-    /// Few buttons: passive skills and auras before active ones.
-    Few,
-    /// Many active skills.
-    Many,
-}
-
 /// What the build is to kill first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -134,7 +125,15 @@ pub const SECOND_SURVIVE: Choices = &[
     ("leech", "leech"),
     ("dodge", "dodge and deflect"),
 ];
-pub const STYLES: Choices = &[("few", "few buttons"), ("many", "many active skills")];
+pub const BUTTONS: Choices = &[
+    ("2", "2"),
+    ("3", "3"),
+    ("4", "4"),
+    ("5", "5"),
+    ("6", "6"),
+    ("7", "7"),
+    ("8", "8"),
+];
 pub const FOCUS: Choices = &[("area", "area first"), ("single", "single target first")];
 
 pub const CONTENT: Choices = &[("farming", "farming"), ("hard", "hard content")];
@@ -164,8 +163,9 @@ pub struct Questions {
     pub survive: String,
     /// The same, or empty for none.
     pub second_survive: String,
-    /// `few` or `many`.
-    pub style: String,
+    /// How many skills the player wants to press, `2` to `8`.
+    #[serde(alias = "style")]
+    pub buttons: String,
     /// `area` or `single`.
     pub focus: String,
     /// `farming` or `hard`.
@@ -190,7 +190,7 @@ impl Default for Questions {
             second_damage: String::new(),
             survive: "armor".to_string(),
             second_survive: String::new(),
-            style: "few".to_string(),
+            buttons: "5".to_string(),
             focus: "area".to_string(),
             content: "farming".to_string(),
             keep: String::new(),
@@ -212,7 +212,8 @@ pub struct Answers {
     pub second_damage: Option<DamageType>,
     pub survive: Survive,
     pub second_survive: Option<Survive>,
-    pub style: Style,
+    /// How many skills the player wants to press.
+    pub buttons: u32,
     pub focus: Focus,
     pub content: Content,
     /// The skills the player wants kept and filled, as typed.
@@ -329,9 +330,11 @@ impl Questions {
             second_damage,
             survive: alive,
             second_survive: (!also.is_empty()).then(|| survive(also)).filter(|s| *s != alive),
-            style: match known("play style", &self.style, STYLES)? {
-                "many" => Style::Many,
-                _ => Style::Few,
+            // Answers kept from before the buttons had a number.
+            buttons: match self.buttons.trim() {
+                "few" => 3,
+                "many" => 6,
+                text => known("buttons", text, BUTTONS)?.parse().unwrap_or(5),
             },
             focus: match known("area or single target", &self.focus, FOCUS)? {
                 "single" => Focus::Single,

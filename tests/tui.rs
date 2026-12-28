@@ -568,7 +568,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Second damage type",
         "Staying alive",
         "Staying alive, second",
-        "Play style",
+        "Buttons",
         "Area or single target",
         "Content",
         "Skills to keep",
@@ -619,7 +619,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
 
     // A changed answer is said; `w` goes back to the gear search.
     press(&mut tui, KeyCode::Tab);
-    go_to(&mut tui, "Play style");
+    go_to(&mut tui, "Buttons");
     press(&mut tui, KeyCode::Right);
     let text = screen(&mut tui);
     assert!(text.contains("The answers changed since this plan."), "{text}");

@@ -1,7 +1,7 @@
 use grimdawnresistor::damage::DamageType;
 use grimdawnresistor::form::{FieldId, Form, Kind, WIZARD_FIELDS};
 use grimdawnresistor::optimize::WeaponSetup;
-use grimdawnresistor::wizard::{Focus, Questions, Source, Style, Survive};
+use grimdawnresistor::wizard::{Focus, Questions, Source, Survive};
 
 #[test]
 fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
@@ -15,7 +15,7 @@ fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
     assert_eq!(answers.second_damage, None);
     assert_eq!(answers.survive, Survive::Armor);
     assert_eq!(answers.second_survive, None);
-    assert_eq!(answers.style, Style::Few);
+    assert_eq!(answers.buttons, 5);
     assert_eq!(answers.focus, Focus::Area);
     assert!(answers.keep.is_empty());
 }
@@ -48,7 +48,7 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         second_damage: "chaos".to_string(),
         survive: "leech".to_string(),
         second_survive: "leech".to_string(),
-        style: "many".to_string(),
+        buttons: "many".to_string(),
         focus: "single".to_string(),
         content: "Hard".to_string(),
         keep: " Werewolf ,, blood of dreeg".to_string(),
@@ -64,7 +64,24 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
     assert_eq!(answers.second_damage, Some(DamageType::Chaos));
     assert_eq!(answers.survive, Survive::Leech);
     assert_eq!(answers.second_survive, None);
-    assert_eq!(answers.style, Style::Many);
+    // An answer from before the buttons had a number still reads.
+    assert_eq!(answers.buttons, 6);
+    let typed = Questions {
+        buttons: "4".to_string(),
+        ..Questions::default()
+    };
+    assert_eq!(typed.answers().unwrap().buttons, 4);
+    let wrong = Questions {
+        buttons: "40".to_string(),
+        ..Questions::default()
+    };
+    assert!(
+        wrong
+            .answers()
+            .unwrap_err()
+            .to_string()
+            .starts_with("buttons: unknown answer 40")
+    );
     assert_eq!(answers.focus, Focus::Single);
     assert_eq!(answers.content, grimdawnresistor::wizard::Content::Hard);
     assert_eq!(

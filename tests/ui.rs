@@ -182,7 +182,7 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
         "Second damage type",
         "Staying alive",
         "Staying alive, second",
-        "Play style",
+        "Buttons",
         "Area or single target",
         "Content",
         "Skills to keep",
