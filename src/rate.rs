@@ -120,10 +120,19 @@ pub enum Job {
     Heal,
     /// Carries the character to the enemy.
     Movement,
+    /// A bonus that lasts some seconds and deals no damage itself.
+    Buff,
 }
 
 impl Job {
-    pub const ALL: [Job; 5] = [Job::Main, Job::Second, Job::Debuff, Job::Heal, Job::Movement];
+    pub const ALL: [Job; 6] = [
+        Job::Main,
+        Job::Second,
+        Job::Debuff,
+        Job::Heal,
+        Job::Movement,
+        Job::Buff,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -132,6 +141,7 @@ impl Job {
             Job::Debuff => "debuff",
             Job::Heal => "heal",
             Job::Movement => "movement",
+            Job::Buff => "buff",
         }
     }
 }
@@ -510,7 +520,9 @@ impl Weighting {
             }
             SkillKind::Buff if heals || self.alive(stats) > self.damage(stats) => Some(Job::Heal),
             SkillKind::Buff if weakens => Some(Job::Debuff),
-            SkillKind::Buff => Some(Job::Second),
+            // What deals damage itself is an attack beside the main one.
+            SkillKind::Buff if node.summon || flat > 0.0 => Some(Job::Second),
+            SkillKind::Buff => Some(Job::Buff),
             _ => None,
         }
     }

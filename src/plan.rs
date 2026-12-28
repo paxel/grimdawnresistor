@@ -218,7 +218,7 @@ pub struct Build<'a> {
     /// form fills the jobs of the attacks it gives.
     jobs: Vec<Vec<Vec<Job>>>,
     /// How many skills each job takes, in the order of [`Job::ALL`].
-    limits: [usize; 5],
+    limits: [usize; 6],
     /// The most skills the build presses.
     buttons: usize,
     /// The most forms the build has; one, or the ones the player named.
@@ -329,8 +329,8 @@ impl<'a> Build<'a> {
         // One skill for a job, and as many second attacks as the buttons
         // leave; what the player named has its place whatever it is.
         let buttons = answers.buttons as usize;
-        let mut limits = [1, buttons.saturating_sub(4).max(1), 1, 1, 1];
-        let mut named = [0usize; 5];
+        let mut limits = [1, buttons.saturating_sub(4).max(1), 1, 1, 1, 1];
+        let mut named = [0usize; 6];
         let mut forms = 0;
         for (m, s) in &pressed {
             forms += usize::from(!masteries[*m].skills[*s].gives.is_empty());
@@ -540,7 +540,7 @@ impl<'a> Build<'a> {
     /// one skill for a job, and no more skills to press than buttons.
     fn allowed(&self, allocation: &Allocation) -> bool {
         let mut exclusive = 0;
-        let mut filled = [0usize; 5];
+        let mut filled = [0usize; 6];
         let mut forms = 0;
         for (m, mastery) in self.masteries.iter().enumerate() {
             if allocation.bars[m] > mastery.max_level {

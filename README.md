@@ -308,8 +308,9 @@ plan for the chosen character, or for a new one with "New character" on.
 | Build around          | `--build-around`   | names of items or sets, e.g. `"Sincarver"`         |
 
 The skills a build presses have jobs, and a build has one skill for each: a main attack, a
-debuff, a heal or shield, a way to get to the enemy, and as many second attacks as the buttons
-leave (one with five buttons). The attacks of a form fill their jobs, and only one form is on.
+debuff, a heal or shield, a way to get to the enemy, a buff that is pressed now and then, and
+as many second attacks as the buttons leave (one with five buttons). The attacks of a form
+fill their jobs, and only one form is on.
 A buff that lasts half a minute or longer is kept up and takes no button.
 
 The plan of a character counts the gear it wears: damage that the gear converts counts as the

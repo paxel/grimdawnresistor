@@ -382,3 +382,22 @@ fn what_a_modifier_gives_an_attack_counts_for_that_attack_alone() {
     let aura = node(SkillKind::Aura, &[&[("offensiveFireModifier", 10.0)]]);
     assert!(fire.parts_on(&more, Some(&aura), 1).bonus > 0.0);
 }
+
+#[test]
+fn a_buff_that_is_pressed_has_a_job_of_its_own() {
+    use grimdawnresistor::rate::Job;
+    let weights = weighting(|q| q.damage = "fire".to_string());
+    // Ten seconds of more damage every 24: pressed, and no attack.
+    let mut buff = node(SkillKind::Buff, &[&[("offensiveFireModifier", 100.0)]]);
+    buff.duration = 10.0;
+    buff.cooldown = 24.0;
+    assert_eq!(weights.job(&buff), Some(Job::Buff));
+    // What is set down and deals damage itself is an attack beside the main one.
+    let mut totem = node(SkillKind::Buff, &[&[("offensiveFireMin", 50.0)]]);
+    totem.summon = true;
+    totem.cooldown = 4.0;
+    assert_eq!(weights.job(&totem), Some(Job::Second));
+    // A buff that is kept up is no button.
+    buff.duration = 60.0;
+    assert_eq!(weights.job(&buff), None);
+}
