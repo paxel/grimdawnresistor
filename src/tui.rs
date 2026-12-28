@@ -601,10 +601,10 @@ impl Tui {
                 Line::from(message.clone()).fg(Color::Red)
             } else if !self.matches.is_empty() {
                 Line::from(self.matches.join("  "))
-            } else if session.plan_changed() {
-                Line::from("The answers changed since this plan. Plan again to take them in.")
             } else if session.shrines {
                 Line::from("The shrines of the chosen character; a missed one stands out.")
+            } else if session.plan_changed() {
+                Line::from("The answers changed since this plan. Plan again to take them in.")
             } else if session.guide.is_none() {
                 Line::from("Answer the questions and plan.")
             } else {
