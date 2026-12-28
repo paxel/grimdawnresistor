@@ -36,7 +36,7 @@ fn setup(name: &str) -> (GamePaths, GameData, Character) {
     g.shrine_records();
     g.write();
     let mut hero = character("Hero");
-    hero.shrines = [vec![1, 4], vec![1], Vec::new()];
+    hero.shrines = [vec![1, 4], vec![1, 5, 6], vec![9]];
     let file = hero.write(&g.save_dir());
     let paths = GamePaths {
         game_dir: g.game_dir(),
@@ -51,14 +51,15 @@ fn the_savegame_tells_the_restored_shrines_of_each_difficulty() {
     let (_, _, hero) = setup("shrines-save");
     let restored = hero.shrines.unwrap();
     assert_eq!(restored[0], vec![shrine_id(1), shrine_id(4)]);
-    assert_eq!(restored[1], vec![shrine_id(1)]);
-    assert!(restored[2].is_empty());
+    assert_eq!(restored[1], vec![shrine_id(1), shrine_id(5), shrine_id(6)]);
+    assert_eq!(restored[2], vec![shrine_id(9)]);
 }
 
 #[test]
 fn shrines_come_in_story_order_with_marks_and_what_they_want() {
     let (paths, data, hero) = setup("shrines-list");
-    let list = shrines(&paths, &data, &hero).unwrap();
+    let listing = shrines(&paths, &data, &hero).unwrap();
+    let list = &listing.shrines;
     let rows: Vec<(&str, &str, [bool; 3], Option<String>)> = list
         .iter()
         .map(|s| (s.part.as_str(), s.area.as_str(), s.restored, s.wants()))
@@ -71,7 +72,7 @@ fn shrines_come_in_story_order_with_marks_and_what_they_want() {
                 "Act 1",
                 "Burial Hill",
                 [true, true, false],
-                Some("Shard".to_string())
+                Some("2 Shard".to_string())
             ),
             // No offering is a fight.
             (
@@ -88,13 +89,36 @@ fn shrines_come_in_story_order_with_marks_and_what_they_want() {
                 [true, false, false],
                 Some("fight".to_string())
             ),
+            // Restored on elite, where no shrine of act 2 is.
+            (
+                "Act 7",
+                "Far Realm",
+                [false, true, false],
+                Some("fight".to_string())
+            ),
         ]
     );
-    let text = report(&hero.name, &list);
-    assert!(text.contains("Normal: 2 of 3 restored"), "{text}");
-    assert!(text.contains("Elite: 1 of 3 restored"), "{text}");
-    assert!(text.contains(" x x .  Act 1   Burial Hill  Shard"), "{text}");
-    assert!(text.contains(" . . .  Act 1   Foggy Bank   fight"), "{text}");
+    // Foggy Bank is open on normal, where a shrine of act 2 is restored. On
+    // elite the only later shrine is one of act 7, with a gap before it:
+    // nothing is missed there.
+    let missed: Vec<[bool; 3]> = list.iter().map(|s| s.missed).collect();
+    assert_eq!(
+        missed,
+        vec![[false; 3], [true, false, false], [false; 3], [false; 3]]
+    );
+    // The shrine of the quest gives no point and is not listed; a restored
+    // shrine the map does not know is counted.
+    assert_eq!(listing.unplaced, [0, 0, 1]);
+    let text = report(&hero.name, &listing);
+    assert!(text.contains("Normal: 2 of 4 restored"), "{text}");
+    assert!(text.contains("Elite: 2 of 4 restored"), "{text}");
+    assert!(text.contains("Normal: 2 of 4 restored, 1 missed"), "{text}");
+    assert!(
+        text.contains("Ultimate: 0 of 4 restored, and 1 more that the world map does not place"),
+        "{text}"
+    );
+    assert!(text.contains(" x x .  Act 1   Burial Hill  2 Shard"), "{text}");
+    assert!(text.contains(" ! . .  Act 1   Foggy Bank   fight"), "{text}");
 }
 
 #[test]

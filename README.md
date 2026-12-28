@@ -347,16 +347,20 @@ screen; the list is made as soon as a character is chosen.
 
 ```
  N E U  part    area                 wants
- x x .  Act 1   Burial Hill          Aether Shard
+ x x .  Act 1   Burial Hill          1 Aether Shard
  x . .  Act 1   Foggy Bank           fight
- . . .  Act 1   East Marsh           Chipped Claw
+ ! . .  Act 1   East Marsh           1 Chipped Claw
 ```
 
 - One row for each shrine, in the order of the story: the acts first, then shrines the game
   added later ("Later"), secret ones and the one of a quest.
-- `N`, `E` and `U` are normal, elite and ultimate: `x` is restored, `.` is open.
+- `N`, `E` and `U` are normal, elite and ultimate: `x` is restored, `.` is open, and `!` is
+  missed: open although a later shrine is restored on that difficulty, in the acts the
+  character has restored shrines in without a gap.
 - "wants" names what the shrine asks for on the first difficulty it is still open on: the
-  items to offer, or a fight. The game files do not say how many of an item.
+  items to offer, or a fight.
+- A few shrines are not placed on the game's world map; the list cannot name them and only
+  counts the restored ones among them.
 - The place is the name of the area; the game files hold no way to it.
 
 Nothing is written into a savegame.

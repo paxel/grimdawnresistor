@@ -65,6 +65,8 @@ pub struct Session {
     pub new_character: bool,
     /// The plan the wizard made last.
     pub guide: Option<Guide>,
+    /// The list of shrines of the chosen character.
+    shrine_list: Option<Guide>,
     /// What that plan was made from: the answers, and for whom.
     planned: Option<(Questions, Option<String>)>,
     /// The skills the menu of "Skills to keep" offers, and for whom.
@@ -133,6 +135,7 @@ impl Session {
             shrines: false,
             new_character: false,
             guide: None,
+            shrine_list: None,
             planned: None,
             skill_names: std::cell::RefCell::new(None),
             proposal: None,
@@ -284,9 +287,6 @@ impl Session {
 
     /// Leaves the start screen for the gear search or the build wizard.
     pub fn open(&mut self, wizard: bool) {
-        if self.shrines {
-            self.guide = None;
-        }
         self.wizard = wizard;
         self.shrines = false;
         self.start_screen = false;
@@ -304,8 +304,7 @@ impl Session {
     /// The list of shrines of the chosen character, as the lines of a plan:
     /// an open shrine stands out.
     fn list_shrines(&mut self, paths: &GamePaths) {
-        self.guide = None;
-        self.planned = None;
+        self.shrine_list = None;
         let Some(name) = self.character().map(str::to_string) else {
             self.message = Some("choose the character whose shrines to list".to_string());
             return;
@@ -318,16 +317,25 @@ impl Session {
                     .map(|(n, line)| Line {
                         kind: match line {
                             _ if n == 0 => LineKind::Title,
-                            row if row.starts_with(" x x x") => LineKind::Step,
-                            row if row.starts_with(" x") || row.starts_with(" .") => LineKind::Turn,
+                            row if row.get(..7).is_some_and(|marks| marks.contains('!')) => LineKind::Turn,
+                            row if row.starts_with(" x ") || row.starts_with(" . ") => LineKind::Step,
                             _ => LineKind::Note,
                         },
                         text: line.to_string(),
                     })
                     .collect();
-                self.guide = Some(Guide { lines });
+                self.shrine_list = Some(Guide { lines });
             }
             Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    /// What the plan half of the screen shows: the list of shrines, or
+    /// the plan of the wizard.
+    pub fn shown(&self) -> Option<&Guide> {
+        match self.shrines {
+            true => self.shrine_list.as_ref(),
+            false => self.guide.as_ref(),
         }
     }
 

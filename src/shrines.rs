@@ -30,6 +30,19 @@ pub struct Shrine {
     pub offerings: [Vec<String>; 3],
     /// Restored on normal, elite, ultimate.
     pub restored: [bool; 3],
+    /// Open on that difficulty although a later shrine of the acts the
+    /// character has come through is restored there: it went past it.
+    pub missed: [bool; 3],
+}
+
+/// The shrines of the game with what a character has done with them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    /// In the order of the story.
+    pub shrines: Vec<Shrine>,
+    /// Per difficulty: restored shrines the world map does not place, so
+    /// that the list cannot name them.
+    pub unplaced: [usize; 3],
 }
 
 impl Shrine {
@@ -118,7 +131,7 @@ pub fn find_shrines(groups: &[u8]) -> Vec<(ObjectId, String)> {
 
 /// The shrines of the game in the order of the story, with what the
 /// character has restored.
-pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Result<Vec<Shrine>> {
+pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Result<Listing> {
     let Some(restored) = &character.shrines else {
         return Err(Error::Input(format!(
             "the savegame of {} stores its shrines in a layout this tool does not know",
@@ -130,10 +143,16 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
         objects.entry(record).or_default().push(id);
     }
     let mut list = Vec::new();
+    let mut placed: Vec<ObjectId> = Vec::new();
     for (record, ids) in objects {
         let Some(fields) = game.db.record(&record)? else {
             continue;
         };
+        placed.extend(&ids);
+        // A shrine of a quest gives no devotion point.
+        if fields.number("devotionPoints") <= 0.0 {
+            continue;
+        }
         let name = game.text(fields.text("journalTag").unwrap_or_default());
         let area = if name.is_empty() || name.starts_with("tag") || name.contains("???") {
             fields
@@ -144,18 +163,24 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
             name
         };
         let offerings = ["normal", "epic", "legendary"].map(|difficulty| {
-            let mut items: Vec<String> = Vec::new();
+            // An item that fills several of the three places is wanted
+            // that many times.
+            let mut items: Vec<(String, u32)> = Vec::new();
             for n in 1..=3 {
                 for item in fields.texts(&format!("{difficulty}Offering{n}")) {
                     let tag = game.db.record(item).ok().flatten();
                     let tag = tag.as_ref().and_then(|r| r.text("description")).unwrap_or(item);
                     let text = game.text(tag);
-                    if !items.contains(&text) {
-                        items.push(text);
+                    match items.iter_mut().find(|(name, _)| *name == text) {
+                        Some((_, count)) => *count += 1,
+                        None => items.push((text, 1)),
                     }
                 }
             }
             items
+                .into_iter()
+                .map(|(name, count)| format!("{count} {name}"))
+                .collect()
         });
         let done = [0, 1, 2].map(|d| ids.iter().any(|id| restored[d].contains(id)));
         list.push(Shrine {
@@ -164,10 +189,36 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
             area,
             offerings,
             restored: done,
+            missed: [false; 3],
         });
     }
     list.sort_by(|a, b| order(&a.record).cmp(&order(&b.record)));
-    Ok(list)
+    // Only the acts come one after the other, and only as far as the
+    // character has restored a shrine in every act on the way: some places
+    // of late acts can be entered early.
+    for d in 0..3 {
+        let mut reached = 'a';
+        while reached < 'h' {
+            let next = (reached as u8 + 1) as char;
+            if !list
+                .iter()
+                .any(|s| letter(&s.record) == Some(next) && s.restored[d])
+            {
+                break;
+            }
+            reached = next;
+        }
+        let act = |shrine: &Shrine| matches!(letter(&shrine.record), Some(c) if ('a'..=reached).contains(&c));
+        let last = list.iter().rposition(|shrine| act(shrine) && shrine.restored[d]);
+        for shrine in list.iter_mut().take(last.unwrap_or(0)) {
+            shrine.missed[d] = !shrine.restored[d];
+        }
+    }
+    let unplaced = [0, 1, 2].map(|d| restored[d].iter().filter(|id| !placed.contains(id)).count());
+    Ok(Listing {
+        shrines: list,
+        unplaced,
+    })
 }
 
 /// The list of the character with that name, as text.
@@ -183,8 +234,8 @@ pub fn run(paths: &GamePaths, name: &str) -> Result<String> {
             names.join(", ")
         )));
     };
-    let list = shrines(paths, &GameData::open(paths)?, hero)?;
-    Ok(report(&hero.name, &list))
+    let listing = shrines(paths, &GameData::open(paths)?, hero)?;
+    Ok(report(&hero.name, &listing))
 }
 
 /// The letter behind "devotionshrine" names the part of the story.
@@ -212,19 +263,33 @@ fn order(record: &str) -> (u32, &str) {
 }
 
 /// The list as text: one row for each shrine, a mark for each difficulty.
-pub fn report(name: &str, list: &[Shrine]) -> String {
+pub fn report(name: &str, listing: &Listing) -> String {
+    let list = &listing.shrines;
     let mut out = format!("Shrines of {name}\n\n");
-    let counts = [0, 1, 2].map(|d| list.iter().filter(|s| s.restored[d]).count());
-    for (difficulty, count) in DIFFICULTIES.iter().zip(counts) {
-        out += &format!("{difficulty}: {count} of {} restored\n", list.len());
+    for (d, difficulty) in DIFFICULTIES.iter().enumerate() {
+        let count = list.iter().filter(|s| s.restored[d]).count();
+        let missed = list.iter().filter(|s| s.missed[d]).count();
+        out += &format!("{difficulty}: {count} of {} restored", list.len());
+        if missed > 0 {
+            out += &format!(", {missed} missed");
+        }
+        if listing.unplaced[d] > 0 {
+            out += &format!(
+                ", and {} more that the world map does not place",
+                listing.unplaced[d]
+            );
+        }
+        out.push('\n');
     }
     let wide = list.iter().map(|s| s.area.chars().count()).max().unwrap_or(0);
     out += &format!("\n N E U  {:6}  {:wide$}  wants\n", "part", "area");
     for shrine in list {
-        let marks: Vec<&str> = shrine
-            .restored
-            .iter()
-            .map(|done| if *done { "x" } else { "." })
+        let marks: Vec<&str> = (0..3)
+            .map(|d| match (shrine.restored[d], shrine.missed[d]) {
+                (true, _) => "x",
+                (false, true) => "!",
+                (false, false) => ".",
+            })
             .collect();
         let row = format!(
             " {}  {:6}  {:wide$}  {}",
@@ -236,6 +301,7 @@ pub fn report(name: &str, list: &[Shrine]) -> String {
         out += row.trim_end();
         out.push('\n');
     }
-    out += "\nx restored, . open. \"wants\" is for the first difficulty the shrine is open on.\n";
+    out += "\nx restored, . open, ! missed: open although a later shrine is restored.\n";
+    out += "\"wants\" is for the first difficulty the shrine is open on.\n";
     out
 }

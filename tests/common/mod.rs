@@ -830,27 +830,42 @@ impl TestGame {
                 ("normalOffering1", text("records/items/crystal.dbr")),
                 ("epicOffering1", text("records/items/shard.dbr")),
                 ("legendaryOffering1", text("records/items/shard.dbr")),
+                ("legendaryOffering2", text("records/items/shard.dbr")),
+                ("devotionPoints", int(1)),
             ],
         );
         self.arz.record(
             "records/interactive/devotionshrinea02.dbr",
-            &[("journalTag", text("tagShrineA02"))],
+            &[("journalTag", text("tagShrineA02")), ("devotionPoints", int(1))],
         );
         self.arz.record(
             "records/interactive/devotionshrineb01.dbr",
             &[
                 ("journalTag", text("tagShrineB01")),
                 ("FileDescription", text("Old Town")),
+                ("devotionPoints", int(1)),
             ],
         );
+        // A shrine of a late act that can be entered early.
+        self.arz.record(
+            "records/interactive/devotionshrineg01.dbr",
+            &[("journalTag", text("tagShrineG01")), ("devotionPoints", int(1))],
+        );
+        // The shrine of a quest: placed, but it gives no point.
+        self.arz.record(
+            "records/interactive/devotionshrine_quest.dbr",
+            &[("journalTag", text("tagShrineA02"))],
+        );
         self.texts.push_str(
-            "tagCrystal=Crystal\ntagShard=Shard\ntagShrineA01=Burial Hill\ntagShrineA02=Foggy Bank\ntagShrineB01=???\n",
+            "tagCrystal=Crystal\ntagShard=Shard\ntagShrineA01=Burial Hill\ntagShrineA02=Foggy Bank\ntagShrineB01=???\ntagShrineG01=Far Realm\n",
         );
         let map = world_map(&[
             (1, "records/interactive/devotionshrinea01.dbr"),
             (2, "Records/Interactive/DevotionShrineA02.dbr"),
             (3, "records/interactive/devotionshrineb01.dbr"),
             (4, "records/interactive/devotionshrineb01.dbr"),
+            (5, "records/interactive/devotionshrine_quest.dbr"),
+            (6, "records/interactive/devotionshrineg01.dbr"),
         ]);
         write_arc_bytes(
             &self.game_dir().join("resources/Levels.arc"),

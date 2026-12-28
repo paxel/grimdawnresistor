@@ -604,7 +604,7 @@ impl Tui {
             } else if session.plan_changed() {
                 Line::from("The answers changed since this plan. Plan again to take them in.")
             } else if session.shrines {
-                Line::from("The shrines of the chosen character; an open one stands out.")
+                Line::from("The shrines of the chosen character; a missed one stands out.")
             } else if session.guide.is_none() {
                 Line::from("Answer the questions and plan.")
             } else {
@@ -713,7 +713,7 @@ impl Tui {
         let mut lines: Vec<Line> = Vec::new();
         let mut drawn = Vec::new();
         if self.session.wizard {
-            for line in self.session.guide.iter().flat_map(|guide| &guide.lines) {
+            for line in self.session.shown().into_iter().flat_map(|guide| &guide.lines) {
                 let text = Line::from(line.text.clone());
                 match line.kind {
                     LineKind::Title => {

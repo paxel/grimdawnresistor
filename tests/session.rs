@@ -486,22 +486,22 @@ fn the_shrines_of_the_chosen_character_are_listed_at_once() {
     );
     let lines = |session: &Session| -> Vec<String> {
         session
-            .guide
-            .iter()
+            .shown()
+            .into_iter()
             .flat_map(|guide| &guide.lines)
             .map(|line| line.text.clone())
             .collect()
     };
     let text = lines(&session).join("\n");
     assert!(text.starts_with("Shrines of Hero"), "{text}");
-    assert!(text.contains("Normal: 2 of 3 restored"), "{text}");
+    assert!(text.contains("Normal: 2 of 4 restored"), "{text}");
     // Another character: its own list, without a key.
     session.select(1);
     let text = lines(&session).join("\n");
-    assert!(text.contains("Normal: 0 of 3 restored"), "{text}");
-    // The gear search does not show the list as a plan.
-    session.open(false);
-    assert!(!session.shrines && session.guide.is_none());
+    assert!(text.contains("Normal: 0 of 4 restored"), "{text}");
+    // The list is not the wizard's plan: that one is still empty.
+    session.open(true);
+    assert!(!session.shrines && session.shown().is_none());
 }
 
 #[test]

@@ -324,8 +324,8 @@ fn status(session: &Session, ui: &mut egui::Ui) {
     }
     if session.wizard {
         if session.shrines {
-            if session.guide.is_some() {
-                ui.label("The shrines of the chosen character; an open one stands out.");
+            if session.shown().is_some() {
+                ui.label("The shrines of the chosen character; a missed one stands out.");
             }
         } else if session.plan_changed() {
             ui.label("The answers changed since this plan. Plan again to take them in.");
@@ -366,7 +366,7 @@ pub fn verdict(proposal: &Proposal, took: Option<Duration>) -> String {
 /// The plan of the wizard: headings strong, turning points marked like
 /// the tasks of a proposal.
 fn plan(session: &Session, ui: &mut egui::Ui) {
-    let Some(guide) = &session.guide else {
+    let Some(guide) = session.shown() else {
         return;
     };
     for line in &guide.lines {
