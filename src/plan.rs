@@ -231,36 +231,52 @@ pub struct Build<'a> {
     weights: Weighting,
 }
 
-impl<'a> Build<'a> {
-    pub fn new(masteries: Vec<&'a Mastery>, weights: &Weighting, answers: &Answers) -> Self {
-        let bars = masteries
-            .iter()
-            .map(|mastery| {
-                std::iter::once(0.0)
-                    .chain(mastery.bar.iter().map(|stats| weights.stats(stats)))
-                    .collect()
-            })
+/// What every level of the bar and of the skills of one mastery is worth
+/// to a build.
+#[derive(Debug, Clone)]
+struct Rated {
+    bar: Vec<f32>,
+    skills: Vec<Vec<f32>>,
+}
+
+impl Rated {
+    fn of(mastery: &Mastery, weights: &Weighting) -> Self {
+        let bar = std::iter::once(0.0)
+            .chain(mastery.bar.iter().map(|stats| weights.stats(stats)))
             .collect();
-        let skills = masteries
+        let skills = mastery
+            .skills
             .iter()
-            .map(|mastery| {
-                mastery
-                    .skills
-                    .iter()
-                    .map(|node| {
-                        // What hangs on a skill the build cannot use is no use either.
-                        let base = node.parent.and_then(|parent| mastery.skills.get(parent));
-                        let dead = base.is_some_and(|base| !weights.usable(base));
-                        (0..=node.max_level)
-                            .map(|level| match dead {
-                                true => 0.0,
-                                false => weights.parts_on(node, base, level).total(),
-                            })
-                            .collect()
+            .map(|node| {
+                // What hangs on a skill the build cannot use is no use either.
+                let base = node.parent.and_then(|parent| mastery.skills.get(parent));
+                let dead = base.is_some_and(|base| !weights.usable(base));
+                (0..=node.max_level)
+                    .map(|level| match dead {
+                        true => 0.0,
+                        false => weights.parts_on(node, base, level).total(),
                     })
                     .collect()
             })
             .collect();
+        Self { bar, skills }
+    }
+}
+
+impl<'a> Build<'a> {
+    pub fn new(masteries: Vec<&'a Mastery>, weights: &Weighting, answers: &Answers) -> Self {
+        let rated = masteries
+            .iter()
+            .map(|mastery| Rated::of(mastery, weights))
+            .collect();
+        Self::of(masteries, rated, weights, answers)
+    }
+
+    /// The same from masteries rated before: what a mastery is worth does
+    /// not hang on the one beside it.
+    fn of(masteries: Vec<&'a Mastery>, rated: Vec<Rated>, weights: &Weighting, answers: &Answers) -> Self {
+        let (bars, skills): (Vec<Vec<f32>>, Vec<Vec<Vec<f32>>>) =
+            rated.into_iter().map(|rated| (rated.bar, rated.skills)).unzip();
         let mut keep = Vec::new();
         // The attacks the player names are buttons the player wants.
         let mut pressed = Vec::new();
@@ -284,7 +300,6 @@ impl<'a> Build<'a> {
                 }
             }
         }
-        let skills: Vec<Vec<Vec<f32>>> = skills;
         // A skill that can hang on several hangs on one the player named,
         // or on the one worth most.
         let base = masteries
@@ -1141,8 +1156,25 @@ pub fn choose<'a>(
             chosen.push(mastery);
         }
     }
+    // Every mastery is rated once, whatever pairs it is tried in.
+    let rated: Vec<(&str, Rated)> = all
+        .iter()
+        .map(|mastery| (mastery.record.as_str(), Rated::of(mastery, weights)))
+        .collect();
+    let made = |masteries: &[&'a Mastery]| {
+        let tables = masteries
+            .iter()
+            .map(|mastery| {
+                rated
+                    .iter()
+                    .find(|(record, _)| *record == mastery.record)
+                    .map_or_else(|| Rated::of(mastery, weights), |(_, rated)| rated.clone())
+            })
+            .collect();
+        Build::of(masteries.to_vec(), tables, weights, answers)
+    };
     let worth = |masteries: &[&'a Mastery]| {
-        let build = Build::new(masteries.to_vec(), weights, answers);
+        let build = made(masteries);
         let target = build.target(&Allocation::empty(masteries), points);
         // What each mastery carries of it, the first one first.
         let parts: Vec<f32> = (0..masteries.len())
@@ -1204,7 +1236,7 @@ pub fn choose<'a>(
         let mut rough: Vec<((usize, f32), Vec<&'a Mastery>)> = pairs
             .into_iter()
             .map(|masteries| {
-                let build = Build::new(masteries.clone(), weights, answers);
+                let build = made(&masteries);
                 let plan = build.rough(&Allocation::empty(&masteries), points);
                 ((build.kept().len(), build.worth(&plan)), masteries)
             })
