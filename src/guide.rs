@@ -385,7 +385,14 @@ fn skill_reasons(
         let end = held(ends, spend.place).max(spend.total);
         let worth = build.worth_at(spend.place, end);
         let parts = build.parts(spend.place, end).unwrap_or_default();
+        let kept = build.kept().contains(&spend.place);
         lines.push(note(match parts.most() {
+            _ if kept => format!(
+                "    why {name}: you named it under \"Skills to keep\". {} it is worth {worth:.1} ({}), {:.1} a point.",
+                count(end, "At", "point", "points"),
+                parts.text(),
+                worth / end.max(1) as f32
+            ),
             Some(most) => format!(
                 "    why {name}: for {most}. {} it is worth {worth:.1} ({}), {:.1} a point.",
                 count(end, "At", "point", "points"),

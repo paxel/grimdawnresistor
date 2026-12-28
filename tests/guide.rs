@@ -196,6 +196,22 @@ fn the_plan_names_masteries_where_the_points_end_and_every_step() {
 }
 
 #[test]
+fn a_skill_the_player_named_says_so_as_its_reason() {
+    let questions = Questions {
+        keep: "guard".to_string(),
+        ..Questions::default()
+    };
+    let guide = guide_of(&questions);
+    let why = lines(&guide, "    why Guard: ");
+    assert_eq!(why.len(), 1);
+    assert!(
+        why[0].starts_with("    why Guard: you named it under \"Skills to keep\". At 12 points it is worth "),
+        "{}",
+        why[0]
+    );
+}
+
+#[test]
 fn a_skill_to_keep_that_the_masteries_do_not_have_is_said() {
     let questions = Questions {
         keep: "Fireball".to_string(),
