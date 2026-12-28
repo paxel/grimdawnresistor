@@ -44,7 +44,12 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
             ("skillDisplayName", text("tagRaven")),
             ("skillTier", int(1)),
             ("skillMaxLevel", int(16)),
+            ("petBonusName", text(&name("raven_petbonus"))),
         ],
+    );
+    g.arz.record(
+        &name("raven_petbonus"),
+        &[("characterLifeModifier", common::Field::Float(vec![5.0, 9.0]))],
     );
     // A modifier of a pet keeps name, tier and levels with the skill it
     // gives the pet, or with that skill's buff.
@@ -117,8 +122,16 @@ fn pet_modifiers_are_read_and_skills_a_form_gives_are_left_out() {
         heal.record,
         "records/skills/playerclass03/summon_raven2_petmodifier.dbr"
     );
-    // What the pet's skill gives is the pet's, not the character's.
-    assert_eq!(heal.stats[0].get("characterLifeRegen"), 0.0);
+    // What the pet's skill gives is kept with it, and that it is an aura
+    // the character stands in as well.
+    assert_eq!(heal.stats[0].get("characterLifeRegen"), 50.0);
+    assert!(heal.shared);
+    // What a skill gives all pets grows with its level.
+    assert_eq!(skills[0].stats[0].get("pet:characterLifeModifier"), 5.0);
+    assert_eq!(skills[0].stats[1].get("pet:characterLifeModifier"), 9.0);
+    // The raven is one pet; nothing says how many, and it stays.
+    assert!(skills[0].pets.is_empty());
+    assert_eq!(skills[0].lasts, 0.0);
 }
 
 #[test]

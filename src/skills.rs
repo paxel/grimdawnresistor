@@ -172,7 +172,8 @@ impl GameData {
             let mut bonus = Stats::default();
             bonus.add_record(
                 &pets,
-                granted.map_or(0, |level| (level as usize).saturating_sub(1)),
+                // A skill gives its pets more with every level of its own.
+                granted.map_or(index, |level| (level as usize).saturating_sub(1)),
             );
             for (field, amount) in bonus.iter() {
                 stats.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);

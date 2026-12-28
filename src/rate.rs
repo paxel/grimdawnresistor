@@ -69,6 +69,21 @@ const BESIDE_PETS: f32 = 0.2;
 /// What a pet is worth by itself, and per level, for a build about pets.
 const PET: f32 = 60.0;
 const PET_LEVEL: f32 = 8.0;
+/// What a level of a skill of a pet counts whatever it does.
+const PET_SKILL: f32 = 2.0;
+/// What keeps the pets alive, with the worth of a point: a dead pet
+/// deals no damage.
+const PET_ALIVE: [(&str, f32); 6] = [
+    ("characterLifeModifier", 1.0),
+    ("characterLife", 0.02),
+    ("characterDefensiveAbilityModifier", 1.0),
+    ("characterDefensiveAbility", 0.05),
+    ("defensiveProtectionModifier", 0.5),
+    ("characterLifeRegenModifier", 0.3),
+];
+/// What a percent point of a resistance of the pets counts against one
+/// of the character.
+const PET_RESISTANCE: f32 = 0.3;
 
 /// The fields each way of staying alive counts, with the worth of a point.
 fn fields(way: Survive) -> &'static [(&'static str, f32)] {
@@ -334,6 +349,53 @@ impl Weighting {
         }
     }
 
+    /// What these values do for keeping the pets alive.
+    fn pet_alive(&self, stats: &Stats) -> f32 {
+        let pet = |field: &str| stats.get(&format!("{}{field}", crate::damage::PET_PREFIX));
+        let alive: f32 = PET_ALIVE.iter().map(|(field, worth)| worth * pet(field)).sum();
+        let resisted: f32 = RESISTANCES
+            .iter()
+            .map(|(field, worth)| worth * pet(field).max(0.0))
+            .sum();
+        alive + PET_RESISTANCE * resisted
+    }
+
+    /// What a skill of a pet does for the pets: its hits, and what it
+    /// gives the pet or, as an aura, all of them.
+    fn pet_skill(&self, node: &SkillNode, stats: &Stats, weapon: f32) -> f32 {
+        let kinds = || DamageType::ALL.iter().filter(|kind| **kind != DamageType::Pets);
+        let flat: f32 = kinds().map(|kind| kind.flat(stats)).sum();
+        // Pets deal what they deal: the best bonus to a type counts.
+        let total = stats.get("offensiveTotalDamageModifier");
+        let percent = kinds()
+            .map(|kind| kind.percent(stats) - total)
+            .fold(0.0, f32::max);
+        let mut own = Stats::default();
+        for (field, amount) in stats.iter() {
+            if !field.starts_with(crate::skills::ENEMY_PREFIX) {
+                own.add(&format!("{}{field}", crate::damage::PET_PREFIX), amount);
+            }
+        }
+        let often = 1.0 / (1.0 + node.cooldown / 4.0);
+        often * (WEAPON_DAMAGE * weapon.max(0.0) + ATTACK_FLAT * flat)
+            + percent
+            + self.pets.score(&own)
+            + self.pet_alive(&own)
+    }
+
+    /// What a pet of the skill is worth, and how many of them there are
+    /// at once at this level.
+    fn pet(&self, node: &SkillNode, level: u32) -> (f32, f32) {
+        let at = (level as usize).min(node.pets.len().max(1)) - 1;
+        let limit = node.pets.get(at).copied().unwrap_or(1.0);
+        // One that lasts some seconds is there as often as it is called.
+        let kept = match node.lasts > 0.0 && node.cooldown > 0.0 {
+            true => limit.min(node.lasts / node.cooldown),
+            false => limit,
+        };
+        (PET + PET_LEVEL * level as f32, kept)
+    }
+
     /// What hits with a weapon count for the build: all, part or nothing.
     fn weapon_share(&self) -> f32 {
         let weapons = |source: Source| matches!(source, Source::Melee | Source::Ranged);
@@ -478,7 +540,9 @@ impl Weighting {
             + CRIT * stats.get("offensiveCritDamageModifier")
             + self.attributes(stats)
             + self.turned(stats);
-        self.own_share() * own + self.pet_share() * self.pets.score(stats) + self.weakened(stats)
+        self.own_share() * own
+            + self.pet_share() * (self.pets.score(stats) + self.pet_alive(stats))
+            + self.weakened(stats)
     }
 
     /// The weighted sum of values that are simply there: a passive skill,
@@ -658,8 +722,18 @@ impl Weighting {
             }
             // A pet is worth what the build makes of pets: nothing for a
             // build without them.
+            // It counts by how many pets it keeps at once.
             SkillKind::Pet => {
-                parts.pets = self.pet_share() * (PET + PET_LEVEL * level as f32 + self.stats(stats));
+                let (worth, kept) = self.pet(node, level);
+                parts.pets = self.pet_share() * (kept * worth + self.stats(stats));
+            }
+            // A modifier that adds pets counts by the pets it adds.
+            SkillKind::Modifier
+                if !node.pets.is_empty() && base.is_some_and(|base| base.kind == SkillKind::Pet) =>
+            {
+                let worth = base.map_or(0.0, |base| self.pet(base, base.max_level).0);
+                let added = node.pets.get(at).or(node.pets.last()).copied().unwrap_or(0.0);
+                parts.pets = self.pet_share() * added * worth;
             }
             // What comes with a hit that takes the place of a weapon hit
             // now and then is there for that share of the hits, and only
@@ -676,8 +750,26 @@ impl Weighting {
                 parts.alive = self.alive(stats);
                 parts.pressed = self.attack(node, &Stats::default(), weapon);
             }
-            // What a pet learns counts like more levels of the pet.
-            SkillKind::PetModifier => parts.pets = self.pet_share() * PET_LEVEL * level as f32,
+            // What a pet learns counts by what it does. An aura of the
+            // pet the character has as well; what it puts on the enemy
+            // helps every hit. All of it is there while the pet lives: a
+            // build that does nothing for pets does not count on it.
+            SkillKind::PetModifier if self.pet_share() <= 0.0 => {}
+            SkillKind::PetModifier => {
+                parts.pets =
+                    self.pet_share() * (PET_SKILL * level as f32 + self.pet_skill(node, stats, weapon));
+                let mut enemy = Stats::default();
+                for (field, amount) in stats.iter() {
+                    if field.starts_with(crate::skills::ENEMY_PREFIX) {
+                        enemy.add(field, amount);
+                    }
+                }
+                let felt = if node.shared { stats } else { &enemy };
+                let own = self.main.score(felt)
+                    + self.second.as_ref().map_or(0.0, |goal| SECOND * goal.score(felt));
+                parts.bonus = self.pet_share() * (self.own_share() * own + self.weakened(felt));
+                parts.alive = self.pet_share() * self.alive(felt);
+            }
             // A modifier adds to the skill it hangs on: flat damage and
             // weapon damage count as that skill's do.
             // What it gives an attack in percent and in crit damage, that

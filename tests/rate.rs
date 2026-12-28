@@ -418,3 +418,45 @@ fn damage_a_skill_absorbs_counts_for_every_build() {
     assert!(armor.alive(&points) > dodge.alive(&points));
     assert!(dodge.alive(&points) > 0.0);
 }
+
+#[test]
+fn a_pet_counts_by_how_many_there_are_and_its_skills_by_what_they_do() {
+    let master = weighting(|q| q.source = "pets".to_string());
+    let melee = weighting(|_| {});
+    // Three skeletons are worth three times one hound.
+    let hound = node(SkillKind::Pet, &[&[], &[]]);
+    let mut skeletons = node(SkillKind::Pet, &[&[], &[]]);
+    skeletons.pets = vec![3.0, 3.0];
+    assert_eq!(master.skill(&skeletons, 2), 3.0 * master.skill(&hound, 2));
+    // One that lasts 5 s and can be called every 10 is there half the time.
+    let mut wraith = hound.clone();
+    wraith.lasts = 5.0;
+    wraith.cooldown = 10.0;
+    assert_eq!(master.skill(&wraith, 2), 0.5 * master.skill(&hound, 2));
+    // A modifier that adds pets is worth the pets it adds, at their full level.
+    let mut legion = node(SkillKind::Modifier, &[&[], &[]]);
+    legion.pets = vec![1.0, 2.0];
+    assert_eq!(
+        master.parts_on(&legion, Some(&skeletons), 2).pets,
+        2.0 * master.skill(&hound, 2)
+    );
+    assert_eq!(melee.parts_on(&legion, Some(&skeletons), 2).total(), 0.0);
+    // A skill of a pet counts by its hits and by what it gives the pet.
+    let mut bite = node(SkillKind::PetModifier, &[&[("offensiveFireMin", 100.0)]]);
+    bite.weapon_damage = vec![200.0];
+    let idle = node(SkillKind::PetModifier, &[&[]]);
+    assert!(master.skill(&bite, 1) > master.skill(&idle, 1));
+    let tough = node(SkillKind::PetModifier, &[&[("characterLifeModifier", 30.0)]]);
+    assert!(master.skill(&tough, 1) > master.skill(&idle, 1));
+    // What it gives the pet is not the character's; an aura is.
+    assert_eq!(master.parts(&tough, 1).alive, 0.0);
+    let mut aura = tough.clone();
+    aura.shared = true;
+    assert!(master.parts(&aura, 1).alive > 0.0);
+    // A build without pets does not count on a pet staying alive.
+    assert_eq!(melee.skill(&aura, 1), 0.0);
+    // Life and resistances of the pets count for the build about pets.
+    let bonds = stats(&[("pet:characterLifeModifier", 40.0), ("pet:defensiveFire", 20.0)]);
+    assert!(master.stats(&bonds) > 0.0);
+    assert_eq!(melee.stats(&bonds), 0.0);
+}

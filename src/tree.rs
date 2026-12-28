@@ -128,6 +128,14 @@ pub struct SkillNode {
     /// Sets something down that fights with the character's damage: a
     /// totem, a trap, a guardian. Its values are what that deals.
     pub summon: bool,
+    /// How many pets a summoning skill keeps at once at each level, or
+    /// how many a modifier adds to them. Empty for every other skill.
+    pub pets: Vec<f32>,
+    /// The seconds a pet lasts; 0 when it stays until it dies.
+    pub lasts: f32,
+    /// For a skill of a pet: an aura, which the character and the other
+    /// pets around it have as well.
+    pub shared: bool,
 }
 
 impl SkillNode {
@@ -290,12 +298,6 @@ impl GameData {
                 // modifier of a skill of the character.
                 if kind == SkillKind::PetModifier && parent.is_some_and(|parent| summons.contains(&parent)) {
                     node.kind = SkillKind::Modifier;
-                    let behind = self.behind(&record)?;
-                    for (level, stats) in node.stats.iter_mut().enumerate() {
-                        for other in &behind {
-                            self.add_skill_stats(stats, other, level)?;
-                        }
-                    }
                 }
                 for given in record.texts("grantedSkills") {
                     if let Some(record) = self.db.record(given)? {
@@ -434,12 +436,12 @@ impl GameData {
         record: &Record,
         max_level: u32,
     ) -> Result<SkillNode> {
-        // An aura or a buff keeps what it gives in a record of its own.
-        // What a pet's skill gives, the pet has, not the character.
+        // An aura or a buff keeps what it gives in a record of its own;
+        // a modifier of a pet in the skill it gives the pet, and its buff.
         let behind = self.behind(record)?;
-        let buff = match kind {
-            SkillKind::PetModifier => None,
-            _ => behind.first(),
+        let given = match kind {
+            SkillKind::PetModifier => &behind[..],
+            _ => &behind[..behind.len().min(1)],
         };
         // Items raise a skill past its points, up to its ultimate level.
         let top = self.top(record, &behind, max_level);
@@ -447,8 +449,8 @@ impl GameData {
         for level in 0..top as usize {
             let mut sum = Stats::default();
             self.add_skill_stats(&mut sum, record, level)?;
-            if let Some(buff) = buff {
-                self.add_skill_stats(&mut sum, buff, level)?;
+            for other in given {
+                self.add_skill_stats(&mut sum, other, level)?;
             }
             stats.push(sum);
         }
@@ -500,6 +502,17 @@ impl GameData {
                 .is_some_and(|class| ["Charge", "Leap", "Blink"].iter().any(|way| class.contains(way))),
             also: Vec::new(),
             summon: false,
+            pets: match record.numbers("petLimit") {
+                limit if limit.is_empty() => Vec::new(),
+                limit => (0..top as usize).map(|level| at(&limit, level)).collect(),
+            },
+            lasts: at(&record.numbers("spawnObjectsTimeToLive"), 0),
+            shared: kind == SkillKind::PetModifier
+                && behind.iter().any(|other| {
+                    other
+                        .text("Class")
+                        .is_some_and(|class| class.starts_with("Skill_BuffRadius"))
+                }),
         })
     }
 }
