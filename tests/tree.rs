@@ -379,7 +379,7 @@ fn a_modifier_of_a_debuff_is_on_the_enemy_and_a_weapon_proc_knows_its_share() {
             ("skillDisplayName", text("tagStrike")),
             ("skillTier", int(1)),
             ("skillMaxLevel", int(2)),
-            ("skillChanceWeight", int(20)),
+            ("skillChanceWeight", Field::Float(vec![10.0, 20.0])),
             ("characterLifeModifier", Field::Float(vec![10.0, 20.0])),
         ],
     );
@@ -400,7 +400,8 @@ fn a_modifier_of_a_debuff_is_on_the_enemy_and_a_weapon_proc_knows_its_share() {
     assert_eq!(weak.stats[1].get("characterDefensiveAbility"), 0.0);
     assert_eq!(weak.stats[1].get("enemy:characterDefensiveAbility"), -30.0);
     assert_eq!(weak.stats[1].get("enemy:defensiveChaos"), -6.0);
-    assert_eq!((curse.share_of_hits, strike.share_of_hits), (0.0, 0.2));
+    assert!(curse.share_of_hits.is_empty());
+    assert_eq!(strike.share_of_hits, [0.1, 0.2]);
 
     let weights = |change: fn(&mut Questions)| {
         let mut questions = Questions::default();
@@ -425,7 +426,7 @@ fn a_modifier_of_a_debuff_is_on_the_enemy_and_a_weapon_proc_knows_its_share() {
     // and for a build without weapon hits not at all.
     let life = weights(|q| q.survive = "life".to_string());
     let always = SkillNode {
-        share_of_hits: 0.0,
+        share_of_hits: Vec::new(),
         ..strike.clone()
     };
     let part = life.parts(strike, 2).alive;

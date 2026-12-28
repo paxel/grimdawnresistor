@@ -627,8 +627,9 @@ impl Weighting {
             // What comes with a hit that takes the place of a weapon hit
             // now and then is there for that share of the hits, and only
             // for a build that hits with weapons.
-            SkillKind::Passive if node.share_of_hits > 0.0 => {
-                let hits = node.share_of_hits * self.weapon_share();
+            SkillKind::Passive if !node.share_of_hits.is_empty() => {
+                let share = node.share_of_hits.get(at).or(node.share_of_hits.last());
+                let hits = share.copied().unwrap_or(0.0) * self.weapon_share();
                 parts.bonus = hits * self.damage(stats);
                 parts.alive = hits * self.alive(stats);
                 parts.pressed = self.attack(node, &Stats::default(), weapon);

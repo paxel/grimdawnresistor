@@ -112,8 +112,9 @@ pub struct SkillNode {
     /// Fires by itself when the health of the character falls low.
     pub low_health: bool,
     /// For a skill that takes the place of a weapon hit now and then:
-    /// the share of the hits it takes, of 1. Zero for every other skill.
-    pub share_of_hits: f32,
+    /// the share of the hits it takes at each level, of 1. Empty for
+    /// every other skill.
+    pub share_of_hits: Vec<f32>,
     /// The seconds it lasts once it is on; 0 when it has no end.
     pub duration: f32,
     /// Carries the character to the enemy: a charge, a leap, a blink.
@@ -479,10 +480,12 @@ impl GameData {
             gives: Vec::new(),
             low_health: !own("lifeMonitorPercent").is_empty(),
             share_of_hits: match record.text("Class") {
-                Some(class) if class.starts_with("Skill_WPAttack") => {
-                    (record.number("skillChanceWeight") / 100.0).clamp(0.0, 1.0)
-                }
-                _ => 0.0,
+                Some(class) if class.starts_with("Skill_WPAttack") => record
+                    .numbers("skillChanceWeight")
+                    .iter()
+                    .map(|chance| (chance / 100.0).clamp(0.0, 1.0))
+                    .collect(),
+                _ => Vec::new(),
             },
             duration: at(&own("skillActiveDuration"), max_level as usize),
             moves: record
