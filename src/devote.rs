@@ -536,39 +536,51 @@ impl<'a> Sky<'a> {
             return steps;
         }
         let have = have.max(Self::held(start)).min(self.points);
-        let early: Vec<DevotionStep> = fresh.iter().filter(|step| step.point <= have).cloned().collect();
-        let base = Self::after(&empty, &early);
+        // All the character holds comes out, a constellation at a time
+        // and one first that the others hold without.
+        let mut now = start.clone();
         let mut take_out = Vec::new();
-        for c in 0..start.len() {
-            for star in (0..start[c].len()).rev() {
-                if start[c][star] && !base[c][star] {
+        while Self::held(&now) > 0 {
+            let held = |c: &usize| now[*c].contains(&true);
+            let free = |c: &usize| {
+                let mut without = now.clone();
+                without[*c].fill(false);
+                self.valid(&without)
+            };
+            let all = 0..now.len();
+            let Some(c) = all.clone().filter(held).find(free).or(all.clone().find(held)) else {
+                break;
+            };
+            for star in (0..now[c].len()).rev() {
+                if now[c][star] {
                     take_out.push(StarRef {
                         constellation: c,
                         star,
                     });
                 }
             }
+            now[c].fill(false);
         }
-        // In the order the way from no star takes them, so that each
-        // hangs on one that is there.
-        let put_in: Vec<StarRef> = early
-            .iter()
-            .flat_map(|step| step.put_in.iter().copied())
-            .filter(|star| base[star.constellation][star.star] && !start[star.constellation][star.star])
-            .fold(Vec::new(), |mut all: Vec<StarRef>, star| {
-                if !all.contains(&star) {
-                    all.push(star);
-                }
-                all
-            });
+        // Then the way from no star, as far as the points go now, star
+        // by star as it was found: each one holds when it comes.
         let mut moved = Vec::new();
-        if !take_out.is_empty() || !put_in.is_empty() {
-            moved.push(DevotionStep {
-                point: have,
-                take_out,
-                put_in,
-            });
+        let mut step = DevotionStep {
+            point: have,
+            take_out,
+            put_in: Vec::new(),
+        };
+        for early in fresh.iter().filter(|step| step.point <= have) {
+            if !early.take_out.is_empty() {
+                moved.push(step);
+                step = DevotionStep {
+                    point: have,
+                    take_out: early.take_out.clone(),
+                    put_in: Vec::new(),
+                };
+            }
+            step.put_in.extend(early.put_in.iter().copied());
         }
+        moved.push(step);
         moved.extend(fresh.into_iter().filter(|step| step.point > have));
         moved
     }

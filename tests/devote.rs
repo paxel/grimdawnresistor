@@ -215,15 +215,23 @@ fn the_plan_ends_at_the_wanted_stars_wherever_the_character_stands() {
     for start in starts.iter().filter(|start| sky.valid(start)) {
         let mut now = start.clone();
         for step in sky.plan(start, &wanted, Sky::held(start)) {
-            for star in &step.take_out {
+            // The game takes one star at a time: the stars must hold
+            // after each constellation that goes, and after each star
+            // that comes.
+            for (n, star) in step.take_out.iter().enumerate() {
                 assert!(now[star.constellation][star.star]);
                 now[star.constellation][star.star] = false;
+                let more = step
+                    .take_out
+                    .get(n + 1)
+                    .is_some_and(|next| next.constellation == star.constellation);
+                assert!(more || sky.valid(&now), "out, from {:?}", names(&sky, start));
             }
             for star in &step.put_in {
                 assert!(!now[star.constellation][star.star]);
                 now[star.constellation][star.star] = true;
+                assert!(sky.valid(&now), "in, from {:?}", names(&sky, start));
             }
-            assert!(sky.valid(&now), "{:?}", names(&sky, start));
             assert!(Sky::held(&now) <= step.point, "{:?}", names(&sky, start));
         }
         assert_eq!(now, wanted, "from {:?}", names(&sky, start));
