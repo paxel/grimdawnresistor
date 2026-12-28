@@ -269,11 +269,17 @@ fn a_summon_with_the_characters_damage_is_read_as_what_it_does_itself() {
         Weighting::of(&questions.answers().unwrap())
     };
     let vitality = weights(|q| q.damage = "vitality".to_string());
+    // What the totem deals, it deals itself: that is no bonus to the hits
+    // of the character.
+    assert!(totem.summon);
     let parts = vitality.parts(totem, 2);
     assert!(
-        parts.bonus > 0.0 && parts.alive > 0.0 && parts.pets == 0.0,
+        parts.pressed > 0.0 && parts.bonus == 0.0 && parts.alive > 0.0 && parts.pets == 0.0,
         "{parts:?}"
     );
+    // A spell that rains for some seconds is an attack, not a buff.
+    assert_eq!(SkillKind::of("Skill_BuffAttackRadiusDrop"), SkillKind::Attack);
+    assert_eq!(SkillKind::of("Skill_BuffSelfDuration"), SkillKind::Buff);
     let regeneration = weights(|q| q.survive = "regeneration".to_string());
     assert!(regeneration.parts(totem, 2).alive > weights(|_| {}).parts(totem, 2).alive);
     assert!(vitality.skill(pact, 2) > 0.0);

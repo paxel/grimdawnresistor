@@ -48,7 +48,10 @@ fn on_enemy(node: &SkillNode) -> bool {
 impl SkillKind {
     /// The kind behind the class of a skill record.
     pub fn of(class: &str) -> Self {
-        if class.contains("Transmuter") {
+        // An attack that leaves something behind for a while is an attack.
+        if class.starts_with("Skill_BuffAttack") {
+            Self::Attack
+        } else if class.contains("Transmuter") {
             Self::Transmuter
         } else if class.contains("PetModifier") {
             Self::PetModifier
@@ -122,6 +125,9 @@ pub struct SkillNode {
     /// Other skills it can hang on instead of `parent`: a modifier of
     /// two forms hangs on the one that is on.
     pub also: Vec<usize>,
+    /// Sets something down that fights with the character's damage: a
+    /// totem, a trap, a guardian. Its values are what that deals.
+    pub summon: bool,
 }
 
 impl SkillNode {
@@ -275,6 +281,7 @@ impl GameData {
                     && let Some((stats, radius)) = self.summon(&record, self.top(&record, &[], max_level))?
                 {
                     node.kind = SkillKind::Buff;
+                    node.summon = true;
                     node.stats = stats;
                     node.radius = radius;
                     summons.push(skills.len());
@@ -492,6 +499,7 @@ impl GameData {
                 .text("Class")
                 .is_some_and(|class| ["Charge", "Leap", "Blink"].iter().any(|way| class.contains(way))),
             also: Vec::new(),
+            summon: false,
         })
     }
 }

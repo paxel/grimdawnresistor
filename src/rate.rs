@@ -629,7 +629,14 @@ impl Weighting {
         match node.kind {
             // Flat damage of an attack is dealt when it is pressed; what
             // else it has (a debuff, a bonus while it lasts) is simply there.
+            // What a summon with the character's damage deals, it deals
+            // itself when it is set down: no bonus to the other hits.
             SkillKind::Attack => {
+                parts.pressed = self.attack(node, stats, weapon);
+                parts.bonus = self.offence(stats);
+                parts.alive = self.alive(stats);
+            }
+            SkillKind::Buff if node.summon => {
                 parts.pressed = self.attack(node, stats, weapon);
                 parts.bonus = self.offence(stats);
                 parts.alive = self.alive(stats);
