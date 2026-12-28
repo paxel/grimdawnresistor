@@ -550,3 +550,55 @@ fn a_modifier_of_two_forms_knows_the_one_that_comes_after_it_in_the_tree() {
     // tree names after it.
     assert_eq!((fury.parent, fury.also.as_slice()), (Some(0), &[2][..]));
 }
+
+#[test]
+fn an_attack_that_builds_charges_is_no_movement() {
+    use common::{int, text};
+    let mut g = game("tree-moves");
+    let folder = "records/skills/playerclass01";
+    let name = |id: &str| format!("{folder}/{id}.dbr");
+    g.arz.record(
+        &name("_classtree_class01"),
+        &[
+            ("skillName1", text(&name("_classtraining_class01"))),
+            ("skillName2", text(&name("rush"))),
+            ("skillName3", text(&name("fervor"))),
+        ],
+    );
+    g.arz.record(
+        &name("_classtraining_class01"),
+        &[
+            ("Class", text("Skill_Mastery")),
+            ("skillDisplayName", text("tagClass01")),
+            ("skillMaxLevel", int(50)),
+        ],
+    );
+    for (id, class, tag) in [
+        ("rush", "Skill_AttackWeaponCharge", "tagRush"),
+        ("fervor", "Skill_WeaponPool_ChargedScaling", "tagFervor"),
+    ] {
+        g.arz.record(
+            &name(id),
+            &[
+                ("Class", text(class)),
+                ("skillDisplayName", text(tag)),
+                ("skillMaxLevel", int(16)),
+            ],
+        );
+    }
+    g.texts
+        .push_str("tagClass01=Soldier\ntagRush=Rush\ntagFervor=Fervor\n");
+    g.write();
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let masteries = data.masteries().unwrap();
+    let moves: Vec<(&str, bool)> = masteries[0]
+        .skills
+        .iter()
+        .map(|skill| (skill.name.as_str(), skill.moves))
+        .collect();
+    assert_eq!(moves, [("Rush", true), ("Fervor", false)]);
+}

@@ -563,9 +563,11 @@ impl GameData {
                 _ => Vec::new(),
             },
             duration: at(&own("skillActiveDuration"), max_level as usize),
-            moves: record
-                .text("Class")
-                .is_some_and(|class| ["Charge", "Leap", "Blink"].iter().any(|way| class.contains(way))),
+            // An attack that builds up charges is no charge at the enemy.
+            moves: record.text("Class").is_some_and(|class| {
+                !class.contains("Charged")
+                    && ["Charge", "Leap", "Blink"].iter().any(|way| class.contains(way))
+            }),
             also: Vec::new(),
             summon: false,
             creature: Vec::new(),
