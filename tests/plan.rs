@@ -759,3 +759,12 @@ fn two_one_handed_weapons_keep_a_point_in_the_skill_that_lets_hold_them() {
     assert_eq!(plan("dual"), (1, true));
     assert_eq!(plan("two-hand"), (0, false));
 }
+
+#[test]
+fn the_build_screen_calls_two_one_handed_weapons_dual_wield() {
+    let shown = grimdawnresistor::wizard::BUILD_WEAPONS
+        .iter()
+        .find(|(value, _)| *value == "dual")
+        .map(|(_, shown)| *shown);
+    assert_eq!(shown, Some("dual wield"));
+}

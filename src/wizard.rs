@@ -70,7 +70,7 @@ pub const SECOND_SOURCES: Choices = &[
 pub const BUILD_WEAPONS: Choices = &[
     ("two-hand", "two-handed"),
     ("shield", "one-handed and shield"),
-    ("dual", "two one-handed"),
+    ("dual", "dual wield"),
     ("offhand", "caster off-hand"),
 ];
 pub const DAMAGE: Choices = &[

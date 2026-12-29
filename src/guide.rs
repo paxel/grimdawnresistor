@@ -422,7 +422,7 @@ fn skill_reasons(
         let kept = build.kept().contains(&spend.place);
         lines.push(note(match parts.most() {
             _ if build.holds(spend.place) => format!(
-                "    why {name}: it lets the character hold two one-handed weapons, which the build asks for."
+                "    why {name}: it lets the character dual wield, which the build asks for."
             ),
             _ if kept => format!(
                 "    why {name}: you named it under \"Skills to keep\". {} it is worth {worth:.1} ({}), {:.1} a point.",
