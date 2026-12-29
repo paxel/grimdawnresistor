@@ -532,7 +532,8 @@ fn fields(draw: Draw, stat: &str) -> Vec<String> {
 }
 
 /// A record the values are drawn from: an item's own, or the bonus to all
-/// pets, whose fields have `pet` in front.
+/// pets. The fields of that one are named like an item's, or have `pet`
+/// in front; what it rolls is told apart by `pet` in front.
 struct Source<'a> {
     record: &'a Record,
     pet: bool,
@@ -549,8 +550,18 @@ impl Source<'_> {
 
     /// The value of a field; a field of 0 is like one that is not there.
     fn number(&self, field: &str) -> Option<f64> {
-        let value = f64::from(self.record.number(&self.name(field)));
+        let plain = f64::from(self.record.number(field));
+        let value = match self.pet && plain == 0.0 {
+            true => f64::from(self.record.number(&self.name(field))),
+            false => plain,
+        };
         (value != 0.0).then_some(value)
+    }
+
+    fn text(&self, field: &str) -> Option<&str> {
+        self.record
+            .text(field)
+            .or_else(|| self.record.text(&self.name(field)).filter(|_| self.pet))
     }
 
     fn draw(&self, seed: u32, scale: f64, roll: &mut Roll) {
@@ -616,9 +627,7 @@ impl Source<'_> {
                     }
                     Convert => {
                         let types = stat.replace("conversionPercentage", "conversionInType");
-                        let (Some(value), Some(_)) =
-                            (self.number(stat), self.record.text(&self.name(&types)))
-                        else {
+                        let (Some(value), Some(_)) = (self.number(stat), self.text(&types)) else {
                             continue;
                         };
                         // A share of the range, not a whole number: in the
@@ -649,7 +658,7 @@ impl Source<'_> {
             .record
             .field_names()
             .filter_map(|name| {
-                let field = if self.pet { name.strip_prefix("pet")? } else { name };
+                let field = name.strip_prefix("pet").filter(|_| self.pet).unwrap_or(name);
                 let stat = STATS.iter().any(|start| field.starts_with(start));
                 let there = self.record.number(name) != 0.0;
                 (stat && there && !fixed(field) && !known.iter().any(|k| k == field))

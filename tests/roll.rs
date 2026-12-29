@@ -88,6 +88,9 @@ fn the_bonus_to_all_pets_is_drawn_on_its_own_from_the_same_seed() {
     // The pets' life is the first draw of its own stream, as the item's
     // life is of the item's: the same value, and the item's are untouched.
     assert_eq!(roll.value("petcharacterLife"), Some(106.0));
+    // The record of the bonus can name its fields like an item does.
+    let plain = record("roll-pets-plain", &[("characterLife", num(100.0))]);
+    assert_eq!(Roll::of(&boots, Some(&plain), 77), roll);
     assert_eq!(roll.stats.len(), 6);
     assert_eq!(roll.value("defensiveFire"), Some(22.0));
 }
