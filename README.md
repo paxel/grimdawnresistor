@@ -412,6 +412,25 @@ screen; the list is made as soon as a character is chosen.
 
 Nothing is written into a savegame.
 
+### The duplicates
+
+`gdr --duplicates` lists the blue (Epic) items that are there more than once, with where each
+copy lies. It looks everywhere: in the shared stash, and at what every character wears, carries
+and keeps in its personal stash. Softcore and hardcore are listed apart.
+
+```
+Dreadmaker Footpads: 3 copies
+  1. worn by My Character
+  2. Bank One, bag 2; holds Mark of the Traveler
+  3. shared stash, tab 4
+```
+
+- Two items are the same when base item, prefix and suffix are the same.
+- Worn copies come first, then those that hold a component or an augment, then those of the
+  shared stash. The values the copies rolled are not compared.
+- The list says nothing about which copy to keep, and nothing is written into a savegame: you
+  drop what is too much in the game.
+
 ### Where the game is
 
 The game and the savegames are found on their own on Linux (Steam with Proton) and Windows

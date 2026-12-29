@@ -284,7 +284,7 @@ impl SaveWriter {
             .string(&item.suffix)
             .string("")
             .string("")
-            .u32(77)
+            .u32(item.seed)
             .string(&item.component)
             .string("")
             .u32(0)
@@ -305,7 +305,7 @@ impl SaveWriter {
             .string(&item.suffix)
             .string("")
             .string("")
-            .u32(77)
+            .u32(item.seed)
             .string(&item.component)
             .string("")
             .u32(0)
@@ -335,6 +335,8 @@ pub struct TestItem {
     pub base: String,
     pub prefix: String,
     pub suffix: String,
+    /// What the item rolls its values from.
+    pub seed: u32,
     pub component: String,
     pub component_parts: u32,
     pub augment: String,
@@ -348,6 +350,7 @@ pub fn item(base: &str) -> TestItem {
         base: base.to_string(),
         prefix: String::new(),
         suffix: String::new(),
+        seed: 77,
         component: String::new(),
         component_parts: 1,
         augment: String::new(),
@@ -364,6 +367,10 @@ impl TestItem {
     }
     pub fn suffix(mut self, record: &str) -> Self {
         self.suffix = record.to_string();
+        self
+    }
+    pub fn seed(mut self, seed: u32) -> Self {
+        self.seed = seed;
         self
     }
     pub fn component(mut self, record: &str) -> Self {

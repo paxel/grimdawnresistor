@@ -113,6 +113,11 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["tui", "wizard"])]
     shrines: bool,
 
+    /// Print the blue items that are there more than once, with where each
+    /// copy lies, in place of the gear search
+    #[arg(long, conflicts_with_all = ["tui", "wizard", "shrines"])]
+    duplicates: bool,
+
     /// Wizard: one or two masteries of a new character, e.g. soldier,occultist; default: proposed
     #[arg(long, value_name = "NAMES")]
     masteries: Option<String>,
@@ -270,6 +275,9 @@ fn run(cli: &Cli) -> Result<String> {
             true => plan.painted(),
             false => plan.text(),
         });
+    }
+    if cli.duplicates {
+        return grimdawnresistor::copies::run(&locate()?);
     }
     if cli.shrines {
         let Some(name) = cli.character.as_deref() else {

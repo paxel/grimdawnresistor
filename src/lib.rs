@@ -7,6 +7,7 @@ pub mod beep;
 mod bytes;
 pub mod character;
 pub mod complete;
+pub mod copies;
 pub mod damage;
 pub mod devote;
 pub mod devotion;
