@@ -139,4 +139,6 @@ fn the_list_is_read_from_the_savegames() {
         "{text}"
     );
     assert!(text.contains("Blue Ring: 2 copies"), "{text}");
+    // The rolls decide the order.
+    assert!(text.contains("  1.  94 %  shared stash, tab 2\n"), "{text}");
 }

@@ -96,6 +96,23 @@ fn the_bonus_to_all_pets_is_drawn_on_its_own_from_the_same_seed() {
 }
 
 #[test]
+fn damage_over_time_counts_for_all_its_seconds() {
+    let torch = record(
+        "roll-lasting",
+        &[
+            ("offensiveSlowFireMin", num(20.0)),
+            ("offensiveSlowFireMax", num(30.0)),
+            ("offensiveSlowFireDurationMin", num(2.0)),
+        ],
+    );
+    // Drawn as 23 to 31 a second, shown for two seconds.
+    assert_eq!(
+        values(&Roll::of(&torch, None, 77)),
+        vec![("offensiveSlowFireMin", 46.0), ("offensiveSlowFireMax", 62.0)]
+    );
+}
+
+#[test]
 fn the_damage_of_a_weapon_is_not_rolled() {
     let sword = record(
         "roll-weapon",

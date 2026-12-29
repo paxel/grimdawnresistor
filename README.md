@@ -421,14 +421,24 @@ terminal front end it is the fourth entry of the start screen; it needs no chara
 
 ```
 Dreadmaker Footpads: 3 copies
-  1. worn by My Character
-  2. Bank One, bag 2; holds Mark of the Traveler
-  3. shared stash, tab 4
+  1.  81 %  shared stash, tab 4
+  2.  64 %  Bank One, bag 2; holds Mark of the Traveler
+  3.  40 %  worn by My Character; no better in any stat than copy 1
+     character life: 212 / 190 / 187
+     defensive fire: 24 / 26 / 22
 ```
 
 - Two items are the same when base item, prefix and suffix are the same.
-- Worn copies come first, then those that hold a component or an augment, then those of the
-  shared stash. The values the copies rolled are not compared.
+- The best roll comes first. The number is how good a copy rolled: where each of its values
+  lies between the lowest and the highest it could have rolled, averaged; 100 % is the best
+  there is.
+- A copy that is no better in any stat than another one says so.
+- Below the copies are the stats in which they differ, by the name of the game's database,
+  with the value of each copy in the order of the list.
+- The values are computed from the seed the savegame keeps for an item, the way the game
+  draws them; the order of the draws is described in the project
+  [GrimDawnItemStats](https://github.com/marius00/GrimDawnItemStats). A copy with a bonus of
+  the smith has no computed values; it shows `?` and comes last.
 - The list says nothing about which copy to keep, and nothing is written into a savegame: you
   drop what is too much in the game.
 

@@ -13,9 +13,9 @@ use crate::save::SavedItem;
 use crate::stash::SharedStash;
 use crate::{Error, Result};
 
-/// Whether the computed rolls have been compared with the tooltips of the
-/// game. Until then the list does not rank by them.
-pub const ROLLS_CHECKED: bool = false;
+/// Whether the list ranks by the computed rolls. They were compared with
+/// the tooltips of the game on three items, all values the same.
+pub const ROLLS_CHECKED: bool = true;
 
 /// One copy of an item.
 #[derive(Debug, Clone, PartialEq)]

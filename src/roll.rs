@@ -12,7 +12,7 @@ use crate::arz::Record;
 /// The share of a value an item's own record rolls around it, in percent.
 const JITTER: f64 = 20.0;
 
-/// One rolled value of an item.
+/// One rolled value of an item, as the game shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rolled {
     /// The field of the game database, with `pet` in front for a bonus to
@@ -613,8 +613,17 @@ impl Source<'_> {
                             Pair { scaled: false } => bottom,
                             _ => scaled(bottom, scale),
                         };
-                        put(format!("{stat}Min"), (bottom.trunc(), share));
-                        put(format!("{stat}Max"), ((bottom + rise).trunc(), rise_share));
+                        // Damage over time is drawn for a second and
+                        // shown, as in the game, for all its seconds.
+                        let seconds = match lasting {
+                            true => self.number(&format!("{stat}DurationMin")).unwrap_or(1.0),
+                            false => 1.0,
+                        };
+                        put(format!("{stat}Min"), (bottom.trunc() * seconds, share));
+                        put(
+                            format!("{stat}Max"),
+                            ((bottom + rise).trunc() * seconds, rise_share),
+                        );
                     }
                     Seconds => {
                         let Some(value) = low else { continue };
