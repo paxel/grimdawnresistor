@@ -57,6 +57,8 @@ struct Areas {
     proposal: Rect,
     /// The line of the proposal each row is drawn on.
     rows: Vec<u16>,
+    /// The two copy buttons in the top border: the tasks, then all.
+    copy: [Rect; 2],
     /// The two entries of the start screen.
     start: [Rect; 4],
     /// The bottom line, with the columns of its buttons.
@@ -91,6 +93,8 @@ pub struct Tui {
     /// The height the proposal had when it was drawn last.
     height: u16,
     areas: Areas,
+    /// Text on its way to the clipboard of the terminal.
+    clip: Option<String>,
     /// True when the user asked to leave.
     pub quit: bool,
 }
@@ -109,6 +113,7 @@ impl Tui {
             scroll: 0,
             height: 0,
             areas: Areas::default(),
+            clip: None,
             quit: false,
         }
     }
@@ -265,6 +270,8 @@ impl Tui {
                 Some(Button::Quit) => self.quit = true,
                 None => {}
             }
+        } else if let Some(button) = self.areas.copy.iter().position(|area| area.contains(at)) {
+            self.copy(button == 1);
         } else if self.areas.form.contains(at) {
             let line = self.areas.form_skip + usize::from(at.y - self.areas.form.y);
             if line >= self.session.entries().len() {
@@ -471,7 +478,26 @@ impl Tui {
         }
     }
 
+    /// Copies what is shown: the tasks, or all of it. The text leaves
+    /// with the next frame, see [`Self::take_clip`].
+    pub fn copy(&mut self, all: bool) {
+        if let Some(text) = self.session.copy_text(all) {
+            self.clip = Some(text);
+            self.session.note_copied(all);
+        }
+    }
+
+    /// The text to hand to the terminal's clipboard, once.
+    pub fn take_clip(&mut self) -> Option<String> {
+        self.clip.take()
+    }
+
     fn proposal_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('c') => return self.copy(false),
+            KeyCode::Char('C') => return self.copy(true),
+            _ => {}
+        }
         let rows = self.rows();
         let chosen = rows.get(self.row).map(|(second, row)| (*second, (*row).clone()));
         let last = rows.len().saturating_sub(1);
@@ -641,6 +667,10 @@ impl Tui {
         }
         let first = if let Some(message) = &session.message {
             Line::from(message.clone()).fg(Color::Red)
+        } else if let Some(copied) = session.copied {
+            Line::from(format!(
+                "{copied} Sent to the terminal; some terminals refuse it."
+            ))
         } else if !self.matches.is_empty() {
             Line::from(self.matches.join("  "))
         } else if let Some(time) = session.searching() {
@@ -823,6 +853,25 @@ impl Tui {
         } else {
             " Proposal "
         });
+        // The copy buttons sit in the top border, at its right end.
+        self.areas.copy = [Rect::default(); 2];
+        let block = match self.session.copy_text(true) {
+            Some(_) => {
+                let (tasks, all) = (" c Copy tasks ", " C Copy all ");
+                let width = (tasks.len() + all.len()) as u16;
+                if area.width > width + 16 {
+                    let from = area.right() - 1 - width;
+                    self.areas.copy = [
+                        Rect::new(from, area.y, tasks.len() as u16, 1),
+                        Rect::new(from + tasks.len() as u16, area.y, all.len() as u16, 1),
+                    ];
+                    block.title_top(Line::from(vec![tasks.bold(), all.bold()]).right_aligned())
+                } else {
+                    block
+                }
+            }
+            None => block,
+        };
         self.areas.proposal = block.inner(area);
         self.areas.rows = drawn;
         let mut text = Paragraph::new(lines).block(block).scroll((self.scroll, 0));
@@ -898,6 +947,25 @@ fn style_of(paint: Paint) -> Style {
     }
 }
 
+/// What makes a terminal put `text` on the clipboard: the sequence OSC 52
+/// with the text in base64.
+pub fn clipboard_sequence(text: &str) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut coded = String::new();
+    for group in text.as_bytes().chunks(3) {
+        let bits = (0..3).fold(0u32, |bits, n| {
+            (bits << 8) | u32::from(*group.get(n).unwrap_or(&0))
+        });
+        for n in 0..4 {
+            coded.push(match n <= group.len() {
+                true => LETTERS[(bits >> (18 - 6 * n) & 63) as usize] as char,
+                false => '=',
+            });
+        }
+    }
+    format!("\x1b]52;c;{coded}\x07")
+}
+
 /// Runs the terminal front end until the user leaves it.
 pub fn run(given: PathSettings) -> io::Result<()> {
     let mut tui = Tui::new(Session::start(Environment::current(), given));
@@ -920,6 +988,11 @@ pub fn run(given: PathSettings) -> io::Result<()> {
                 out.flush()?;
             }
             terminal.draw(|frame| tui.draw(frame))?;
+            if let Some(text) = tui.take_clip() {
+                let mut out = io::stdout();
+                out.write_all(clipboard_sequence(&text).as_bytes())?;
+                out.flush()?;
+            }
             if event::poll(FRAME)? {
                 match event::read()? {
                     Event::Key(key) => tui.key(key),

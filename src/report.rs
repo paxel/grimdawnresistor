@@ -357,6 +357,43 @@ impl Proposal {
         text
     }
 
+    /// Only what the player has to do, a line each: the rows that move an
+    /// item, then the lines below them that ask for something.
+    pub fn tasks(&self) -> String {
+        let mut text = String::new();
+        let parts = [("", Some(&self.main)), ("Weapon set 2:\n", self.second.as_ref())];
+        for (title, part) in parts {
+            let Some(part) = part else {
+                continue;
+            };
+            let mut lines: Vec<String> = part
+                .rows
+                .iter()
+                .filter(|row| row.task)
+                .map(|row| {
+                    let place = match row.place.is_empty() {
+                        true => String::new(),
+                        false => format!(" ({})", row.place),
+                    };
+                    format!("{}: {} {}{place}", row.slot, row.action, row.item)
+                })
+                .collect();
+            lines.extend(
+                part.details
+                    .lines()
+                    .enumerate()
+                    .filter(|(number, _)| part.tasks.contains(number))
+                    .map(|(_, line)| line.trim().to_string()),
+            );
+            if !lines.is_empty() {
+                text.push_str(title);
+                text.push_str(&lines.join("\n"));
+                text.push('\n');
+            }
+        }
+        text
+    }
+
     /// The report with colours, as the command line prints it on a terminal.
     pub fn painted(&self) -> String {
         let mut text = self.main.painted();

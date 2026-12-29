@@ -87,6 +87,8 @@ pub struct Session {
     pub proposal: Option<Proposal>,
     /// What went wrong last, for the user to read.
     pub message: Option<String>,
+    /// What was copied last, for the user to read; gone with the next run.
+    pub copied: Option<&'static str>,
     job: Option<Job>,
     /// How long the last search took.
     pub took: Option<Duration>,
@@ -144,6 +146,7 @@ impl Session {
             config_usable: true,
             start_screen: true,
             wizard: false,
+            copied: None,
             shrines: false,
             duplicates: false,
             new_character: false,
@@ -395,6 +398,41 @@ impl Session {
         }
     }
 
+    /// What is shown, as text for the clipboard: all of it, or only what
+    /// the player has to do, under the name of the character. `None` when
+    /// nothing is shown. The front end that copies it calls
+    /// [`Self::note_copied`].
+    pub fn copy_text(&self, all: bool) -> Option<String> {
+        let name = self.character().unwrap_or("New character");
+        let text = if self.wizard {
+            let guide = self.shown()?;
+            let lines = guide
+                .lines
+                .iter()
+                .filter(|line| all || line.kind == LineKind::Turn)
+                .map(|line| line.text.as_str());
+            match all {
+                true => lines.collect::<Vec<_>>().join("\n"),
+                false => std::iter::once(name).chain(lines).collect::<Vec<_>>().join("\n"),
+            }
+        } else {
+            let proposal = self.proposal.as_ref()?;
+            match all {
+                true => proposal.text(),
+                false => format!("{name}\n{}", proposal.tasks()),
+            }
+        };
+        Some(text)
+    }
+
+    /// Notes for the status line that the tasks, or all, were copied.
+    pub fn note_copied(&mut self, all: bool) {
+        self.copied = Some(match all {
+            true => "Copied all of it to the clipboard.",
+            false => "Copied the tasks to the clipboard.",
+        });
+    }
+
     /// The names the menu of a pick field offers.
     pub fn choices(&self, field: &Field) -> Vec<String> {
         match field.kind {
@@ -486,6 +524,7 @@ impl Session {
     /// then set the gear search too, and are kept.
     pub fn plan(&mut self) {
         self.message = None;
+        self.copied = None;
         let Some(paths) = self.paths.clone() else {
             self.message = Some("no game to read the skills from".to_string());
             return;
@@ -533,6 +572,7 @@ impl Session {
             return;
         }
         self.message = None;
+        self.copied = None;
         let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
             self.message = Some("no character to equip".to_string());
             return;

@@ -656,3 +656,37 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     let text = screen(&mut tui);
     assert!(text.contains("Build plan for a new character"), "{text}");
 }
+
+#[test]
+fn the_tasks_or_all_of_a_proposal_are_copied_with_a_key_or_a_click() {
+    let mut tui = tui("tui-copy");
+    // Nothing shown: no buttons, nothing to copy.
+    assert!(!screen(&mut tui).contains("Copy tasks"));
+    search(&mut tui);
+    assert!(screen(&mut tui).contains("c Copy tasks  C Copy all"));
+    click(&mut tui, "Copy tasks", 0);
+    let tasks = tui.take_clip().unwrap();
+    assert!(tasks.starts_with("Hero\n"), "{tasks}");
+    assert!(screen(&mut tui).contains("Copied the tasks to the clipboard."));
+    // Taken once.
+    assert_eq!(tui.take_clip(), None);
+    click(&mut tui, "Copy all", 0);
+    let all = tui.take_clip().unwrap();
+    assert!(all.contains("Hero, level 30"), "{all}");
+    assert!(all.len() > tasks.len());
+    // The keys, with the proposal chosen.
+    tui.pane = Pane::Proposal;
+    press(&mut tui, KeyCode::Char('c'));
+    assert_eq!(tui.take_clip(), Some(tasks));
+    press(&mut tui, KeyCode::Char('C'));
+    assert_eq!(tui.take_clip(), Some(all));
+}
+
+#[test]
+fn the_clipboard_sequence_carries_the_text_in_base64() {
+    use grimdawnresistor::tui::clipboard_sequence;
+    assert_eq!(clipboard_sequence("Hi!"), "\x1b]52;c;SGkh\x07");
+    assert_eq!(clipboard_sequence("a"), "\x1b]52;c;YQ==\x07");
+    assert_eq!(clipboard_sequence("ab"), "\x1b]52;c;YWI=\x07");
+    assert_eq!(clipboard_sequence(""), "\x1b]52;c;\x07");
+}

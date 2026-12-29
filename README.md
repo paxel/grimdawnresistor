@@ -237,6 +237,8 @@ line prints.
 - **Lock** a row to leave that slot as it is worn now, **rule out** a row's item to keep the
   search from choosing it; then search again. A ruled-out item stays ruled out until it is taken
   off the list in the form ("Restore").
+- **Copy tasks** and **Copy all** above the proposal put what you have to do, or the whole
+  proposal, on the clipboard: paste it into an editor, then choose the next character and search.
 - **Changed savegames**: when the game writes the savegames after a search, the front end says
   so; the search is run again when asked.
 - **Auto mode**: with this switch of the form on, a change of the savegames starts a search by
@@ -262,6 +264,7 @@ set in the form are written to the configuration file.
 | `x`                    | stop the search                                     |
 | `l`                    | lock or unlock the slot of the row                  |
 | `o`                    | rule out the item of the row                        |
+| `c`, `C`               | copy the tasks, or all, of what is shown            |
 | `Del`                  | take a ruled-out item off the list (in the form)    |
 | `PgUp`, `PgDn`         | scroll the proposal                                 |
 | `q`                    | quit                                                |
@@ -270,7 +273,9 @@ The terminal front end also takes the mouse: a click chooses a line of the form 
 proposal, and a second click on a chosen line acts like `Enter`. The wheel scrolls what is under
 the pointer. In a menu a click ticks a name, and a click beside the menu closes it. In front of
 each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `start screen`,
-`other half` and `quit` on the bottom line can be clicked.
+`other half` and `quit` on the bottom line can be clicked, and so can `Copy tasks` and `Copy all`
+in the top border of the proposal. The terminal front end copies through the terminal (OSC 52);
+a terminal that does not allow that ignores it.
 
 On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
 it can be started from the application menu wherever `gdr` was unpacked.

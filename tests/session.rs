@@ -618,3 +618,57 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     );
     assert!(session.guide.is_some());
 }
+
+#[test]
+fn the_tasks_of_a_proposal_are_its_rows_to_move_and_its_lines_to_do() {
+    use grimdawnresistor::report::{Part, Proposal, Row};
+    let row = |slot: Slot, action: &str, item: &str, place: &str, task: bool| Row {
+        slot,
+        action: action.to_string(),
+        item: item.to_string(),
+        place: place.to_string(),
+        proposed: None,
+        named: None,
+        replaced: None,
+        task,
+    };
+    let part = |rows: Vec<Row>, details: &str, tasks: Vec<usize>| Part {
+        header: "Hero, level 30".to_string(),
+        rows,
+        details: details.to_string(),
+        changes: 2,
+        components: Vec::new(),
+        tasks,
+    };
+    let proposal = Proposal {
+        main: part(
+            vec![
+                row(
+                    Slot::Head,
+                    "swap",
+                    "Fire Helm (instead of Old Helm)",
+                    "shared stash tab 1",
+                    true,
+                ),
+                row(Slot::Chest, "keep", "Old Coat", "", false),
+            ],
+            "\nComponents to insert:\n  head  Soul Shard  material storage\n\nDamage score: 1 before, 2 after\n",
+            vec![2],
+        ),
+        second: Some(part(
+            vec![row(Slot::Feet, "craft", "Adept Boots", "", true)],
+            "",
+            Vec::new(),
+        )),
+        proven: true,
+        stopped: false,
+        scores: Vec::new(),
+    };
+    assert_eq!(
+        proposal.tasks(),
+        "head: swap Fire Helm (instead of Old Helm) (shared stash tab 1)\n\
+         head  Soul Shard  material storage\n\
+         Weapon set 2:\n\
+         feet: craft Adept Boots\n"
+    );
+}

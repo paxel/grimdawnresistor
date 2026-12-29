@@ -93,6 +93,12 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
     harness.get_by_label("shared stash tab 1, column 1 row 1");
     harness.get_by_label_contains("Proven: no better set exists among these items. Searched for ");
     harness.get_by_label_contains("Resistance points missing to cap");
+
+    // The tasks, or all of it, go to the clipboard with a button.
+    click(&mut harness, "Copy tasks", 0);
+    harness.get_by_label("Copied the tasks to the clipboard.");
+    click(&mut harness, "Copy all", 0);
+    harness.get_by_label("Copied all of it to the clipboard.");
 }
 
 #[test]

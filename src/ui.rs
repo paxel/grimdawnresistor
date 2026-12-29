@@ -102,6 +102,7 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
         });
     egui::CentralPanel::default().show(ui, |ui| {
         status(session, ui);
+        copy_buttons(session, ui);
         ui.separator();
         egui::ScrollArea::both().show(ui, |ui| match session.wizard {
             true => plan(session, ui),
@@ -408,6 +409,27 @@ fn plan(session: &Session, ui: &mut egui::Ui) {
             }
         }
     }
+}
+
+/// The two buttons above what is shown: the tasks, or all of it, to the
+/// clipboard.
+fn copy_buttons(session: &mut Session, ui: &mut egui::Ui) {
+    if session.copy_text(true).is_none() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        for (label, all) in [("Copy tasks", false), ("Copy all", true)] {
+            if ui.button(label).clicked()
+                && let Some(text) = session.copy_text(all)
+            {
+                ui.ctx().copy_text(text);
+                session.note_copied(all);
+            }
+        }
+        if let Some(copied) = session.copied {
+            ui.label(copied);
+        }
+    });
 }
 
 fn proposal(session: &mut Session, ui: &mut egui::Ui) {
