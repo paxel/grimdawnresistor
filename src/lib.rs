@@ -27,6 +27,7 @@ pub mod rate;
 pub mod recipes;
 pub mod report;
 pub mod resist;
+pub mod roll;
 pub mod save;
 pub mod session;
 pub mod settings;
