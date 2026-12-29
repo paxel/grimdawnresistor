@@ -541,7 +541,22 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         assert!(text.contains(part), "{part} is missing in\n{text}");
     }
     assert!(!text.contains("Masteries"), "{text}");
+
+    // The fourth entry lists the duplicates of blue items; it asks for no
+    // character.
     press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Down);
+    let text = screen(&mut tui);
+    assert!(text.contains("> DUPLICATES <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.duplicates);
+    let text = screen(&mut tui);
+    for part in [" Duplicates ", "Duplicates of blue items", "s read again"] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("Character"), "{text}");
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Up);
     press(&mut tui, KeyCode::Up);
     press(&mut tui, KeyCode::Up);
 

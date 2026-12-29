@@ -58,7 +58,7 @@ struct Areas {
     /// The line of the proposal each row is drawn on.
     rows: Vec<u16>,
     /// The two entries of the start screen.
-    start: [Rect; 3],
+    start: [Rect; 4],
     /// The bottom line, with the columns of its buttons.
     keys: u16,
     buttons: Vec<(u16, u16, Button)>,
@@ -304,8 +304,8 @@ impl Tui {
             match key.code {
                 KeyCode::Char('q') => self.quit = true,
                 KeyCode::Up | KeyCode::Left | KeyCode::BackTab => self.entry = self.entry.saturating_sub(1),
-                KeyCode::Down | KeyCode::Right => self.entry = (self.entry + 1).min(2),
-                KeyCode::Tab => self.entry = (self.entry + 1) % 3,
+                KeyCode::Down | KeyCode::Right => self.entry = (self.entry + 1).min(3),
+                KeyCode::Tab => self.entry = (self.entry + 1) % 4,
                 KeyCode::Enter | KeyCode::Char(' ') => self.open(),
                 _ => {}
             }
@@ -351,6 +351,7 @@ impl Tui {
     fn open(&mut self) {
         match self.entry {
             2 => self.session.open_shrines(),
+            3 => self.session.open_duplicates(),
             entry => self.session.open(entry == 1),
         }
         self.pane = Pane::Form;
@@ -551,7 +552,7 @@ impl Tui {
 
     /// The start screen: what gdr does, as two large entries.
     fn draw_start(&mut self, frame: &mut Frame) {
-        const ENTRIES: [(&str, &str, &str); 3] = [
+        const ENTRIES: [(&str, &str, &str); 4] = [
             (
                 "GEAR SEARCH",
                 "Propose the best equipment for a character",
@@ -567,6 +568,11 @@ impl Tui {
                 "List the devotion shrines a character has restored",
                 "and the open ones, in the order of the story.",
             ),
+            (
+                "DUPLICATES",
+                "List the blue items you own more than once,",
+                "with where each copy lies.",
+            ),
         ];
         let area = frame.area();
         let width = area.width.min(70);
@@ -576,9 +582,10 @@ impl Tui {
             Constraint::Fill(1),
         ])
         .areas(area);
-        let [_, title, first, second, third, keys, _] = Layout::vertical([
+        let [_, title, first, second, third, fourth, keys, _] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(2),
+            Constraint::Length(6),
             Constraint::Length(6),
             Constraint::Length(6),
             Constraint::Length(6),
@@ -590,7 +597,7 @@ impl Tui {
             Paragraph::new("gdr: what do you want to do?").bold().centered(),
             title,
         );
-        self.areas.start = [first, second, third];
+        self.areas.start = [first, second, third, fourth];
         for (n, (name, what, more)) in ENTRIES.into_iter().enumerate() {
             let chosen = self.entry == n;
             let mut block = Block::bordered();
@@ -618,6 +625,8 @@ impl Tui {
                 Line::from(message.clone()).fg(Color::Red)
             } else if !self.matches.is_empty() {
                 Line::from(self.matches.join("  "))
+            } else if session.duplicates {
+                Line::from("The blue items that are there more than once, with every copy.")
             } else if session.shrines {
                 Line::from("The shrines of the chosen character; a missed one stands out.")
             } else if session.plan_changed() {
@@ -678,7 +687,9 @@ impl Tui {
         }
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
-        let block = Block::bordered().title(if self.session.shrines {
+        let block = Block::bordered().title(if self.session.duplicates {
+            " Duplicates "
+        } else if self.session.shrines {
             " Shrines "
         } else if self.session.wizard {
             " Build wizard "
@@ -803,7 +814,9 @@ impl Tui {
         }
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
-        let block = Block::bordered().title(if self.session.shrines {
+        let block = Block::bordered().title(if self.session.duplicates {
+            " Duplicates "
+        } else if self.session.shrines {
             " Shrines "
         } else if self.session.wizard {
             " Build plan "

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::copies;
 use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut, WIZARD_FIELDS};
 use crate::guide::{self, Guide, Line, LineKind};
 use crate::item::Slot;
@@ -64,6 +65,10 @@ pub struct Session {
     /// True while the list of shrines is shown: it takes the place of the
     /// wizard's plan, so `wizard` is true as well.
     pub shrines: bool,
+    /// True while the list shown in that place is the one of the
+    /// duplicates of blue items, so `shrines` is true as well; it needs
+    /// no character.
+    pub duplicates: bool,
     /// True when the wizard plans for a new character, not the chosen one.
     pub new_character: bool,
     /// The plan the wizard made last.
@@ -140,6 +145,7 @@ impl Session {
             start_screen: true,
             wizard: false,
             shrines: false,
+            duplicates: false,
             new_character: false,
             guide: None,
             shrine_list: None,
@@ -269,13 +275,16 @@ impl Session {
         self.saves_changed = false;
         self.searched_at = None;
         self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
-        if self.shrines && !self.start_screen {
+        if self.shrines && !self.duplicates && !self.start_screen {
             self.plan();
         }
     }
 
     /// The lines of the form, in the order both front ends show them.
     pub fn entries(&self) -> Vec<Entry> {
+        if self.duplicates {
+            return vec![Entry::GameDir, Entry::SaveDir];
+        }
         if self.shrines {
             return vec![Entry::Character, Entry::GameDir, Entry::SaveDir];
         }
@@ -298,6 +307,7 @@ impl Session {
     pub fn open(&mut self, wizard: bool) {
         self.wizard = wizard;
         self.shrines = false;
+        self.duplicates = false;
         self.start_screen = false;
     }
 
@@ -306,8 +316,45 @@ impl Session {
     pub fn open_shrines(&mut self) {
         self.wizard = true;
         self.shrines = true;
+        self.duplicates = false;
         self.start_screen = false;
         self.plan();
+    }
+
+    /// Leaves the start screen for the list of the blue items that are
+    /// there more than once, which is made at once.
+    pub fn open_duplicates(&mut self) {
+        self.wizard = true;
+        self.shrines = true;
+        self.duplicates = true;
+        self.start_screen = false;
+        self.plan();
+    }
+
+    /// The list of duplicates, as the lines of a plan: the name of an
+    /// item stands out above its copies.
+    fn list_duplicates(&mut self, paths: &GamePaths) {
+        self.shrine_list = None;
+        match copies::run(paths) {
+            Ok(text) => {
+                let lines = text
+                    .lines()
+                    .enumerate()
+                    .map(|(n, line)| Line {
+                        kind: match line {
+                            _ if n == 0 => LineKind::Title,
+                            row if row.starts_with("     ") => LineKind::Note,
+                            row if row.starts_with(' ') => LineKind::Step,
+                            row if row.ends_with(" copies") => LineKind::Turn,
+                            _ => LineKind::Note,
+                        },
+                        text: line.to_string(),
+                    })
+                    .collect();
+                self.shrine_list = Some(Guide { lines });
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
     }
 
     /// The list of shrines of the chosen character, as the lines of a plan:
@@ -443,6 +490,10 @@ impl Session {
             self.message = Some("no game to read the skills from".to_string());
             return;
         };
+        if self.duplicates {
+            self.list_duplicates(&paths);
+            return;
+        }
         if self.shrines {
             self.list_shrines(&paths);
             return;

@@ -112,7 +112,7 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
 
 /// The start screen: what gdr does, as two large buttons.
 fn start(session: &mut Session, ui: &mut egui::Ui) {
-    const ENTRIES: [(&str, &str, usize); 3] = [
+    const ENTRIES: [(&str, &str, usize); 4] = [
         (
             "Gear search",
             "Propose the best equipment for a character from everything it owns.",
@@ -128,9 +128,14 @@ fn start(session: &mut Session, ui: &mut egui::Ui) {
             "List the devotion shrines a character has restored and the open ones.",
             2,
         ),
+        (
+            "Duplicates",
+            "List the blue items you own more than once, with where each copy lies.",
+            3,
+        ),
     ];
     ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() - 560.0).max(0.0) / 2.0);
+        ui.add_space((ui.available_height() - 720.0).max(0.0) / 2.0);
         ui.heading("What do you want to do?");
         ui.add_space(24.0);
         for (name, what, entry) in ENTRIES {
@@ -139,6 +144,7 @@ fn start(session: &mut Session, ui: &mut egui::Ui) {
             if ui.add(button).clicked() {
                 match entry {
                     2 => session.open_shrines(),
+                    3 => session.open_duplicates(),
                     entry => session.open(entry == 1),
                 }
             }
@@ -154,12 +160,16 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         if ui
             .button("Start screen")
-            .on_hover_text("back to the choice between gear search, build wizard and shrines (Esc)")
+            .on_hover_text(
+                "back to the choice between gear search, build wizard, shrines and duplicates (Esc)",
+            )
             .clicked()
         {
             session.start_screen = true;
         }
-        ui.strong(if session.shrines {
+        ui.strong(if session.duplicates {
+            "Duplicates"
+        } else if session.shrines {
             "Shrines"
         } else if session.wizard {
             "Build wizard"
@@ -333,7 +343,11 @@ fn status(session: &Session, ui: &mut egui::Ui) {
     if session.wizard {
         if session.shrines {
             if session.shown().is_some() {
-                ui.label("The shrines of the chosen character; a missed one stands out.");
+                ui.label(if session.duplicates {
+                    "The blue items that are there more than once, with every copy."
+                } else {
+                    "The shrines of the chosen character; a missed one stands out."
+                });
             }
         } else if session.plan_changed() {
             ui.label("The answers changed since this plan. Plan again to take them in.");

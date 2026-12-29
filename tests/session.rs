@@ -474,6 +474,27 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
 }
 
 #[test]
+fn the_duplicates_are_listed_at_once_and_ask_for_no_character() {
+    let (folders, env) = machine("session-duplicates");
+    let mut session = Session::start(env, folders);
+    session.open_duplicates();
+    assert!(session.duplicates && !session.start_screen);
+    assert_eq!(session.entries(), vec![Entry::GameDir, Entry::SaveDir]);
+    let text: Vec<String> = session
+        .shown()
+        .into_iter()
+        .flat_map(|guide| &guide.lines)
+        .map(|line| line.text.clone())
+        .collect();
+    assert!(text[0].starts_with("Duplicates of blue items: "), "{text:?}");
+    // The other entries of the start screen show their own again.
+    session.open_shrines();
+    assert!(session.shrines && !session.duplicates);
+    session.open(false);
+    assert!(!session.shrines && !session.duplicates);
+}
+
+#[test]
 fn the_shrines_of_the_chosen_character_are_listed_at_once() {
     let (folders, env) = machine("session-shrines");
     let mut session = Session::start(env, folders);

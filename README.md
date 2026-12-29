@@ -223,8 +223,8 @@ the penalty of the difficulty.
 ### The front ends
 
 The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
-gdr does as three large entries: the gear search, the [build wizard](#the-build-wizard) and the
-[shrines](#the-shrines). An
+gdr does as four large entries: the gear search, the [build wizard](#the-build-wizard), the
+[shrines](#the-shrines) and the [duplicates](#the-duplicates). An
 entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
 
 In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
@@ -416,7 +416,8 @@ Nothing is written into a savegame.
 
 `gdr --duplicates` lists the blue (Epic) items that are there more than once, with where each
 copy lies. It looks everywhere: in the shared stash, and at what every character wears, carries
-and keeps in its personal stash. Softcore and hardcore are listed apart.
+and keeps in its personal stash. Softcore and hardcore are listed apart. In the window and the
+terminal front end it is the fourth entry of the start screen; it needs no character.
 
 ```
 Dreadmaker Footpads: 3 copies

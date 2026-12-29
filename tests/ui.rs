@@ -168,6 +168,8 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     harness.get_by_label("Gear search");
     harness.get_by_label("Propose the best equipment for a character from everything it owns.");
     harness.get_by_label("Plan skills and devotion for a character or a new one from a few questions.");
+    harness.get_by_label("Duplicates");
+    harness.get_by_label("List the blue items you own more than once, with where each copy lies.");
     assert_eq!(harness.query_all_by_label("Character").count(), 0);
     click(&mut harness, "Build wizard", 0);
     assert!(harness.state().wizard && !harness.state().start_screen);
