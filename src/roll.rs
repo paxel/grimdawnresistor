@@ -4,7 +4,8 @@
 //! its base record, as every blue item is, and for its bonus to all pets.
 //!
 //! The order of the draws and the way a value is drawn are facts about
-//! the game that players have measured against tooltips; see the README.
+//! the game that players have measured against tooltips; they are
+//! described in the project GrimDawnItemStats of marius00 on GitHub.
 
 use crate::arz::Record;
 
