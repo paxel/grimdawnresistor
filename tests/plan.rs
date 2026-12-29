@@ -731,3 +731,31 @@ fn a_skill_with_its_modifier_takes_the_job_from_the_skill_that_came_first() {
     let small = build.target(&Allocation::empty(&masteries), 30);
     assert_eq!(small.skills[0], vec![1, 1, 0, 0]);
 }
+
+#[test]
+fn two_one_handed_weapons_keep_a_point_in_the_skill_that_lets_hold_them() {
+    // Worth nothing to the answers: by its stats alone it would get no point.
+    let mut grip = skill("Twin Grip", SkillKind::Passive, 2, 10, "characterManaRegen", 0.1);
+    grip.dual_only = true;
+    grip.lets_dual = true;
+    let mut held = rogue();
+    held.skills.push(grip);
+    let at = held.skills.len() - 1;
+    let masteries = vec![&held];
+    let plan = |weapons: &str| {
+        let questions = Questions {
+            weapons: weapons.to_string(),
+            ..Questions::default()
+        };
+        let answers = questions.answers().unwrap();
+        let build = Build::new(masteries.clone(), &Weighting::of(&answers), &answers);
+        let target = build.target(&Allocation::empty(&masteries), 60);
+        let place = Place {
+            mastery: 0,
+            skill: Some(at),
+        };
+        (target.skills[0][at], build.holds(place))
+    };
+    assert_eq!(plan("dual"), (1, true));
+    assert_eq!(plan("two-hand"), (0, false));
+}

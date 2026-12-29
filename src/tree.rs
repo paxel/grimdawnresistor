@@ -108,6 +108,11 @@ pub struct SkillNode {
     pub weapons: Vec<&'static str>,
     /// Works only with two one-handed weapons.
     pub dual_only: bool,
+    /// Lets the character hold two one-handed melee weapons: the passive
+    /// skill of a mastery that works only with them.
+    pub lets_dual: bool,
+    /// The same for two one-handed ranged weapons.
+    pub lets_dual_ranged: bool,
     /// Only one skill of this kind can be on at a time.
     pub exclusive: bool,
     /// The attacks a form gives for no point; they have the form's level.
@@ -534,6 +539,7 @@ impl GameData {
         let weapon = own("weaponDamagePct");
         let radius = at(&own("skillTargetRadius"), max_level as usize)
             .max(at(&own("projectileExplosionRadius"), max_level as usize));
+        let passive = record.text("Class") == Some("Skill_Passive");
         Ok(SkillNode {
             record: crate::arz::normalize(name),
             name: shown,
@@ -551,6 +557,11 @@ impl GameData {
                 .filter(|flag| record.number(flag) > 0.0)
                 .collect(),
             dual_only: record.number("dualWieldOnly") > 0.0,
+            lets_dual: passive && record.number("dualWieldOnly") > 0.0,
+            lets_dual_ranged: passive
+                && ["dualRangedOnly", "dualRangedOrAllRangedOnly"]
+                    .iter()
+                    .any(|field| record.number(field) > 0.0),
             exclusive: own("exclusiveSkill").first().is_some_and(|flag| *flag > 0.0),
             gives: Vec::new(),
             low_health: !own("lifeMonitorPercent").is_empty(),

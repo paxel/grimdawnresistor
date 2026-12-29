@@ -376,6 +376,13 @@ impl<'a> Build<'a> {
         &self.keep
     }
 
+    /// True for the skill that lets the build hold its two weapons.
+    pub fn holds(&self, place: Place) -> bool {
+        place
+            .skill
+            .is_some_and(|skill| self.weights.holds(&self.masteries[place.mastery].skills[skill]))
+    }
+
     /// `start` with the kept skills filled, as far as `points` more points
     /// go, the first one named in the tree first.
     fn floor(&self, start: &Allocation, points: u32) -> Allocation {
@@ -398,6 +405,26 @@ impl<'a> Build<'a> {
             }
             if self.allowed(&next) {
                 now = next;
+            }
+        }
+        // Two one-handed weapons need the skill that lets the character
+        // hold them: one point in it, in the one lowest in its mastery.
+        let mut holds: Vec<(u32, usize, usize)> = Vec::new();
+        for (m, mastery) in self.masteries.iter().enumerate() {
+            for (s, node) in mastery.skills.iter().enumerate() {
+                if self.weights.holds(node) {
+                    holds.push((node.mastery_level(), m, s));
+                }
+            }
+        }
+        holds.sort();
+        if !holds.iter().any(|(_, m, s)| now.skills[*m][*s] > 0) {
+            for (_, m, s) in holds {
+                let next = self.with(&now, m, s, 1);
+                if next.spent() <= budget && self.allowed(&next) {
+                    now = next;
+                    break;
+                }
             }
         }
         now

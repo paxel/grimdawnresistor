@@ -421,6 +421,9 @@ fn skill_reasons(
         let parts = build.parts(spend.place, end).unwrap_or_default();
         let kept = build.kept().contains(&spend.place);
         lines.push(note(match parts.most() {
+            _ if build.holds(spend.place) => format!(
+                "    why {name}: it lets the character hold two one-handed weapons, which the build asks for."
+            ),
             _ if kept => format!(
                 "    why {name}: you named it under \"Skills to keep\". {} it is worth {worth:.1} ({}), {:.1} a point.",
                 count(end, "At", "point", "points"),

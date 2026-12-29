@@ -616,6 +616,16 @@ impl Weighting {
         }
     }
 
+    /// True for the skill that lets the build hold its two one-handed
+    /// weapons; never for a build with other weapons.
+    pub fn holds(&self, node: &SkillNode) -> bool {
+        self.answers.weapons == WeaponSetup::Dual
+            && match self.answers.source {
+                Source::Ranged => node.lets_dual_ranged,
+                _ => node.lets_dual,
+            }
+    }
+
     /// False when the build cannot use the skill with the weapons it holds.
     pub fn usable(&self, node: &SkillNode) -> bool {
         let dual = self.answers.weapons == WeaponSetup::Dual;
