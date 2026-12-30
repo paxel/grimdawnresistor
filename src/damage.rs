@@ -289,8 +289,7 @@ impl Profile {
         }
         if types.is_empty() {
             return Err(Error::Input(
-                "no damage type given; name the build's damage types with --damage or in the profile"
-                    .to_string(),
+                "no damage type given; name the main damage type of the build".to_string(),
             ));
         }
         if types.contains(&DamageType::Pets) && types.len() > 1 {

@@ -73,6 +73,13 @@ pub const BUILD_WEAPONS: Choices = &[
     ("dual", "dual wield"),
     ("offhand", "caster off-hand"),
 ];
+pub const SECOND_WEAPONS: Choices = &[
+    ("", "none"),
+    ("two-hand", "two-handed"),
+    ("shield", "one-handed and shield"),
+    ("dual", "dual wield"),
+    ("offhand", "caster off-hand"),
+];
 pub const DAMAGE: Choices = &[
     ("physical", "physical"),
     ("pierce", "pierce"),
@@ -158,6 +165,10 @@ pub struct Questions {
     pub second_source: String,
     /// `two-hand`, `shield`, `dual` or `offhand`.
     pub weapons: String,
+    /// The weapons of the second set, the same; empty when the build
+    /// has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub second_weapons: String,
     /// A damage type the gear search knows, without the pets.
     pub damage: String,
     /// The same, or empty for none.
@@ -193,6 +204,7 @@ impl Default for Questions {
             source: "melee".to_string(),
             second_source: String::new(),
             weapons: "two-hand".to_string(),
+            second_weapons: String::new(),
             damage: "physical".to_string(),
             second_damage: String::new(),
             survive: "armor".to_string(),
@@ -216,6 +228,8 @@ pub struct Answers {
     pub source: Source,
     pub second_source: Option<Source>,
     pub weapons: WeaponSetup,
+    /// The weapons of the second set, when the build has one.
+    pub second_weapons: Option<WeaponSetup>,
     pub damage: DamageType,
     pub second_damage: Option<DamageType>,
     pub survive: Survive,
@@ -343,6 +357,10 @@ impl Questions {
             source: first,
             second_source,
             weapons: WeaponSetup::parse(known("weapons", &self.weapons, BUILD_WEAPONS)?)?,
+            second_weapons: match known("second weapons", &self.second_weapons, SECOND_WEAPONS)? {
+                "" => None,
+                name => Some(WeaponSetup::parse(name)?),
+            },
             damage: main,
             second_damage,
             survive: alive,

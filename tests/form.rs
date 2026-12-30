@@ -1,3 +1,4 @@
+use grimdawnresistor::damage::DamageType;
 use grimdawnresistor::form::{FIELDS, FieldId, Form, Kind, QUEST_FIELDS, SHOP_FIELDS, WIZARD_FIELDS};
 use grimdawnresistor::optimize::{Mode, WeaponSetup};
 use grimdawnresistor::pool::Mules;
@@ -9,17 +10,16 @@ fn field(id: FieldId) -> &'static grimdawnresistor::form::Field {
 #[test]
 fn the_default_form_asks_for_what_the_command_line_does_by_default() {
     let mut form = Form::default();
-    // The damage types have no default: the build must name them.
-    let error = form.options("Hero").unwrap_err().to_string();
-    assert!(error.contains("no damage type given"), "{error}");
-    form.damage = "fire".to_string();
     let options = form.options("Hero").unwrap();
     assert_eq!(options.character, "Hero");
     assert_eq!(options.mode, Mode::Damage);
     assert_eq!(options.resist.overcap, 0.0);
     assert_eq!(options.resist.sacrifice, Some(5.0));
     assert_eq!(options.resist.target, None);
-    assert_eq!(options.weapons, None);
+    // The description of the build says what the damage is and what the
+    // hands hold.
+    assert_eq!(options.damage.types, [DamageType::Physical]);
+    assert_eq!(options.weapons, Some(WeaponSetup::TwoHand));
     assert_eq!(options.second_set, None);
     assert_eq!(options.mules, Mules::None);
     assert!(options.locked.is_empty());
@@ -27,25 +27,39 @@ fn the_default_form_asks_for_what_the_command_line_does_by_default() {
     assert_eq!(options.time_limit.as_secs(), 30);
     assert_eq!(options.threads, grimdawnresistor::report::default_threads());
     assert!(options.threads >= 1);
+
+    // A second set the description names is proposed too, by the mode of
+    // the run; pets are rated alone.
+    form.mode = "tank".to_string();
+    form.build.damage = "fire".to_string();
+    form.build.second_damage = "burn".to_string();
+    form.build.weapons = "dual".to_string();
+    form.build.second_weapons = "shield".to_string();
+    let options = form.options("Hero").unwrap();
+    assert_eq!(options.damage.types, [DamageType::Fire, DamageType::Burn]);
+    assert_eq!(options.weapons, Some(WeaponSetup::Dual));
+    assert_eq!(options.second_set, Some(Mode::Tank));
+    assert_eq!(options.second_weapons, Some(WeaponSetup::Shield));
+    form.build.source = "pets".to_string();
+    assert_eq!(form.options("Hero").unwrap().damage.types, [DamageType::Pets]);
+    // An answer that is none is said.
+    form.build.second_weapons = "three".to_string();
+    let error = form.options("Hero").unwrap_err().to_string();
+    assert!(
+        error.starts_with("second weapons: unknown answer three"),
+        "{error}"
+    );
 }
 
 #[test]
 fn every_value_a_choice_offers_is_one_the_search_takes() {
-    for field in &FIELDS {
+    for field in FIELDS.iter().chain(&WIZARD_FIELDS) {
         let Kind::Choice(values) = field.kind else {
             continue;
         };
         for (value, label) in values {
-            let mut form = Form {
-                damage: "fire".to_string(),
-                // The setup of the second set needs its mode.
-                second_set: "tank".to_string(),
-                ..Form::default()
-            };
+            let mut form = Form::default();
             *form.text_mut(field.id).expect("a text") = (*value).to_string();
-            if field.id == FieldId::SecondSet && value.is_empty() {
-                form.second_weapons.clear();
-            }
             assert!(
                 form.options("Hero").is_ok(),
                 "{}: {value:?} is refused: {:?}",
@@ -60,18 +74,22 @@ fn every_value_a_choice_offers_is_one_the_search_takes() {
 #[test]
 fn stepping_goes_round_the_values_of_a_choice_and_switches_a_flag() {
     let mut form = Form::default();
-    let weapons = field(FieldId::Weapons);
-    assert_eq!(form.shown(weapons), "as held");
-    form.step(weapons, true);
-    assert_eq!(form.weapons, "shield");
-    form.step(weapons, false);
-    form.step(weapons, false);
-    assert_eq!(form.weapons, "dual");
-    form.step(weapons, true);
-    assert_eq!(form.weapons, "");
-    form.damage = "fire".to_string();
-    form.weapons = "dual".to_string();
-    assert_eq!(form.options("Hero").unwrap().weapons, Some(WeaponSetup::Dual));
+    let mode = field(FieldId::Mode);
+    assert_eq!(form.shown(mode), "damage");
+    form.step(mode, true);
+    assert_eq!(form.mode, "skills");
+    form.step(mode, false);
+    form.step(mode, false);
+    assert_eq!(form.mode, "tank");
+    form.step(mode, true);
+    assert_eq!(form.mode, "damage");
+    let second = WIZARD_FIELDS
+        .iter()
+        .find(|field| field.id == FieldId::BuildSecondWeapons)
+        .expect("the field");
+    assert_eq!(form.shown(second), "none");
+    form.step(second, false);
+    assert_eq!(form.build.second_weapons, "offhand");
 
     let respec = field(FieldId::Respec);
     assert_eq!(form.shown(respec), "no");
@@ -80,8 +98,8 @@ fn stepping_goes_round_the_values_of_a_choice_and_switches_a_flag() {
     assert!(form.flag(FieldId::Respec));
     assert_eq!(form.shown(respec), "yes");
     // A text field does not step.
-    form.step(field(FieldId::Damage), true);
-    assert_eq!(form.damage, "fire");
+    form.step(field(FieldId::Target), true);
+    assert_eq!(form.target, "");
 }
 
 #[test]
@@ -159,10 +177,7 @@ fn every_kind_the_item_database_offers_is_one_its_items_have() {
 #[test]
 fn what_makes_no_sense_is_said_in_words() {
     let form = |change: fn(&mut Form)| {
-        let mut form = Form {
-            damage: "fire".to_string(),
-            ..Form::default()
-        };
+        let mut form = Form::default();
         change(&mut form);
         form.options("Hero").unwrap_err().to_string()
     };
@@ -187,10 +202,6 @@ fn what_makes_no_sense_is_said_in_words() {
         "--threads needs at least 1"
     );
     assert_eq!(
-        form(|f| f.second_weapons = "shield".to_string()),
-        "--second-weapons needs --second-set with the mode for the second weapon set"
-    );
-    assert_eq!(
         form(|f| {
             f.mules = "Bank".to_string();
             f.mules_all = true;
@@ -203,35 +214,27 @@ fn what_makes_no_sense_is_said_in_words() {
 fn a_pick_field_keeps_the_ticked_names_as_a_list_the_options_understand() {
     use grimdawnresistor::form::List;
     let mut form = Form::default();
-    form.toggle(FieldId::Damage, "fire");
-    form.toggle(FieldId::Damage, "burn");
-    assert_eq!(form.damage, "fire,burn");
-    assert_eq!(form.picked(FieldId::Damage), ["fire", "burn"]);
-    assert_eq!(form.shown(field(FieldId::Damage)), "fire, burn");
-    // Ticking a name again takes it off, however it was written.
-    form.damage = "Fire , burn".to_string();
-    form.toggle(FieldId::Damage, "fire");
-    assert_eq!(form.damage, "burn");
     form.toggle(FieldId::Lock, "ring1");
+    form.toggle(FieldId::Lock, "relic");
+    assert_eq!(form.lock, "ring1,relic");
+    assert_eq!(form.picked(FieldId::Lock), ["ring1", "relic"]);
+    assert_eq!(form.shown(field(FieldId::Lock)), "ring1, relic");
+    // Ticking a name again takes it off, however it was written.
+    form.lock = "Ring1 , relic".to_string();
+    form.toggle(FieldId::Lock, "ring1");
+    assert_eq!(form.lock, "relic");
     form.toggle(FieldId::Resistances, "stun");
     form.toggle(FieldId::Mules, "Bank One");
     form.toggle(FieldId::Mules, "Bank2");
     assert_eq!(form.mules, "Bank One,Bank2");
     // Every name a menu offers is one the options take.
     for (id, list) in [
-        (FieldId::Damage, List::DamageTypes),
         (FieldId::Resistances, List::Resistances),
         (FieldId::Lock, List::Slots),
     ] {
         assert_eq!(field(id).kind, Kind::Pick(list));
         for name in list.names() {
-            let mut one = Form {
-                damage: "fire".to_string(),
-                ..Form::default()
-            };
-            if id == FieldId::Damage {
-                one.damage.clear();
-            }
+            let mut one = Form::default();
             one.toggle(id, &name);
             one.options("Hero")
                 .unwrap_or_else(|e| panic!("{id:?} {name}: {e}"));

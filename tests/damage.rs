@@ -87,7 +87,13 @@ fn elemental_is_short_for_fire_cold_and_lightning() {
         goal.types,
         vec![DamageType::Fire, DamageType::Cold, DamageType::Lightning]
     );
-    assert!(profile(&[]).goal().unwrap_err().to_string().contains("--damage"));
+    assert!(
+        profile(&[])
+            .goal()
+            .unwrap_err()
+            .to_string()
+            .contains("no damage type given")
+    );
     assert!(profile(&["holy"]).goal().is_err());
     assert_eq!(parse_types("fire, Burn").unwrap(), vec!["fire", "Burn"]);
     assert!(parse_types("fire,holy").is_err());

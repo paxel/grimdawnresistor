@@ -109,7 +109,7 @@ fn tick(tui: &mut Tui, label: &str, name: &str) {
 
 /// Fills in what the fixture needs and searches.
 fn search(tui: &mut Tui) {
-    tick(tui, "Damage types", "fire");
+    tui.session.form.build.damage = "fire".to_string();
     tick(tui, "Counted resistances", "fire");
     press(tui, KeyCode::Char('s'));
     finish(tui);
@@ -122,7 +122,6 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
     for label in [
         "Character",
         "Mode",
-        "Damage types",
         "Resistance goal",
         "Difficulty",
         "Target",
@@ -130,9 +129,6 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
         "Sacrifice",
         "Base resistances",
         "Counted resistances",
-        "Weapons",
-        "Second set",
-        "Second weapons",
         "Mules",
         "All mules",
         "Locked slots",
@@ -152,7 +148,6 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
     assert!(chosen_line(&mut tui).starts_with("Character            Hero"));
 
     search(&mut tui);
-    assert_eq!(tui.session.form.damage, "fire");
     let text = screen(&mut tui);
     assert!(
         text.contains("Hero, level 30: resistances first, damage second"),
@@ -256,9 +251,11 @@ fn rows_of_the_proposal_are_locked_and_ruled_out_with_a_key() {
 #[test]
 fn a_message_and_the_changed_saves_show_in_the_status_lines() {
     let mut tui = tui("tui-status");
+    tui.session.form.overcap = "-1".to_string();
     press(&mut tui, KeyCode::Char('s'));
     let text = screen(&mut tui);
-    assert!(text.contains("no damage type given"), "{text}");
+    assert!(text.contains("--overcap cannot be negative"), "{text}");
+    tui.session.form.overcap = "0".to_string();
     search(&mut tui);
     tui.session.saves_changed = true;
     let text = screen(&mut tui);
@@ -271,11 +268,11 @@ fn a_message_and_the_changed_saves_show_in_the_status_lines() {
 #[test]
 fn known_names_are_ticked_in_a_menu() {
     let mut tui = tui("tui-menu");
-    go_to(&mut tui, "Damage types");
+    go_to(&mut tui, "Counted resistances");
     press(&mut tui, KeyCode::Enter);
     let text = screen(&mut tui);
-    assert!(text.contains("[ ] elemental"), "{text}");
-    assert!(text.contains("[ ] vitality-decay"), "{text}");
+    assert!(text.contains("[ ] fire"), "{text}");
+    assert!(text.contains("[ ] stun"), "{text}");
     // Letters do nothing in a menu, and q closes it instead of quitting.
     press(&mut tui, KeyCode::Char('s'));
     assert!(tui.session.searching().is_none());
@@ -283,25 +280,25 @@ fn known_names_are_ticked_in_a_menu() {
     press(&mut tui, KeyCode::Char(' '));
     press(&mut tui, KeyCode::Down);
     press(&mut tui, KeyCode::Enter);
-    assert_eq!(tui.session.form.damage, "physical,pierce");
+    assert_eq!(tui.session.form.resistances, "cold,lightning");
     let text = screen(&mut tui);
-    assert!(text.contains("[x] physical"), "{text}");
-    assert!(text.contains("[x] pierce"), "{text}");
+    assert!(text.contains("[x] cold"), "{text}");
+    assert!(text.contains("[x] lightning"), "{text}");
     // Ticking again takes the name off.
     press(&mut tui, KeyCode::Enter);
-    assert_eq!(tui.session.form.damage, "physical");
+    assert_eq!(tui.session.form.resistances, "cold");
     press(&mut tui, KeyCode::Char('q'));
     assert!(tui.menu.is_none());
     assert!(!tui.quit);
-    assert!(chosen_line(&mut tui).starts_with("Damage types         physical"));
+    assert!(chosen_line(&mut tui).starts_with("Counted resistances  cold"));
 
-    // The mules are the other characters; slots and resistances have menus too.
+    // The mules are the other characters; the slots have a menu too.
     tick(&mut tui, "Mules", "Second Hero");
     assert_eq!(tui.session.form.mules, "Second Hero");
     tick(&mut tui, "Locked slots", "ring1");
     assert_eq!(tui.session.form.lock, "ring1");
     tick(&mut tui, "Counted resistances", "stun");
-    assert_eq!(tui.session.form.resistances, "stun");
+    assert_eq!(tui.session.form.resistances, "cold,stun");
 }
 
 #[test]
@@ -393,16 +390,17 @@ fn the_mouse_fills_in_the_form_and_searches() {
 
     // A menu opens on the second click; clicks tick its names and a click
     // beside it closes it.
-    click(&mut tui, "Damage types", 0);
-    click(&mut tui, "Damage types", 0);
+    tui.session.form.build.damage = "fire".to_string();
+    click(&mut tui, "Locked slots", 0);
+    click(&mut tui, "Locked slots", 0);
     assert!(tui.menu.is_some());
-    click(&mut tui, "[ ] fire", 1);
-    click(&mut tui, "[ ] burn", 5);
-    assert_eq!(tui.session.form.damage, "fire,burn");
-    click(&mut tui, "[x] burn", 0);
-    assert_eq!(tui.session.form.damage, "fire");
+    click(&mut tui, "[ ] relic", 1);
+    click(&mut tui, "[ ] medal", 5);
+    assert_eq!(tui.session.form.lock, "relic,medal");
+    click(&mut tui, "[x] medal", 0);
+    assert_eq!(tui.session.form.lock, "relic");
     // The wheel moves through the names.
-    let over_menu = find(&mut tui, "[x] fire");
+    let over_menu = find(&mut tui, "[x] relic");
     mouse(&mut tui, MouseEventKind::ScrollDown, over_menu);
     assert_eq!(tui.menu, Some(tui.menu.unwrap()));
     let before = tui.menu.unwrap();
@@ -420,7 +418,7 @@ fn the_mouse_fills_in_the_form_and_searches() {
     // The wheel over the form moves the chosen line.
     let over_form = find(&mut tui, "Counted resistances");
     mouse(&mut tui, MouseEventKind::ScrollDown, over_form);
-    assert!(chosen_line(&mut tui).starts_with("Weapons"));
+    assert!(chosen_line(&mut tui).starts_with("Mules"));
 
     // The bottom line: search, the other half, quit.
     click(&mut tui, "s search", 3);

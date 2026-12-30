@@ -11,7 +11,7 @@ use grimdawnresistor::ui;
 fn window(name: &str) -> Harness<'static, Session> {
     let (folders, env) = machine(name);
     let mut session = Session::start(env, folders);
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.form.resistances = "fire".to_string();
     // The start screen has a test of its own.
     session.open(false);
@@ -58,7 +58,6 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
     for label in [
         "Character",
         "Mode",
-        "Damage types",
         "Resistance goal",
         "Difficulty",
         "Target",
@@ -66,9 +65,6 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
         "Sacrifice",
         "Base resistances",
         "Counted resistances",
-        "Weapons",
-        "Second set",
-        "Second weapons",
         "Mules",
         "All mules",
         "Locked slots",
@@ -147,19 +143,19 @@ fn a_message_and_changed_saves_are_shown() {
 #[test]
 fn known_names_are_ticked_in_a_menu() {
     let mut harness = window("ui-menu");
-    harness.state_mut().form.damage = String::new();
+    harness.state_mut().form.resistances = String::new();
     harness.run_steps(2);
     // The button of a pick field is named after the field.
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Damage types")
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Counted resistances")
         .click();
     harness.run_steps(3);
-    click(&mut harness, "burn", 0);
+    click(&mut harness, "stun", 0);
     click(&mut harness, "cold", 0);
-    assert_eq!(harness.state().form.damage, "burn,cold");
+    assert_eq!(harness.state().form.resistances, "stun,cold");
     // The menu is still open: ticking again takes the name off.
-    click(&mut harness, "burn", 0);
-    assert_eq!(harness.state().form.damage, "cold");
+    click(&mut harness, "stun", 0);
+    assert_eq!(harness.state().form.resistances, "cold");
 }
 
 #[test]
@@ -226,8 +222,6 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     assert!(harness.state().start_screen);
     click(&mut harness, "Gear search", 0);
     assert!(harness.get_all_by_label("Resistance goal").count() > 0);
-    assert_eq!(harness.state().form.damage, "physical");
-    assert_eq!(harness.state().form.weapons, "two-hand");
 }
 
 #[test]

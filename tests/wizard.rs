@@ -5,7 +5,7 @@ use grimdawnresistor::wizard::{Focus, Questions, Source, Survive};
 
 #[test]
 fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
-    assert_eq!(WIZARD_FIELDS.len(), 13);
+    assert_eq!(WIZARD_FIELDS.len(), 14);
     let answers = Questions::default().answers().unwrap();
     assert!(answers.masteries.is_empty());
     assert_eq!(answers.source, Source::Melee);
@@ -47,6 +47,7 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         source: "Pets".to_string(),
         second_source: "pets".to_string(),
         weapons: "offhand".to_string(),
+        second_weapons: "Two Hand".to_string(),
         damage: "vitality decay".to_string(),
         second_damage: "chaos".to_string(),
         survive: "leech".to_string(),
@@ -66,6 +67,7 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
     assert_eq!(answers.source, Source::Pets);
     assert_eq!(answers.second_source, None);
     assert_eq!(answers.weapons, WeaponSetup::OffHand);
+    assert_eq!(answers.second_weapons, Some(WeaponSetup::TwoHand));
     assert_eq!(answers.damage, DamageType::VitalityDecay);
     assert_eq!(answers.second_damage, Some(DamageType::Chaos));
     assert_eq!(answers.survive, Survive::Leech);
@@ -120,38 +122,32 @@ fn a_wrong_answer_names_the_question_and_what_is_known() {
 }
 
 #[test]
-fn the_answers_are_kept_with_the_form_and_set_the_gear_search() {
+fn the_answers_are_kept_with_the_form_and_tell_the_gear_search_the_build() {
     let mut form = Form::default();
     form.build.damage = "fire".to_string();
     form.build.second_damage = "burn".to_string();
     form.build.weapons = "dual".to_string();
-    form.take_build().unwrap();
-    assert_eq!(form.damage, "fire,burn");
-    assert_eq!(form.weapons, "dual");
     let options = form.options("Hero").unwrap();
     assert_eq!(options.weapons, Some(WeaponSetup::Dual));
     // Pets as the main source: the gear is rated by what it gives them.
     form.build.source = "pets".to_string();
-    form.take_build().unwrap();
-    assert_eq!(form.damage, "pets");
+    assert_eq!(form.options("Hero").unwrap().damage.types, [DamageType::Pets]);
     // The form is what the front ends store for a character.
     let stored = toml::to_string(&form).unwrap();
     let read: Form = toml::from_str(&stored).unwrap();
     assert_eq!(read, form);
     assert_eq!(read.build.source, "pets");
     // A form stored before the wizard was there has the default answers.
-    let old: Form = toml::from_str("damage = \"fire\"").unwrap();
+    let old: Form = toml::from_str("mode = \"tank\"").unwrap();
     assert_eq!(old.build, Questions::default());
-    // A wrong answer changes nothing.
+    // A wrong answer is said.
     form.build.focus = "everything".to_string();
-    assert!(form.take_build().is_err());
-    assert_eq!(form.damage, "pets");
+    assert!(form.options("Hero").is_err());
 }
 
 #[test]
 fn a_form_with_a_plan_tells_the_gear_search_the_plan_for_the_attributes() {
     let mut form = Form::default();
-    form.take_build().unwrap();
     assert_eq!(form.options("hero").unwrap().plan, None);
     form.build.planned = true;
     let shares = form.options("hero").unwrap().plan.unwrap();

@@ -21,8 +21,8 @@ cargo install --git https://github.com/paxel/grimdawnresistor
 ```sh
 gdr                              # open the window
 gdr --tui                        # open the terminal front end
-gdr Hero --damage fire,burn      # print the best set for Hero: resistances first, fire damage second
-gdr Hero --damage fire --mode skills   # resistances first, Hero's own skills second
+gdr Hero --main-damage fire --second-damage burn   # the best set for Hero: resistances first, fire damage second
+gdr Hero --main-damage fire --mode skills          # resistances first, Hero's own skills second
 ```
 
 Without a character `gdr` opens a front end; with one it prints its answer and ends. The
@@ -82,7 +82,6 @@ as part of it.
 | `--mode damage`          | Resistances first, then damage, then the levels of the character's skills    | yes                         |
 | `--mode skills`          | Resistances first, then the levels of the character's skills, then damage    |                             |
 | `--mode tank`            | Resistances first, then toughness, then damage; skills are not rated         |                             |
-| `--damage fire,burn`     | The damage types of the build; `elemental` is fire, cold and lightning       |                             |
 | `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                  |
 | `--resist-goal NAME`     | `capped`: as many resistances at the cap as possible; `balanced`: see below  | `capped`                    |
 | `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                        |
@@ -90,9 +89,6 @@ as part of it.
 | `--sacrifice PERCENT`    | The share of the damage worn now that may be given up for more resistance    | `5`                         |
 | `--target N`             | The value that is enough for every counted resistance, e.g. `70`             | the cap                     |
 | `--resistances LIST`     | The resistances that count, e.g. `fire,cold,stun`                            | the nine damage resistances |
-| `--weapons SETUP`        | `shield`, `offhand`, `two-hand` or `dual`                                    | what the character holds    |
-| `--second-set MODE`      | Also propose the hands of weapon set 2, by this mode                         | off                         |
-| `--second-weapons SETUP` | The weapon setup of the second set, as for `--weapons`                       | what the second set holds   |
 | `--mules LIST`           | Other characters whose worn items may be taken too, e.g. `"Bank One, Bank2"` | none                        |
 | `--mules-all`            | What every other character wears may be taken too                            | off                         |
 | `--lock LIST`            | Slots that keep their item, e.g. `ring1,relic`                               | none                        |
@@ -103,9 +99,13 @@ as part of it.
 | `--game-dir DIR`         | The game installation, the folder with `database` and `resources`            | found on its own            |
 | `--save-dir DIR`         | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own            |
 
+What the build deals and what it holds in its hands is not an option of the search: it comes
+from the description of the build, the questions of the [build wizard](#the-build-wizard), such
+as `--main-damage fire`, `--build-weapons dual` and `--source pets`.
+
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
-`vitality-decay`. `pets` stands for the damage of the pets, see below.
+`vitality-decay`.
 
 Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
 `chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,
@@ -134,7 +134,7 @@ today's damage and has more points. In the modes `skills` and `tank` the share i
 skills or the toughness, the goal that comes second there.
 
 ```sh
-gdr Hero --damage fire --sacrifice 10
+gdr Hero --main-damage fire --sacrifice 10
 ```
 
 `--sacrifice 0` gives up nothing of what is worn now, and `--sacrifice 100` puts every
@@ -145,7 +145,7 @@ is: after the damage that `--sacrifice` protects, the set with the fewest missin
 wins. It gives up a capped resistance when that fills a larger hole somewhere else:
 
 ```sh
-gdr Hero --damage fire --resist-goal balanced
+gdr Hero --main-damage fire --resist-goal balanced
 ```
 
 ### Less than the cap
@@ -155,17 +155,18 @@ with `--target 70` every counted resistance counts up to 70 and no further, so s
 added the last points are free for damage or skills.
 
 ```sh
-gdr Hero --damage fire --target 70
+gdr Hero --main-damage fire --target 70
 ```
 
 ### Pets
 
-For a character that fights with pets, `--damage pets` rates what the items give to the pets
-instead of what they give to the character: % to all damage, attack and total speed, offensive
-ability, with the same weights. `pets` stands alone; it cannot be combined with a damage type.
+For a build whose main damage source is the pets, `--source pets`, the search rates what the
+items give to the pets instead of what they give to the character: % to all damage, attack and
+total speed, offensive ability, with the same weights. The damage types of the build do not
+count then.
 
 ```sh
-gdr Hero --damage pets --mode skills
+gdr Hero --source pets --mode skills
 ```
 
 ### The tank mode
@@ -178,20 +179,19 @@ of defensive ability 0.2 and 1 % of it 3, a point of blocked damage 0.01 and 1 %
 block 1.
 
 ```sh
-gdr Hero --damage fire --mode tank
+gdr Hero --main-damage fire --mode tank
 ```
 
 ### The second weapon set
 
-`gdr` chooses weapon set 1, whichever set the character has in hand when the game saves. With
-`--second-set MODE` it also proposes the two hands of weapon set 2, chosen by a mode of its
-own, for example a shield set to fall back on. The rest of the gear stays as proposed for the
-main set, the main set chooses first, and the second set keeps the kind of weapons it holds
-unless `--second-weapons` names another one; an empty second set stays empty unless a setup is
-named.
+`gdr` chooses weapon set 1, whichever set the character has in hand when the game saves. When
+the description of the build names the weapons of a second set, "Second weapons" or
+`--second-weapons SETUP`, it also proposes the two hands of weapon set 2, by the mode of the
+run, for example a shield set to fall back on. The rest of the gear stays as proposed for the
+main set, and the main set chooses first.
 
 ```sh
-gdr Hero --damage fire --second-set tank --second-weapons shield
+gdr Hero --main-damage fire --build-weapons dual --second-weapons shield
 ```
 
 ### The skills mode
@@ -223,7 +223,7 @@ gdr does as large entries: the gear search, the [build wizard](#the-build-wizard
 entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
 
 In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
-option of the table above. Damage types, counted resistances, locked slots and mules are ticked
+option of the table above. Counted resistances, locked slots and mules are ticked
 in a menu instead of typed. The proposal then shows the same rows and details as the command
 line prints.
 
@@ -297,6 +297,7 @@ the game first.
 | Main damage source    | `--source`         | `melee`, `ranged`, `spells`, `pets`                |
 | Second damage source  | `--second-source`  | the same, or none                                  |
 | Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
+| Second weapons        | `--second-weapons` | the same for the second weapon set, or none        |
 | Main damage type      | `--main-damage`    | a damage type of the gear search, e.g. `physical`  |
 | Second damage type    | `--second-damage`  | the same, or none                                  |
 | Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
@@ -605,7 +606,7 @@ most and finds a good set much sooner than a search among everything. The second
 the whole pool from that set; only it can prove a set.
 
 The time limit holds for the whole run. With `--respec` the search with the attribute points
-where they are has half of it at most, and with `--second-set` the main set has three quarters
+where they are has half of it at most, and with a second weapon set the main set has three quarters
 and the second weapon set the rest.
 
 ## Licence

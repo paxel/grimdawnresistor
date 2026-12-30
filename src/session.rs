@@ -855,8 +855,7 @@ impl Session {
     }
 
     /// Makes the plan of the build from the answers of the form: for the
-    /// chosen character. The answers then set the gear search too, and
-    /// are kept.
+    /// chosen character. The answers are kept.
     pub fn plan(&mut self) {
         self.message = None;
         self.copied = None;
@@ -888,9 +887,6 @@ impl Session {
             Ok(guide) => {
                 self.guide = Some(guide);
                 self.form.build.planned = true;
-                if let Err(error) = self.form.take_build() {
-                    self.message = Some(error.to_string());
-                }
                 self.remember();
                 self.planned = Some((self.form.build.clone(), Some(name)));
             }

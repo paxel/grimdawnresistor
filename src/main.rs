@@ -28,10 +28,6 @@ struct Cli {
     #[arg(long, default_value = "damage")]
     mode: String,
 
-    /// The damage types of the build, e.g. fire,burn or elemental, or pets for a pet build
-    #[arg(long)]
-    damage: Option<String>,
-
     /// normal, elite or ultimate
     #[arg(long, default_value = "ultimate")]
     difficulty: String,
@@ -60,19 +56,6 @@ struct Cli {
     /// The resistances that count, e.g. fire,cold,stun; default: the nine damage resistances
     #[arg(long)]
     resistances: Option<String>,
-
-    /// Weapon setup: shield, offhand, two-hand or dual; default: what the character holds
-    #[arg(long)]
-    weapons: Option<String>,
-
-    /// Also propose the hands of weapon set 2, chosen by this mode:
-    /// damage, skills or tank
-    #[arg(long, value_name = "MODE")]
-    second_set: Option<String>,
-
-    /// Weapon setup of the second set: shield, offhand, two-hand or dual; default: what it holds
-    #[arg(long, value_name = "SETUP")]
-    second_weapons: Option<String>,
 
     /// Other characters whose worn items may be taken too, e.g. "Bank One, Bank2"
     #[arg(long, value_name = "LIST", conflicts_with = "mules_all")]
@@ -145,6 +128,10 @@ struct Cli {
     #[arg(long, value_name = "SETUP")]
     build_weapons: Option<String>,
 
+    /// Wizard: the weapons of the second set, which the gear search then proposes too
+    #[arg(long, value_name = "SETUP")]
+    second_weapons: Option<String>,
+
     /// Wizard: main damage type, e.g. physical
     #[arg(long, value_name = "TYPE")]
     main_damage: Option<String>,
@@ -212,6 +199,7 @@ fn run(cli: &Cli) -> Result<String> {
         &cli.source,
         &cli.second_source,
         &cli.build_weapons,
+        &cli.second_weapons,
         &cli.main_damage,
         &cli.second_damage,
         &cli.survive,
@@ -228,6 +216,7 @@ fn run(cli: &Cli) -> Result<String> {
         source: answer(&cli.source, defaults.source),
         second_source: answer(&cli.second_source, defaults.second_source),
         weapons: answer(&cli.build_weapons, defaults.weapons),
+        second_weapons: answer(&cli.second_weapons, defaults.second_weapons),
         damage: answer(&cli.main_damage, defaults.damage),
         second_damage: answer(&cli.second_damage, defaults.second_damage),
         survive: answer(&cli.survive, defaults.survive),
@@ -240,9 +229,8 @@ fn run(cli: &Cli) -> Result<String> {
         // A gear search that is given answers is one for a character with a plan.
         planned: answered && !cli.wizard,
     };
-    let mut form = Form {
+    let form = Form {
         mode: cli.mode.clone(),
-        damage: text(&cli.damage),
         difficulty: cli.difficulty.clone(),
         resist_goal: cli.resist_goal.clone(),
         base_resist: text(&cli.base_resist),
@@ -250,9 +238,6 @@ fn run(cli: &Cli) -> Result<String> {
         sacrifice: cli.sacrifice.to_string(),
         target: cli.target.map(|t| t.to_string()).unwrap_or_default(),
         resistances: text(&cli.resistances),
-        weapons: text(&cli.weapons),
-        second_set: text(&cli.second_set),
-        second_weapons: text(&cli.second_weapons),
         mules: text(&cli.mules),
         mules_all: cli.mules_all,
         lock: text(&cli.lock),
@@ -328,16 +313,6 @@ fn run(cli: &Cli) -> Result<String> {
         }
         return Ok(String::new());
     };
-    // The answers set what the gear search was not told itself.
-    if answered {
-        let answers = form.build.answers()?;
-        if cli.damage.is_none() {
-            form.damage = answers.gear_damage().join(",");
-        }
-        if cli.weapons.is_none() {
-            form.weapons = answers.weapons.name().to_string();
-        }
-    }
     let paths = locate()?;
     let options = form.options(&character)?;
     // Colours only where somebody looks at them: a file or a pipe gets plain text.

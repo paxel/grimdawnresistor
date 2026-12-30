@@ -45,7 +45,7 @@ fn a_session_lists_the_characters_and_searches_in_the_background() {
     assert!(session.proposal.is_none());
 
     session.form.resistances = "fire".to_string();
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.search();
     assert!(session.searching().is_some());
     // A second search does not start while one runs.
@@ -66,7 +66,7 @@ fn a_session_lists_the_characters_and_searches_in_the_background() {
 fn a_form_that_makes_no_sense_gives_a_message_and_no_search() {
     let (folders, env) = machine("session-invalid");
     let mut session = Session::start(env, folders);
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.form.mode = "fast".to_string();
     session.search();
     assert!(session.searching().is_none());
@@ -86,7 +86,7 @@ fn rows_can_be_ruled_out_and_locked_for_the_next_search() {
     let (folders, env) = machine("session-rows");
     let mut session = Session::start(env, folders);
     session.form.resistances = "fire".to_string();
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.search();
     finish(&mut session);
     assert_eq!(head(&session), "swap Fire Helm (instead of Old Helm)");
@@ -129,7 +129,7 @@ fn each_character_keeps_its_own_form_across_sessions() {
     {
         let mut session = Session::start(env.clone(), folders.clone());
         session.form.resistances = "fire".to_string();
-        session.form.damage = "fire".to_string();
+        session.form.build.damage = "fire".to_string();
         session.form.replace_components = true;
         session.search();
         finish(&mut session);
@@ -173,7 +173,7 @@ fn a_changed_savegame_is_noted_and_starts_no_search() {
     // Nothing to compare with before the first search.
     assert!(!session.check_saves());
     session.form.resistances = "fire".to_string();
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.search();
     finish(&mut session);
     assert!(!session.check_saves());
@@ -247,7 +247,7 @@ fn a_settings_file_that_cannot_be_read_is_left_as_it_is() {
         assert!(message.contains("characters.toml"), "{message}");
         // The session works, with the defaults.
         assert_eq!(session.characters.len(), 2);
-        session.form.damage = "fire".to_string();
+        session.form.build.damage = "fire".to_string();
         session.search();
         finish(&mut session);
         assert!(session.proposal.is_some());
@@ -263,11 +263,14 @@ fn an_option_of_an_earlier_version_is_passed_over() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
-        "[characters.Hero]\nprofile = \"fire.toml\"\nlock = \"relic\"\n",
+        "[characters.Hero]\nmode = \"damage\"\ndamage = \"fire\"\nprofile = \"fire.toml\"\nweapons = \"\"\n\
+         second_set = \"tank\"\nsecond_weapons = \"shield\"\nlock = \"relic\"\n\
+         [characters.Hero.build]\ndamage = \"vitality\"\nplanned = true\n",
     )
     .unwrap();
     let stored = Settings::load(&file).unwrap();
     assert_eq!(stored.form("Hero").lock, "relic");
+    assert_eq!(stored.form("Hero").build.damage, "vitality");
 }
 
 /// Makes the savegames look written `seconds` from now.
@@ -292,7 +295,7 @@ fn auto_mode_searches_when_the_saves_change_and_beeps_at_a_new_outfit() {
     let save_dir = folders.save_dir.clone().unwrap();
     let mut session = Session::start(env, folders);
     session.form.resistances = "fire".to_string();
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.form.auto = true;
     // Nothing changed yet: nothing starts.
     assert!(!session.check_saves());
@@ -354,7 +357,7 @@ fn the_form_lists_the_character_the_options_the_ruled_out_items_and_the_folders(
     assert_eq!(entries[0], Entry::Character);
     assert_eq!(entries.len(), 1 + grimdawnresistor::form::FIELDS.len() + 2);
     assert_eq!(entries[entries.len() - 2..], [Entry::GameDir, Entry::SaveDir]);
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.search();
     finish(&mut session);
     let (name, key) = session.proposal.as_ref().unwrap().main.rows[0]
@@ -374,7 +377,7 @@ fn auto_mode_beeps_at_a_better_item_and_not_at_useless_loot() {
     let helm = |id: &str| item(&format!("records/items/{id}.dbr"));
     let mut session = Session::start(env, folders);
     session.form.resistances = "fire".to_string();
-    session.form.damage = "fire".to_string();
+    session.form.build.damage = "fire".to_string();
     session.form.auto = true;
     touch_saves(&save_dir, 60);
     assert!(session.check_saves());
@@ -561,7 +564,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels.len(), 13);
+    assert_eq!(labels.len(), 14);
     assert_eq!(labels[0], "Masteries");
     assert_ne!(session.entries().len(), gear);
     assert!(session.guide.is_none());
@@ -580,7 +583,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     session.form.build.damage = "fire".to_string();
     assert!(session.plan_changed());
 
-    // The chosen character: its level, and the answers set the gear search.
+    // The chosen character: its level.
     session.plan();
     assert_eq!(session.message, None);
     let text = session.guide.as_ref().expect("a plan").text();
@@ -588,8 +591,6 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     assert!(text.contains("\nLevel 31: "), "{text}");
     assert!(!text.contains("\nLevel 2: "), "{text}");
     assert!(session.form.build.planned);
-    assert_eq!(session.form.damage, "fire");
-    assert_eq!(session.form.weapons, "two-hand");
 
     // An answer that is none is said, and the plan stays.
     session.form.build.source = "luck".to_string();

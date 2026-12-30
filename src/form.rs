@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::damage::{DamageType, Profile, parse_types};
+use crate::damage::{DamageType, Profile};
 use crate::item::Slot;
-use crate::optimize::{Mode, WeaponSetup, parse_slots};
+use crate::optimize::{Mode, parse_slots};
 use crate::pool::Mules;
 use crate::report::{DEFAULT_TIME_LIMIT, Options, default_threads};
 use crate::resist::{Difficulty, Prefer, ResistGoal, Resistance, parse_base, parse_list};
@@ -33,8 +33,6 @@ pub const DEFAULT_SACRIFICE: f32 = 5.0;
 pub struct Form {
     /// `damage`, `skills` or `tank`.
     pub mode: String,
-    /// The damage types, e.g. `fire,burn`; empty takes those of the profile.
-    pub damage: String,
     /// `normal`, `elite` or `ultimate`.
     pub difficulty: String,
     /// `capped` or `balanced`: what comes first among the resistances.
@@ -49,12 +47,6 @@ pub struct Form {
     pub target: String,
     /// The resistances that count; empty is the nine damage resistances.
     pub resistances: String,
-    /// The weapon setup; empty keeps what the character holds.
-    pub weapons: String,
-    /// The mode for the second weapon set; empty leaves that set alone.
-    pub second_set: String,
-    /// The weapon setup of the second set; empty keeps what it holds.
-    pub second_weapons: String,
     /// The other characters whose worn items may be taken.
     pub mules: String,
     /// What every other character wears may be taken.
@@ -157,7 +149,6 @@ impl Default for Form {
     fn default() -> Self {
         Self {
             mode: "damage".to_string(),
-            damage: String::new(),
             difficulty: "ultimate".to_string(),
             resist_goal: Prefer::default().name().to_string(),
             base_resist: String::new(),
@@ -165,9 +156,6 @@ impl Default for Form {
             sacrifice: DEFAULT_SACRIFICE.to_string(),
             target: String::new(),
             resistances: String::new(),
-            weapons: String::new(),
-            second_set: String::new(),
-            second_weapons: String::new(),
             mules: String::new(),
             mules_all: false,
             lock: String::new(),
@@ -298,7 +286,7 @@ pub const SHOP_FIELDS: [Field; 7] = [
 ];
 
 /// The questions of the build wizard, in the order they are asked.
-pub const WIZARD_FIELDS: [Field; 13] = [
+pub const WIZARD_FIELDS: [Field; 14] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
@@ -322,6 +310,12 @@ pub const WIZARD_FIELDS: [Field; 13] = [
         label: "Build weapons",
         hint: "what the build holds in its hands",
         kind: Kind::Choice(wizard::BUILD_WEAPONS),
+    },
+    Field {
+        id: FieldId::BuildSecondWeapons,
+        label: "Second weapons",
+        hint: "what the second weapon set holds, if the build has one",
+        kind: Kind::Choice(wizard::SECOND_WEAPONS),
     },
     Field {
         id: FieldId::BuildDamage,
@@ -380,21 +374,15 @@ pub const WIZARD_FIELDS: [Field; 13] = [
 ];
 
 impl Form {
-    /// Sets the options of the gear search that the wizard's answers
-    /// decide: the damage types and the weapons.
-    pub fn take_build(&mut self) -> Result<()> {
-        let answers = self.build.answers()?;
-        self.damage = answers.gear_damage().join(",");
-        self.weapons = answers.weapons.name().to_string();
-        Ok(())
-    }
-
     /// What a run for `character` is asked to do with these options.
     pub fn options(&self, character: &str) -> Result<Options> {
-        let mut profile = Profile::default();
-        if let Some(types) = given(&self.damage) {
-            profile.damage_types = parse_types(types)?;
-        }
+        // The description of the build says what the damage is and what
+        // the hands hold.
+        let answers = self.build.answers()?;
+        let profile = Profile {
+            damage_types: answers.gear_damage().into_iter().map(str::to_string).collect(),
+            ..Profile::default()
+        };
         let overcap: f32 = match given(&self.overcap) {
             Some(text) => number("overcap", text)?,
             None => 0.0,
@@ -425,12 +413,7 @@ impl Form {
         if let Some(list) = given(&self.resistances) {
             resist.resistances = parse_list(list)?;
         }
-        let second_set = given(&self.second_set).map(Mode::parse).transpose()?;
-        if given(&self.second_weapons).is_some() && second_set.is_none() {
-            return Err(Error::Input(
-                "--second-weapons needs --second-set with the mode for the second weapon set".to_string(),
-            ));
-        }
+        let mode = Mode::parse(&self.mode)?;
         let mules = match given(&self.mules) {
             Some(_) if self.mules_all => {
                 return Err(Error::Input(
@@ -454,11 +437,11 @@ impl Form {
         }
         Ok(Options {
             character: character.to_string(),
-            mode: Mode::parse(&self.mode)?,
+            mode,
             resist,
             damage: profile.goal()?,
             toughness: profile.toughness,
-            weapons: given(&self.weapons).map(WeaponSetup::parse).transpose()?,
+            weapons: Some(answers.weapons),
             locked: given(&self.lock)
                 .map(parse_slots)
                 .transpose()?
@@ -468,11 +451,13 @@ impl Form {
             replace_components: self.replace_components,
             respec: self.respec,
             plan: match self.build.planned {
-                true => Some(crate::plan::attribute_shares(&self.build.answers()?)),
+                true => Some(crate::plan::attribute_shares(&answers)),
                 false => None,
             },
-            second_set,
-            second_weapons: given(&self.second_weapons).map(WeaponSetup::parse).transpose()?,
+            // A second set the description names is proposed too, by
+            // the mode of the run.
+            second_set: answers.second_weapons.map(|_| mode),
+            second_weapons: answers.second_weapons,
             time_limit: Duration::from_secs(seconds),
             threads,
         })
@@ -483,16 +468,12 @@ impl Form {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldId {
     Mode,
-    Damage,
     Difficulty,
     BaseResist,
     Overcap,
     Sacrifice,
     Target,
     Resistances,
-    Weapons,
-    SecondSet,
-    SecondWeapons,
     Mules,
     MulesAll,
     Lock,
@@ -506,6 +487,7 @@ pub enum FieldId {
     BuildSource,
     BuildSecondSource,
     BuildWeapons,
+    BuildSecondWeapons,
     BuildDamage,
     BuildSecondDamage,
     BuildSurvive,
@@ -590,35 +572,15 @@ pub struct Field {
 
 const MODES: &[(&str, &str)] = &[("damage", "damage"), ("skills", "skills"), ("tank", "tank")];
 const DIFFICULTIES: &[(&str, &str)] = &[("normal", "normal"), ("elite", "elite"), ("ultimate", "ultimate")];
-const SETUPS: &[(&str, &str)] = &[
-    ("", "as held"),
-    ("shield", "shield"),
-    ("offhand", "offhand"),
-    ("two-hand", "two-hand"),
-    ("dual", "dual"),
-];
-const SECOND_MODES: &[(&str, &str)] = &[
-    ("", "off"),
-    ("damage", "damage"),
-    ("skills", "skills"),
-    ("tank", "tank"),
-];
-
 /// Every field, in the order the front ends show them.
 const RESIST_GOALS: &[(&str, &str)] = &[("capped", "prefer more capped"), ("balanced", "balanced")];
 
-pub const FIELDS: [Field; 20] = [
+pub const FIELDS: [Field; 16] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
         hint: "what comes after the resistances",
         kind: Kind::Choice(MODES),
-    },
-    Field {
-        id: FieldId::Damage,
-        label: "Damage types",
-        hint: "the damage types of the build; none: those of the profile",
-        kind: Kind::Pick(List::DamageTypes),
     },
     Field {
         id: FieldId::ResistGoal,
@@ -661,24 +623,6 @@ pub const FIELDS: [Field; 20] = [
         label: "Counted resistances",
         hint: "the resistances that count; none: the nine damage resistances",
         kind: Kind::Pick(List::Resistances),
-    },
-    Field {
-        id: FieldId::Weapons,
-        label: "Weapons",
-        hint: "the weapon setup of the set in hand",
-        kind: Kind::Choice(SETUPS),
-    },
-    Field {
-        id: FieldId::SecondSet,
-        label: "Second set",
-        hint: "also propose the other weapon set, by this mode",
-        kind: Kind::Choice(SECOND_MODES),
-    },
-    Field {
-        id: FieldId::SecondWeapons,
-        label: "Second weapons",
-        hint: "the weapon setup of the second set",
-        kind: Kind::Choice(SETUPS),
     },
     Field {
         id: FieldId::Mules,
@@ -735,7 +679,6 @@ impl Form {
     pub fn text(&self, id: FieldId) -> &str {
         match id {
             FieldId::Mode => &self.mode,
-            FieldId::Damage => &self.damage,
             FieldId::Difficulty => &self.difficulty,
             FieldId::ResistGoal => &self.resist_goal,
             FieldId::BaseResist => &self.base_resist,
@@ -745,6 +688,7 @@ impl Form {
             FieldId::BuildSource => &self.build.source,
             FieldId::BuildSecondSource => &self.build.second_source,
             FieldId::BuildWeapons => &self.build.weapons,
+            FieldId::BuildSecondWeapons => &self.build.second_weapons,
             FieldId::BuildDamage => &self.build.damage,
             FieldId::BuildSecondDamage => &self.build.second_damage,
             FieldId::BuildSurvive => &self.build.survive,
@@ -763,9 +707,6 @@ impl Form {
             FieldId::QuestDifficulty => &self.journal.difficulty,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
-            FieldId::Weapons => &self.weapons,
-            FieldId::SecondSet => &self.second_set,
-            FieldId::SecondWeapons => &self.second_weapons,
             FieldId::Mules => &self.mules,
             FieldId::Lock => &self.lock,
             FieldId::TimeLimit => &self.time_limit,
@@ -783,7 +724,6 @@ impl Form {
     pub fn text_mut(&mut self, id: FieldId) -> Option<&mut String> {
         Some(match id {
             FieldId::Mode => &mut self.mode,
-            FieldId::Damage => &mut self.damage,
             FieldId::Difficulty => &mut self.difficulty,
             FieldId::ResistGoal => &mut self.resist_goal,
             FieldId::BaseResist => &mut self.base_resist,
@@ -793,6 +733,7 @@ impl Form {
             FieldId::BuildSource => &mut self.build.source,
             FieldId::BuildSecondSource => &mut self.build.second_source,
             FieldId::BuildWeapons => &mut self.build.weapons,
+            FieldId::BuildSecondWeapons => &mut self.build.second_weapons,
             FieldId::BuildDamage => &mut self.build.damage,
             FieldId::BuildSecondDamage => &mut self.build.second_damage,
             FieldId::BuildSurvive => &mut self.build.survive,
@@ -811,9 +752,6 @@ impl Form {
             FieldId::QuestDifficulty => &mut self.journal.difficulty,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
-            FieldId::Weapons => &mut self.weapons,
-            FieldId::SecondSet => &mut self.second_set,
-            FieldId::SecondWeapons => &mut self.second_weapons,
             FieldId::Mules => &mut self.mules,
             FieldId::Lock => &mut self.lock,
             FieldId::TimeLimit => &mut self.time_limit,

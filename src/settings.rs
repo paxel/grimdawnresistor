@@ -10,7 +10,7 @@ use crate::form::Form;
 use crate::{Error, Result};
 
 /// Options a form of an earlier version held.
-const RETIRED: &[&str] = &["profile"];
+const RETIRED: &[&str] = &["profile", "damage", "weapons", "second_set", "second_weapons"];
 
 /// The remembered forms, by character name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
