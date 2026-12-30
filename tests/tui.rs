@@ -2,7 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::machine;
+use common::{machine, settle};
 use grimdawnresistor::session::Session;
 use grimdawnresistor::tui::{Pane, Tui};
 use ratatui::Terminal;
@@ -17,8 +17,10 @@ fn tui(name: &str) -> Tui {
     tui
 }
 
+/// Presses a key and waits for what the page then reads.
 fn press(tui: &mut Tui, code: KeyCode) {
     tui.key(KeyEvent::new(code, KeyModifiers::NONE));
+    settle(&mut tui.session);
 }
 
 fn type_text(tui: &mut Tui, text: &str) {
@@ -871,8 +873,12 @@ fn the_locked_places_are_listed() {
     }
     let text = screen(&mut tui);
     assert!(text.contains("> LOCKED PLACES <"), "{text}");
-    press(&mut tui, KeyCode::Enter);
+    // The page opens at once and says what it waits for.
+    tui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(tui.session.locked);
+    let text = screen(&mut tui);
+    assert!(text.contains("Reading the locked places, 0 s"), "{text}");
+    settle(&mut tui.session);
     let text = screen(&mut tui);
     for part in [
         " Locked places ",

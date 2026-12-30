@@ -37,6 +37,27 @@ struct Job {
     started: Instant,
 }
 
+/// What a page shows, made in the background.
+enum Loaded {
+    /// The plan of the build wizard, with the answers it was made from
+    /// and for whom.
+    Plan(Result<Guide>, Box<Questions>, String),
+    Shrines(Result<(String, shrines::Listing)>),
+    Locked(Result<String>),
+    Duplicates(Result<String>),
+    Quests(Result<String>),
+    /// The item database, with the level of every character.
+    Items(Result<Vec<itemdb::Entry>>, Vec<(String, u32)>),
+}
+
+/// The content of a page that is being made in the background.
+struct Loading {
+    /// What is being done, as the front ends say it.
+    what: &'static str,
+    result: Receiver<Loaded>,
+    started: Instant,
+}
+
 /// What gdr does, as the start screen offers it: the name, and what it
 /// is in two halves of a sentence. [`Session::open_entry`] opens one by
 /// its number.
@@ -159,6 +180,8 @@ pub struct Session {
     /// What was copied last, for the user to read; gone with the next run.
     pub copied: Option<&'static str>,
     job: Option<Job>,
+    /// What the open page waits for.
+    loading: Option<Loading>,
     /// How long the last search took.
     pub took: Option<Duration>,
     /// When the savegames the last search read were written.
@@ -238,6 +261,7 @@ impl Session {
             proposal: None,
             message: None,
             job: None,
+            loading: None,
             took: None,
             searched_at: None,
             saves_changed: false,
@@ -412,8 +436,81 @@ impl Session {
         entries
     }
 
+    /// Goes back to the main page. What the page was waiting for is
+    /// dropped: it starts anew when the page is opened again.
+    pub fn leave(&mut self) {
+        self.loading = None;
+        self.start_screen = true;
+    }
+
+    /// Makes the content of the open page in the background; whatever
+    /// the page waited for before is dropped.
+    fn load(&mut self, what: &'static str, make: impl FnOnce() -> Loaded + Send + 'static) {
+        let (sender, result) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("gdr-read".to_string())
+            .spawn(move || {
+                // The game keeps the cores, as with a search.
+                crate::idle::step_back();
+                // Nobody listens when the page was left by then.
+                let _ = sender.send(make());
+            });
+        match spawned {
+            Ok(_) => {
+                self.loading = Some(Loading {
+                    what,
+                    result,
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => self.message = Some(format!("cannot start reading: {error}")),
+        }
+    }
+
+    /// What the open page waits for, and for how long already; `None`
+    /// when it waits for nothing.
+    pub fn loading(&self) -> Option<(&'static str, Duration)> {
+        self.loading
+            .as_ref()
+            .map(|loading| (loading.what, loading.started.elapsed()))
+    }
+
+    /// Takes in what was made for the open page.
+    fn take(&mut self, loaded: Loaded) {
+        match loaded {
+            Loaded::Plan(Ok(guide), answers, name) => {
+                self.guide = Some(guide);
+                self.form.build.planned = true;
+                self.remember();
+                // The plan holds for the answers it was made from.
+                self.planned = Some((
+                    Questions {
+                        planned: true,
+                        ..*answers
+                    },
+                    Some(name),
+                ));
+            }
+            Loaded::Plan(Err(error), ..) => self.message = Some(error.to_string()),
+            Loaded::Shrines(read) => self.list_shrines(read),
+            Loaded::Locked(text) => self.list_locked(text),
+            Loaded::Duplicates(text) => self.list_duplicates(text),
+            Loaded::Quests(text) => self.list_quests(text),
+            Loaded::Items(entries, levels) => {
+                self.levels = levels;
+                self.found_for = None;
+                self.found.clear();
+                match entries {
+                    Ok(entries) => self.catalog = Some(entries),
+                    Err(error) => self.message = Some(error.to_string()),
+                }
+            }
+        }
+    }
+
     /// Leaves the start screen for the gear search or the build wizard.
     pub fn open(&mut self, wizard: bool) {
+        self.loading = None;
         self.wizard = wizard;
         self.shrines = false;
         self.duplicates = false;
@@ -441,9 +538,8 @@ impl Session {
 
     /// The doors that ask for an item, as the lines of a plan: an item
     /// that nobody holds stands out.
-    fn list_locked(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        match locked::run(paths) {
+    fn list_locked(&mut self, text: Result<String>) {
+        match text {
             Ok(text) => {
                 let lines = text
                     .lines()
@@ -520,17 +616,17 @@ impl Session {
     pub fn read_items(&mut self) {
         self.message = None;
         self.copied = None;
+        self.loading = None;
         self.found_for = None;
         self.found.clear();
         let Some(paths) = self.paths.clone() else {
             self.message = Some("no game to read the items from".to_string());
             return;
         };
-        self.levels = itemdb::levels(&paths);
-        match itemdb::load(&paths) {
-            Ok(entries) => self.catalog = Some(entries),
-            Err(error) => self.message = Some(error.to_string()),
-        }
+        self.load("Reading the item database", move || {
+            let levels = itemdb::levels(&paths);
+            Loaded::Items(itemdb::load(&paths), levels)
+        });
     }
 
     /// The items and sets the filters of the form take, in their order.
@@ -618,15 +714,7 @@ impl Session {
 
     /// The quests of the chosen character, as the lines of a plan: a
     /// quest under way stands out, the text of its step is faint.
-    fn list_quests(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        let Some(name) = self.character().map(str::to_string) else {
-            self.message = Some("choose the character whose quests to list".to_string());
-            return;
-        };
-        let Journal { difficulty, all } = &self.form.journal;
-        let text =
-            quests::difficulty(difficulty).and_then(|difficulty| quests::run(paths, &name, difficulty, *all));
+    fn list_quests(&mut self, text: Result<String>) {
         match text {
             Ok(text) => {
                 let mut active = false;
@@ -652,7 +740,6 @@ impl Session {
                     })
                     .collect();
                 self.shrine_list = Some(Guide { lines });
-                self.remember();
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -660,9 +747,8 @@ impl Session {
 
     /// The list of duplicates, as the lines of a plan: the name of an
     /// item stands out above its copies.
-    fn list_duplicates(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        match copies::run(paths) {
+    fn list_duplicates(&mut self, text: Result<String>) {
+        match text {
             Ok(text) => {
                 let lines = text
                     .lines()
@@ -686,15 +772,8 @@ impl Session {
 
     /// The list of shrines of the chosen character, as the lines of a plan:
     /// an open shrine stands out.
-    fn list_shrines(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        let Some(name) = self.character().map(str::to_string) else {
-            self.message = Some("choose the character whose shrines to list".to_string());
-            return;
-        };
-        self.shrine_map = None;
-        self.shrine_areas.clear();
-        match shrines::read(paths, &name) {
+    fn list_shrines(&mut self, read: Result<(String, shrines::Listing)>) {
+        match read {
             Ok((name, listing)) => {
                 let text = shrines::report(&name, &listing);
                 self.shrine_map = Some(listing);
@@ -896,39 +975,63 @@ impl Session {
     pub fn plan(&mut self) {
         self.message = None;
         self.copied = None;
+        self.loading = None;
         let Some(paths) = self.paths.clone() else {
             self.message = Some("no game to read the skills from".to_string());
             return;
         };
-        if self.duplicates {
-            self.list_duplicates(&paths);
-            return;
+        // A list is made anew; the plan before stays until the next is there.
+        if self.shrines {
+            self.shrine_list = None;
         }
-        if self.quests {
-            self.list_quests(&paths);
+        if self.duplicates {
+            self.load("Reading the duplicates", move || {
+                Loaded::Duplicates(copies::run(&paths))
+            });
             return;
         }
         if self.locked {
-            self.list_locked(&paths);
+            self.load("Reading the locked places", move || {
+                Loaded::Locked(locked::run(&paths))
+            });
+            return;
+        }
+        let name = self.planned_for();
+        if self.quests {
+            let Some(name) = name else {
+                self.message = Some("choose the character whose quests to list".to_string());
+                return;
+            };
+            let Journal { difficulty, all } = self.form.journal.clone();
+            self.load("Reading the quests", move || {
+                Loaded::Quests(
+                    quests::difficulty(&difficulty)
+                        .and_then(|difficulty| quests::run(&paths, &name, difficulty, all)),
+                )
+            });
             return;
         }
         if self.shrines {
-            self.list_shrines(&paths);
+            let Some(name) = name else {
+                self.message = Some("choose the character whose shrines to list".to_string());
+                return;
+            };
+            self.shrine_map = None;
+            self.shrine_areas.clear();
+            self.load("Reading the shrines", move || {
+                Loaded::Shrines(shrines::read(&paths, &name))
+            });
             return;
         }
-        let Some(name) = self.planned_for() else {
+        let Some(name) = name else {
             self.message = Some("no character to plan for; create one in the game first".to_string());
             return;
         };
-        match guide::run(&paths, &self.form.build, &name) {
-            Ok(guide) => {
-                self.guide = Some(guide);
-                self.form.build.planned = true;
-                self.remember();
-                self.planned = Some((self.form.build.clone(), Some(name)));
-            }
-            Err(error) => self.message = Some(error.to_string()),
-        }
+        let answers = self.form.build.clone();
+        self.load("Making the plan", move || {
+            let guide = guide::run(&paths, &answers, &name);
+            Loaded::Plan(guide, Box::new(answers), name)
+        });
     }
 
     /// True when the answers, or for whom they are, changed since the plan
@@ -1029,6 +1132,22 @@ impl Session {
             match result {
                 Ok(proposal) => self.show(proposal, automatic),
                 Err(error) => self.message = Some(error.to_string()),
+            }
+            changed = true;
+        }
+        let loaded = match &self.loading {
+            Some(loading) => match loading.result.try_recv() {
+                Ok(loaded) => Some(Ok(loaded)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(())),
+            },
+            None => None,
+        };
+        if let Some(loaded) = loaded {
+            self.loading = None;
+            match loaded {
+                Ok(loaded) => self.take(loaded),
+                Err(()) => self.message = Some("the reading ended without a result".to_string()),
             }
             changed = true;
         }

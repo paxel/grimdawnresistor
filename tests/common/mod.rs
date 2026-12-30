@@ -1461,3 +1461,17 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
     };
     (folders, env)
 }
+
+/// Waits until the open page of the session has its content.
+#[allow(dead_code)]
+pub fn settle(session: &mut grimdawnresistor::session::Session) {
+    let started = std::time::Instant::now();
+    while session.loading().is_some() {
+        session.poll();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the page does not get its content"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}

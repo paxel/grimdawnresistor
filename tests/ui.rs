@@ -2,7 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::machine;
+use common::{machine, settle};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use grimdawnresistor::session::Session;
@@ -50,6 +50,9 @@ fn click(harness: &mut Harness<'static, Session>, label: &str, number: usize) {
         .unwrap_or_else(|| panic!("no {label} number {number}"))
         .click();
     harness.run_steps(3);
+    // What the page then reads is waited for.
+    settle(harness.state_mut());
+    harness.run_steps(2);
 }
 
 #[test]
@@ -301,6 +304,7 @@ fn the_shrines_have_their_ways_and_a_sketch() {
     assert!(harness.state().area_sketch().is_none());
     // The duplicates have no sketch.
     harness.state_mut().open_duplicates();
+    settle(harness.state_mut());
     assert!(harness.state().sketches().is_empty());
 }
 

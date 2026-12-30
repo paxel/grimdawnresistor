@@ -395,7 +395,7 @@ impl Tui {
 
     /// Goes back to the main page, to the entry that was open.
     fn home(&mut self) {
-        self.session.start_screen = true;
+        self.session.leave();
         self.pane = Pane::Proposal;
         self.line = 0;
     }
@@ -728,9 +728,10 @@ impl Tui {
         if self.session.items {
             let found = self.session.found().len();
             let session = &self.session;
-            let first = match &session.message {
-                Some(message) => Line::from(message.clone()).fg(Color::Red),
-                None => Line::from(format!("{found} items and sets found.")),
+            let first = match (&session.message, session.loading()) {
+                (Some(message), _) => Line::from(message.clone()).fg(Color::Red),
+                (None, Some((what, time))) => Line::from(format!("{what}, {} s", time.as_secs())),
+                (None, None) => Line::from(format!("{found} items and sets found.")),
             };
             let remembered = &session.form.shop.remembered;
             let second = match remembered.is_empty() {
@@ -750,6 +751,8 @@ impl Tui {
                 Line::from(message.clone()).fg(Color::Red)
             } else if !self.matches.is_empty() {
                 Line::from(self.matches.join("  "))
+            } else if let Some((what, time)) = session.loading() {
+                Line::from(format!("{what}, {} s", time.as_secs()))
             } else if let Some((_, what)) = session.list() {
                 Line::from(what)
             } else if session.plan_changed() {
@@ -772,6 +775,8 @@ impl Tui {
             ))
         } else if !self.matches.is_empty() {
             Line::from(self.matches.join("  "))
+        } else if let Some((what, time)) = session.loading() {
+            Line::from(format!("{what}, {} s", time.as_secs()))
         } else if let Some(time) = session.searching() {
             Line::from(format!("Searching, {} s", time.as_secs()))
         } else if session.saves_changed {
