@@ -544,12 +544,37 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     assert_eq!(tui.session.form.build.source, "ranged");
     press(&mut tui, KeyCode::Left);
 
+    // A field that was read says under it what it was read from, until
+    // the player changes it.
+    let text = screen(&mut tui);
+    assert!(
+        text.contains("read: the character has taken no mastery"),
+        "{text}"
+    );
+    assert!(
+        text.contains("read: the other weapon set holds nothing"),
+        "{text}"
+    );
+    go_to(&mut tui, "Second weapons");
+    press(&mut tui, KeyCode::Right);
+    tui.tick();
+    let text = screen(&mut tui);
+    assert!(!text.contains("read: the other weapon set"), "{text}");
+    assert!(
+        text.contains("read: the character has taken no mastery"),
+        "{text}"
+    );
+    // A click on a line of reason chooses its field.
+    click(&mut tui, "read: the character has taken", 3);
+    assert!(chosen_line(&mut tui).starts_with("Masteries"));
+
     // Enter on its line reads the build from the character again.
     tui.session.form.build.second_weapons = "dual".to_string();
     go_to(&mut tui, "Read from character");
     press(&mut tui, KeyCode::Enter);
     assert_eq!(tui.session.message, None);
     assert_eq!(tui.session.form.build.second_weapons, "");
+    assert!(screen(&mut tui).contains("read: the other weapon set holds nothing"));
 
     // The skills to keep are ticked in a menu of the skills by name.
     tick(&mut tui, "Skills to keep", "Swing");

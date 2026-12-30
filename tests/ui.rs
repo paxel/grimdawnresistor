@@ -170,6 +170,18 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     harness.state_mut().form.build.second_weapons = "dual".to_string();
     click(&mut harness, "Read from character", 0);
     assert_eq!(harness.state().form.build.second_weapons, "");
+    // A field that was read says under it what it was read from, until
+    // the player changes it.
+    harness.get_by_label("Read from the character: the other weapon set holds nothing");
+    harness.state_mut().form.build.second_weapons = "shield".to_string();
+    harness.run_steps(3);
+    assert_eq!(
+        harness
+            .query_all_by_label("Read from the character: the other weapon set holds nothing")
+            .count(),
+        0
+    );
+    harness.get_by_label("Read from the character: the character has taken no mastery yet");
     harness.get_by_label("What do you want to do?");
     harness.get_by_label("Gear search");
     harness.get_by_label(

@@ -48,9 +48,10 @@ enum Button {
 /// Where things were drawn last, for the mouse to find them.
 #[derive(Default)]
 struct Areas {
-    /// The lines of the form, and the number of the first one shown.
+    /// The lines of the form, and the entry each line that is shown
+    /// belongs to: a field that was read has lines of reason under it.
     form: Rect,
-    form_skip: usize,
+    form_lines: Vec<usize>,
     /// The names of the open menu, and the number of the first one shown.
     menu: Option<(Rect, usize)>,
     /// The text of the proposal.
@@ -271,10 +272,14 @@ impl Tui {
         } else if let Some(button) = self.areas.copy.iter().position(|area| area.contains(at)) {
             self.copy(button == 1);
         } else if self.areas.form.contains(at) {
-            let line = self.areas.form_skip + usize::from(at.y - self.areas.form.y);
-            if line >= self.session.entries().len() {
+            let Some(line) = self
+                .areas
+                .form_lines
+                .get(usize::from(at.y - self.areas.form.y))
+                .copied()
+            else {
                 return;
-            }
+            };
             if self.pane == Pane::Form && line == self.line {
                 self.form_key(KeyCode::Enter);
             } else {
@@ -777,7 +782,11 @@ impl Tui {
 
     fn draw_form(&mut self, frame: &mut Frame, area: Rect) {
         let session = &self.session;
+        let width = usize::from(area.width.saturating_sub(4)).max(10);
         let mut lines = Vec::new();
+        // The entry each line belongs to, and the lines of the chosen one.
+        let mut owners = Vec::new();
+        let mut chosen_lines = 0..0;
         for (n, entry) in session.entries().into_iter().enumerate() {
             let (label, value) = match entry {
                 Entry::Character => (
@@ -798,11 +807,36 @@ impl Tui {
             };
             let chosen = n == self.line && self.pane == Pane::Form;
             let cursor = if chosen && self.editing { "_" } else { "" };
-            let line = Line::from(format!("{label:<20} {value}{cursor}"));
+            // A field that was read from the character is marked by its
+            // colour and says under it what it was read from.
+            let reason = match entry {
+                Entry::Field(field) => session.form.build.reason(field.id),
+                _ => None,
+            };
+            let line = match reason {
+                Some(_) => Line::from(vec![
+                    Span::raw(format!("{label:<20} ")),
+                    Span::styled(format!("{value}{cursor}"), Style::new().fg(Color::Cyan)),
+                ]),
+                None => Line::from(format!("{label:<20} {value}{cursor}")),
+            };
+            let from = lines.len();
             lines.push(if chosen { line.reversed() } else { line });
+            owners.push(n);
+            for part in wrap(&format!("read: {}", reason.unwrap_or_default()), width)
+                .into_iter()
+                .filter(|_| reason.is_some())
+            {
+                lines.push(Line::from(format!("  {part}")).fg(Color::Cyan).dim());
+                owners.push(n);
+            }
+            if n == self.line {
+                chosen_lines = from..lines.len();
+            }
         }
+        // The chosen entry is on screen, its first line before its reason.
         let inner = area.height.saturating_sub(2) as usize;
-        let skip = (self.line + 1).saturating_sub(inner);
+        let skip = chosen_lines.end.saturating_sub(inner).min(chosen_lines.start);
         // The character is chosen on the main page; an entry names it.
         let who = self.session.character().unwrap_or("no character");
         let block = Block::bordered().title(if self.session.start_screen {
@@ -822,7 +856,7 @@ impl Tui {
             format!(" Form: {who} ")
         });
         self.areas.form = block.inner(area);
-        self.areas.form_skip = skip;
+        self.areas.form_lines = owners.into_iter().skip(skip).collect();
         frame.render_widget(
             Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()).block(block),
             area,
@@ -1081,6 +1115,21 @@ impl Tui {
             Span::styled(pane, Style::new()),
         ])
     }
+}
+
+/// The text in lines of `width` letters at most, broken between words.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
 }
 
 /// How a piece of a row looks in the terminal.

@@ -231,7 +231,9 @@ A character that gdr sees for the first time has its description read from what 
 masteries with points, the damage source from where the skill points for dealing damage are,
 the damage types from the bonus that skills, devotion and gear add up to, the weapons from
 what the two weapon sets hold, and the ways of staying alive from what skills, devotion and
-gear give for each. "Read from character" reads it again and overwrites those fields. Buttons,
+gear give for each. A field that was read is marked, and a line under it says what it was read
+from, in words and then in numbers; both go when the field is changed. "Read from character"
+reads it again and overwrites those fields. Buttons,
 area or single target, content and the skills to keep are not in a savegame; they keep what
 they hold.
 

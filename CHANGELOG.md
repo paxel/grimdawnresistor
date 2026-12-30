@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - The description of a build is read from the skills, the devotion and the gear of a character that is seen for the first time, and again with "Read from character" ([gdr-1111](https://github.com/paxel/grimdawnresistor/issues/113)).
+- A field of the description that was read from the character is marked and says under it what it was read from ([gdr-1112](https://github.com/paxel/grimdawnresistor/issues/114)).
 
 ### Changed
 - The front ends start with one main page: the character and the description of its build on the left, what gdr does on the right; the character is chosen only there, and an entry asks only for what steers its own run ([gdr-1107](https://github.com/paxel/grimdawnresistor/issues/109)).

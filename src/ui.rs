@@ -13,6 +13,9 @@ use crate::paths::{Environment, PathSettings};
 use crate::report::{Paint, Part, Proposal};
 use crate::session::{Entry, START, Session};
 
+/// The colour of what was read from the character.
+const READ: Color32 = Color32::from_rgb(0x5A, 0xB4, 0xC8);
+
 /// What a row of the proposal was asked to do.
 enum Act {
     Lock(crate::item::Slot),
@@ -319,8 +322,30 @@ fn fields(session: &mut Session, ui: &mut egui::Ui, searching: bool) {
                     }
                 }
                 Entry::Field(field) => {
-                    let label = ui.label(field.label).on_hover_text(field.hint);
+                    // A field that was read from the character is marked
+                    // and says under it what it was read from.
+                    let reason = session.form.build.reason(field.id).map(str::to_string);
+                    let label = ui
+                        .horizontal(|ui| {
+                            let label = ui.label(field.label).on_hover_text(field.hint);
+                            if reason.is_some() {
+                                ui.label(RichText::new("read").small().color(READ));
+                            }
+                            label
+                        })
+                        .inner;
                     input(session, field, ui, label.id);
+                    if let Some(reason) = reason {
+                        ui.end_row();
+                        ui.label("");
+                        ui.scope(|ui| {
+                            ui.set_max_width(260.0);
+                            let text = RichText::new(format!("Read from the character: {reason}"))
+                                .small()
+                                .color(READ);
+                            ui.add(egui::Label::new(text).wrap());
+                        });
+                    }
                 }
                 Entry::RuledOut(index) => {
                     let name = session.form.ruled_out[index].name.clone();
