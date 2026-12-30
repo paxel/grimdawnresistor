@@ -231,13 +231,6 @@ impl Tui {
     }
 
     fn click(&mut self, at: Position) {
-        if self.session.start_screen {
-            if let Some(entry) = self.areas.start.iter().position(|area| area.contains(at)) {
-                self.entry = entry;
-                self.open();
-            }
-            return;
-        }
         // An open menu takes every click: on a name it ticks, elsewhere it closes.
         if let Some((menu, skip)) = self.areas.menu {
             let row = skip + usize::from(at.y.saturating_sub(menu.y));
@@ -253,6 +246,13 @@ impl Tui {
         // A click anywhere ends the typing.
         self.editing = false;
         self.matches.clear();
+        if self.session.start_screen
+            && let Some(entry) = self.areas.start.iter().position(|area| area.contains(at))
+        {
+            self.entry = entry;
+            self.open();
+            return;
+        }
         if at.y == self.areas.keys {
             let button = self
                 .areas
@@ -263,13 +263,8 @@ impl Tui {
             match button {
                 Some(Button::Search) if self.session.searching().is_some() => self.session.stop(),
                 Some(Button::Search) => self.act(),
-                Some(Button::Start) => self.session.start_screen = true,
-                Some(Button::OtherHalf) => {
-                    self.pane = match self.pane {
-                        Pane::Form => Pane::Proposal,
-                        Pane::Proposal => Pane::Form,
-                    };
-                }
+                Some(Button::Start) => self.home(),
+                Some(Button::OtherHalf) => self.other_half(),
                 Some(Button::Quit) => self.quit = true,
                 None => {}
             }
@@ -320,20 +315,6 @@ impl Tui {
             self.quit = true;
             return;
         }
-        if self.session.start_screen {
-            match key.code {
-                KeyCode::Char('q') => self.quit = true,
-                KeyCode::Left | KeyCode::BackTab => self.entry = self.entry.saturating_sub(1),
-                KeyCode::Right => self.entry = (self.entry + 1).min(START.len() - 1),
-                // Two columns: a row up or down is two entries away.
-                KeyCode::Up if self.entry >= 2 => self.entry -= 2,
-                KeyCode::Down if self.entry + 2 < START.len() => self.entry += 2,
-                KeyCode::Tab => self.entry = (self.entry + 1) % START.len(),
-                KeyCode::Enter | KeyCode::Char(' ') => self.open(),
-                _ => {}
-            }
-            return;
-        }
         if self.editing {
             self.type_key(key.code);
             return;
@@ -342,15 +323,27 @@ impl Tui {
             self.menu_key(key.code);
             return;
         }
+        if self.session.start_screen {
+            // The main page: the character and the build on the left, what
+            // gdr does on the right.
+            match (key.code, self.pane) {
+                (KeyCode::Char('q'), _) => self.quit = true,
+                (KeyCode::Tab | KeyCode::BackTab, _) => self.other_half(),
+                (code, Pane::Form) => self.form_key(code),
+                (KeyCode::Left, _) => self.entry = self.entry.saturating_sub(1),
+                (KeyCode::Right, _) => self.entry = (self.entry + 1).min(START.len() - 1),
+                // Two columns: a row up or down is two entries away.
+                (KeyCode::Up, _) if self.entry >= 2 => self.entry -= 2,
+                (KeyCode::Down, _) if self.entry + 2 < START.len() => self.entry += 2,
+                (KeyCode::Enter | KeyCode::Char(' '), _) => self.open(),
+                _ => {}
+            }
+            return;
+        }
         match key.code {
             KeyCode::Char('q') => self.quit = true,
-            KeyCode::Esc => self.session.start_screen = true,
-            KeyCode::Tab | KeyCode::BackTab => {
-                self.pane = match self.pane {
-                    Pane::Form => Pane::Proposal,
-                    Pane::Proposal => Pane::Form,
-                };
-            }
+            KeyCode::Esc => self.home(),
+            KeyCode::Tab | KeyCode::BackTab => self.other_half(),
             KeyCode::Char('s') | KeyCode::F(5) => self.act(),
             KeyCode::Char('x') => self.session.stop(),
             code => match self.pane {
@@ -377,9 +370,29 @@ impl Tui {
     fn open(&mut self) {
         self.session.open_entry(self.entry);
         self.row = 0;
-        self.pane = Pane::Form;
+        // An entry without options of its own has nothing to choose on the left.
+        self.pane = match self.session.entries().is_empty() {
+            true => Pane::Proposal,
+            false => Pane::Form,
+        };
         self.line = 0;
         self.scroll = 0;
+    }
+
+    /// Gives the keys to the other half; a form without lines takes none.
+    fn other_half(&mut self) {
+        self.pane = match self.pane {
+            Pane::Form => Pane::Proposal,
+            Pane::Proposal if self.session.entries().is_empty() => Pane::Proposal,
+            Pane::Proposal => Pane::Form,
+        };
+    }
+
+    /// Goes back to the main page, to the entry that was open.
+    fn home(&mut self) {
+        self.session.start_screen = true;
+        self.pane = Pane::Proposal;
+        self.line = 0;
     }
 
     /// Whether the chosen line holds a path, and whether it has to be a folder.
@@ -619,15 +632,28 @@ impl Tui {
 
     /// Draws the whole screen.
     pub fn draw(&mut self, frame: &mut Frame) {
-        if self.session.start_screen {
-            self.draw_start(frame);
-            return;
-        }
         let [status, body, keys] =
             Layout::vertical([Constraint::Length(2), Constraint::Min(3), Constraint::Length(1)])
                 .areas(frame.area());
         let [form, proposal] =
             Layout::horizontal([Constraint::Length(FORM_WIDTH), Constraint::Min(10)]).areas(body);
+        if self.session.start_screen {
+            let first = match &self.session.message {
+                Some(message) => Line::from(message.clone()).fg(Color::Red),
+                None if !self.matches.is_empty() => Line::from(self.matches.join("  ")),
+                None => {
+                    Line::from("Choose the character and describe its build, then open what you want to do.")
+                }
+            };
+            frame.render_widget(Paragraph::new(vec![first, Line::from("")]), status);
+            self.draw_form(frame, form);
+            self.draw_start(frame, proposal);
+            self.draw_menu(frame, form);
+            let line = self.keys(keys);
+            frame.render_widget(Paragraph::new(line).dim(), keys);
+            return;
+        }
+        self.areas.start.clear();
         self.draw_status(frame, status);
         self.draw_form(frame, form);
         self.draw_menu(frame, form);
@@ -636,37 +662,32 @@ impl Tui {
         frame.render_widget(Paragraph::new(line).dim(), keys);
     }
 
-    /// The start screen: what gdr does, as large entries in two columns.
-    fn draw_start(&mut self, frame: &mut Frame) {
-        const HEIGHT: u16 = 5;
-        let area = frame.area();
-        let width = area.width.min(120);
-        let [_, middle, _] = Layout::horizontal([
-            Constraint::Fill(1),
-            Constraint::Length(width),
+    /// The right half of the main page: what gdr does, as large entries
+    /// in two columns.
+    fn draw_start(&mut self, frame: &mut Frame, area: Rect) {
+        // A narrow half wraps the two lines of an entry.
+        let height: u16 = if area.width / 2 < 62 { 7 } else { 5 };
+        self.areas.proposal = Rect::default();
+        self.areas.rows.clear();
+        self.areas.copy = [Rect::default(); 2];
+        let rows = START.len().div_ceil(2) as u16;
+        let [title, body, _] = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Length(rows * height),
             Constraint::Fill(1),
         ])
         .areas(area);
-        let rows = START.len().div_ceil(2) as u16;
-        let [_, title, body, keys, _] = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(2),
-            Constraint::Length(rows * HEIGHT),
-            Constraint::Length(2),
-            Constraint::Fill(1),
-        ])
-        .areas(middle);
         frame.render_widget(
             Paragraph::new("gdr: what do you want to do?").bold().centered(),
             title,
         );
         let half = body.width / 2;
         self.areas.start = (0..START.len() as u16)
-            .map(|n| Rect::new(body.x + (n % 2) * half, body.y + (n / 2) * HEIGHT, half, HEIGHT))
+            .map(|n| Rect::new(body.x + (n % 2) * half, body.y + (n / 2) * height, half, height))
             .map(|entry| entry.intersection(area))
             .collect();
         for (n, (name, what, more)) in START.into_iter().enumerate() {
-            let chosen = self.entry == n;
+            let chosen = self.entry == n && self.pane == Pane::Proposal;
             let name = name.to_uppercase();
             let mut block = Block::bordered();
             let mut head = Line::from(name.clone()).bold();
@@ -675,15 +696,14 @@ impl Tui {
                 head = Line::from(format!("> {name} <")).bold().fg(Color::Yellow);
             }
             let text = vec![head, Line::from(what), Line::from(more).dim()];
-            frame.render_widget(Paragraph::new(text).centered().block(block), self.areas.start[n]);
+            frame.render_widget(
+                Paragraph::new(text)
+                    .centered()
+                    .wrap(Wrap { trim: true })
+                    .block(block),
+                self.areas.start[n],
+            );
         }
-        let [_, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(keys);
-        frame.render_widget(
-            Paragraph::new("Arrows choose   Enter open   q quit   (or click)")
-                .dim()
-                .centered(),
-            keys,
-        );
     }
 
     fn draw_status(&mut self, frame: &mut Frame, area: Rect) {
@@ -715,9 +735,11 @@ impl Tui {
             } else if let Some((_, what)) = session.list() {
                 Line::from(what)
             } else if session.plan_changed() {
-                Line::from("The answers changed since this plan. Plan again to take them in.")
+                Line::from("The description of the build changed since this plan. Plan again to take it in.")
             } else if session.guide.is_none() {
-                Line::from("Answer the questions and plan.")
+                Line::from(
+                    "Plan to see the skills and the devotion for the build described on the main page.",
+                )
             } else {
                 Line::from("The plan is shown, nothing is written into a savegame.")
             };
@@ -737,7 +759,7 @@ impl Tui {
         } else if session.saves_changed {
             Line::from("The savegames changed since this search. Search again to take them in.")
         } else if session.proposal.is_none() {
-            Line::from("Choose a character, set the options and search.")
+            Line::from("Set the options and search.")
         } else {
             Line::from("")
         };
@@ -772,14 +794,23 @@ impl Tui {
         }
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
-        let block = Block::bordered().title(if self.session.items {
-            " Filters ".to_string()
+        // The character is chosen on the main page; an entry names it.
+        let who = self.session.character().unwrap_or("no character");
+        let block = Block::bordered().title(if self.session.start_screen {
+            " Character and build ".to_string()
+        } else if self.session.items {
+            format!(" Filters: {who} ")
+        } else if self.session.duplicates || self.session.locked {
+            match self.session.list() {
+                Some((name, _)) => format!(" {name} "),
+                None => String::new(),
+            }
         } else if let Some((name, _)) = self.session.list() {
-            format!(" {name} ")
+            format!(" {name}: {who} ")
         } else if self.session.wizard {
-            " Build wizard ".to_string()
+            format!(" Build wizard: {who} ")
         } else {
-            " Form ".to_string()
+            format!(" Form: {who} ")
         });
         self.areas.form = block.inner(area);
         self.areas.form_skip = skip;
@@ -1000,6 +1031,9 @@ impl Tui {
             "Up/Down name  Space tick  Esc close".to_string()
         } else {
             match self.pane {
+                Pane::Proposal if self.session.start_screen => {
+                    "Arrows choose  Enter open  (or click)".to_string()
+                }
                 Pane::Form => {
                     "Up/Down line  Enter edit or switch  Left/Right change  Del restore".to_string()
                 }
@@ -1013,16 +1047,19 @@ impl Tui {
                 Pane::Proposal => "Up/Down row  l lock  o rule out  PgUp/PgDn scroll".to_string(),
             }
         };
-        let buttons = [
-            (search, Button::Search),
-            ("Esc start screen", Button::Start),
-            ("Tab other half", Button::OtherHalf),
-            ("q quit", Button::Quit),
-        ];
+        let buttons: &[(&str, Button)] = match self.session.start_screen {
+            true => &[("Tab other half", Button::OtherHalf), ("q quit", Button::Quit)],
+            false => &[
+                (search, Button::Search),
+                ("Esc start screen", Button::Start),
+                ("Tab other half", Button::OtherHalf),
+                ("q quit", Button::Quit),
+            ],
+        };
         self.areas.keys = area.y;
         self.areas.buttons.clear();
         let mut text = String::new();
-        for (label, button) in buttons {
+        for (label, button) in buttons.iter().copied() {
             let from = area.x + text.chars().count() as u16;
             text.push_str(label);
             self.areas

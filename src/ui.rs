@@ -82,7 +82,20 @@ pub fn tick(session: &mut Session, ctx: &egui::Context) {
 /// Draws one frame of the window.
 pub fn show(session: &mut Session, ui: &mut egui::Ui) {
     if session.start_screen {
-        egui::CentralPanel::default().show(ui, |ui| start(session, ui));
+        // The main page: the character and its build on the left, what
+        // gdr does on the right.
+        egui::Panel::left("description")
+            .default_size(420.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| form(session, ui));
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            if let Some(message) = &session.message {
+                ui.colored_label(Color32::from_rgb(0xE0, 0x60, 0x50), message);
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| start(session, ui));
+        });
         return;
     }
     // Esc goes back to the start screen, unless it closes a menu or ends typing.
@@ -115,11 +128,11 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
     });
 }
 
-/// The start screen: what gdr does, as large buttons in two columns.
+/// The right half of the main page: what gdr does, as large buttons in
+/// two columns.
 fn start(session: &mut Session, ui: &mut egui::Ui) {
-    let rows = START.len().div_ceil(2) as f32;
     ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() - 60.0 - rows * 150.0).max(0.0) / 2.0);
+        ui.add_space(12.0);
         ui.heading("What do you want to do?");
         ui.add_space(24.0);
     });
@@ -128,7 +141,7 @@ fn start(session: &mut Session, ui: &mut egui::Ui) {
         for (entry, (name, what, more)) in START.into_iter().enumerate() {
             columns[entry % 2].vertical_centered(|ui| {
                 let button = egui::Button::new(RichText::new(name).size(26.0).strong())
-                    .min_size(egui::vec2(420.0, 70.0));
+                    .min_size(egui::vec2(300.0, 70.0));
                 if ui.add(button).clicked() {
                     open = Some(entry);
                 }
@@ -224,10 +237,16 @@ fn items(session: &mut Session, ui: &mut egui::Ui) {
 
 fn form(session: &mut Session, ui: &mut egui::Ui) {
     let searching = session.searching().is_some();
+    if session.start_screen {
+        ui.strong("Character and build");
+        ui.add_space(4.0);
+        fields(session, ui, searching);
+        return;
+    }
     ui.horizontal(|ui| {
         if ui
             .button("Start screen")
-            .on_hover_text("back to the choice of what to do (Esc)")
+            .on_hover_text("back to the character, its build and the choice of what to do (Esc)")
             .clicked()
         {
             session.start_screen = true;
@@ -267,8 +286,18 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
             session.search();
         }
     });
+    // The character is chosen on the main page; an entry names it.
+    if !session.duplicates && !session.locked {
+        ui.label(format!("For {}", session.character().unwrap_or("no character")));
+    }
     ui.add_space(4.0);
+    fields(session, ui, searching);
+}
+
+/// The lines of the form, each with its label.
+fn fields(session: &mut Session, ui: &mut egui::Ui, searching: bool) {
     let mut folders = false;
+    let with_folders = session.start_screen;
     egui::Grid::new("fields").num_columns(2).show(ui, |ui| {
         for entry in session.entries() {
             match entry {
@@ -312,8 +341,9 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
             ui.end_row();
         }
     });
-    if (ui.button("Use these folders").clicked()
-        || (folders && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+    if with_folders
+        && (ui.button("Use these folders").clicked()
+            || (folders && ui.input(|i| i.key_pressed(egui::Key::Enter))))
         && !searching
     {
         session.apply_folders();
@@ -416,9 +446,9 @@ fn status(session: &Session, ui: &mut egui::Ui) {
                 ui.label(what);
             }
         } else if session.plan_changed() {
-            ui.label("The answers changed since this plan. Plan again to take them in.");
+            ui.label("The description of the build changed since this plan. Plan again to take it in.");
         } else if session.guide.is_none() && session.message.is_none() {
-            ui.label("Answer the questions and plan.");
+            ui.label("Plan to see the skills and the devotion for the build described on the main page.");
         } else if session.guide.is_some() {
             ui.label("The plan is shown, nothing is written into a savegame.");
         }
@@ -429,7 +459,7 @@ fn status(session: &Session, ui: &mut egui::Ui) {
     } else if session.saves_changed {
         ui.label("The savegames changed since this search. Search again to take them in.");
     } else if session.proposal.is_none() && session.message.is_none() {
-        ui.label("Choose a character, set the options and search.");
+        ui.label("Set the options and search.");
     }
     if let Some(proposal) = &session.proposal {
         ui.label(verdict(proposal, session.took));

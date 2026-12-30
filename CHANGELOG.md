@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.6.0]
 
 ### Changed
+- The front ends start with one main page: the character and the description of its build on the left, what gdr does on the right; the character is chosen only there, and an entry asks only for what steers its own run ([gdr-1107](https://github.com/paxel/grimdawnresistor/issues/109)).
 - What is set for a character is saved as soon as a field changes, not only when the character is left ([gdr-1110](https://github.com/paxel/grimdawnresistor/issues/112)).
 - The main and the second damage type of a build may each hold several types; the main ones count full and the second ones half, for skills, devotion and gear ([gdr-1109](https://github.com/paxel/grimdawnresistor/issues/111)).
 - The gear search takes the damage types and the weapons from the questions of the build wizard, and proposes the second weapon set when "Second weapons" names one ([gdr-1108](https://github.com/paxel/grimdawnresistor/issues/110)).

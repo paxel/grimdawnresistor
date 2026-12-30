@@ -7,7 +7,7 @@ use common::machine;
 use grimdawnresistor::form::{Form, WIZARD_FIELDS};
 use grimdawnresistor::item::Slot;
 use grimdawnresistor::paths::PathSettings;
-use grimdawnresistor::session::{Entry, Session};
+use grimdawnresistor::session::Session;
 use grimdawnresistor::settings::Settings;
 
 /// Waits for the running search and takes its result in.
@@ -354,14 +354,30 @@ fn auto_mode_searches_when_the_saves_change_and_beeps_at_a_new_outfit() {
 }
 
 #[test]
-fn the_form_lists_the_character_the_options_the_ruled_out_items_and_the_folders() {
+fn the_main_page_lists_the_character_the_build_and_the_folders_and_an_entry_its_own_options() {
     use grimdawnresistor::session::Entry;
     let (folders, env) = machine("session-entries");
     let mut session = Session::start(env, folders);
+    // The main page: the character, the description of its build, the folders.
+    assert!(session.start_screen);
     let entries = session.entries();
     assert_eq!(entries[0], Entry::Character);
-    assert_eq!(entries.len(), 1 + grimdawnresistor::form::FIELDS.len() + 2);
+    assert_eq!(entries.len(), 1 + WIZARD_FIELDS.len() + 2);
     assert_eq!(entries[entries.len() - 2..], [Entry::GameDir, Entry::SaveDir]);
+    // The gear search: what steers its run, and nothing of the character.
+    session.open(false);
+    let entries = session.entries();
+    assert_eq!(entries.len(), grimdawnresistor::form::FIELDS.len());
+    assert!(entries.iter().all(|entry| matches!(entry, Entry::Field(_))));
+    // The other entries ask for nothing, or for their own filters.
+    session.open(true);
+    assert!(session.entries().is_empty());
+    session.open_quests();
+    assert_eq!(
+        session.entries().len(),
+        grimdawnresistor::form::QUEST_FIELDS.len()
+    );
+    session.open(false);
     session.form.build.damage = "fire".to_string();
     session.search();
     finish(&mut session);
@@ -371,7 +387,7 @@ fn the_form_lists_the_character_the_options_the_ruled_out_items_and_the_folders(
         .unwrap();
     session.rule_out(&name, &key);
     let entries = session.entries();
-    assert_eq!(entries[entries.len() - 3], Entry::RuledOut(0));
+    assert_eq!(entries[entries.len() - 1], Entry::RuledOut(0));
 }
 
 #[test]
@@ -501,7 +517,7 @@ fn the_duplicates_are_listed_at_once_and_ask_for_no_character() {
     let mut session = Session::start(env, folders);
     session.open_duplicates();
     assert!(session.duplicates && !session.start_screen);
-    assert_eq!(session.entries(), vec![Entry::GameDir, Entry::SaveDir]);
+    assert!(session.entries().is_empty());
     let text: Vec<String> = session
         .shown()
         .into_iter()
@@ -522,11 +538,8 @@ fn the_shrines_of_the_chosen_character_are_listed_at_once() {
     let mut session = Session::start(env, folders);
     session.open_shrines();
     assert!(session.shrines && !session.start_screen);
-    // Only the character and the folders are asked for.
-    assert_eq!(
-        session.entries(),
-        vec![Entry::Character, Entry::GameDir, Entry::SaveDir]
-    );
+    // Nothing is asked for: the character is chosen on the main page.
+    assert!(session.entries().is_empty());
     let lines = |session: &Session| -> Vec<String> {
         session
             .shown()
@@ -557,10 +570,8 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     assert!(session.wizard && !session.start_screen);
     session.open(false);
     assert!(!session.wizard);
-    // The wizard is a second mode: its questions take the place of the
-    // options of the gear search.
-    let gear = session.entries().len();
-    session.wizard = true;
+    // The questions of the wizard describe the build on the main page.
+    session.start_screen = true;
     let labels: Vec<&str> = session
         .entries()
         .into_iter()
@@ -571,7 +582,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
         .collect();
     assert_eq!(labels.len(), 14);
     assert_eq!(labels[0], "Masteries");
-    assert_ne!(session.entries().len(), gear);
+    session.open(true);
     assert!(session.guide.is_none());
     assert!(!session.plan_changed());
 

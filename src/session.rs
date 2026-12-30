@@ -48,7 +48,7 @@ pub const START: [(&str, &str, &str); 7] = [
     ),
     (
         "Build wizard",
-        "Plan skills and devotion for a character or a new one",
+        "Plan skills and devotion for a character",
         "from a few questions, level by level and point by point.",
     ),
     (
@@ -357,39 +357,30 @@ impl Session {
     }
 
     /// The lines of the form, in the order both front ends show them.
+    /// The main page holds the character, the description of its build
+    /// and the folders; an entry holds only what steers its own run.
     pub fn entries(&self) -> Vec<Entry> {
-        if self.items {
-            let mut entries = vec![Entry::Character];
-            entries.extend(SHOP_FIELDS.iter().map(Entry::Field));
-            entries.push(Entry::GameDir);
-            entries.push(Entry::SaveDir);
-            return entries;
-        }
-        if self.duplicates || self.locked {
-            return vec![Entry::GameDir, Entry::SaveDir];
-        }
-        if self.quests {
-            let mut entries = vec![Entry::Character];
-            entries.extend(QUEST_FIELDS.iter().map(Entry::Field));
-            entries.push(Entry::GameDir);
-            entries.push(Entry::SaveDir);
-            return entries;
-        }
-        if self.shrines {
-            return vec![Entry::Character, Entry::GameDir, Entry::SaveDir];
-        }
-        if self.wizard {
+        if self.start_screen {
             let mut entries = vec![Entry::Character];
             entries.extend(WIZARD_FIELDS.iter().map(Entry::Field));
             entries.push(Entry::GameDir);
             entries.push(Entry::SaveDir);
             return entries;
         }
-        let mut entries = vec![Entry::Character];
-        entries.extend(FIELDS.iter().map(Entry::Field));
+        if self.items {
+            return SHOP_FIELDS.iter().map(Entry::Field).collect();
+        }
+        if self.duplicates || self.locked {
+            return Vec::new();
+        }
+        if self.quests {
+            return QUEST_FIELDS.iter().map(Entry::Field).collect();
+        }
+        if self.shrines || self.wizard {
+            return Vec::new();
+        }
+        let mut entries: Vec<Entry> = FIELDS.iter().map(Entry::Field).collect();
         entries.extend((0..self.form.ruled_out.len()).map(Entry::RuledOut));
-        entries.push(Entry::GameDir);
-        entries.push(Entry::SaveDir);
         entries
     }
 

@@ -56,7 +56,7 @@ fn click(harness: &mut Harness<'static, Session>, label: &str, number: usize) {
 fn the_window_shows_the_form_and_the_proposal_after_a_search() {
     let mut harness = window("ui-search");
     for label in [
-        "Character",
+        "For Hero",
         "Mode",
         "Resistance goal",
         "Difficulty",
@@ -72,15 +72,15 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
         "Respec",
         "Time limit",
         "Auto mode",
-        "Game folder",
-        "Save folder",
     ] {
         assert!(
             harness.get_all_by_label(label).count() > 0,
             "no {label} in the window"
         );
     }
-    harness.get_by_label("Choose a character, set the options and search.");
+    // The character and the folders are on the main page.
+    assert_eq!(harness.query_all_by_label("Game folder").count(), 0);
+    harness.get_by_label("Set the options and search.");
 
     click(&mut harness, "Search", 0);
     finish(&mut harness);
@@ -159,12 +159,13 @@ fn known_names_are_ticked_in_a_menu() {
 }
 
 #[test]
-fn the_window_has_the_build_wizard_as_a_second_mode() {
+fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     let mut harness = window("ui-wizard");
-    // The window starts with the start screen: two large buttons, each
-    // with what it does, and nothing of the form.
+    // The window starts with the main page: the character and its build
+    // on the left, a large button for everything gdr does on the right.
     harness.state_mut().start_screen = true;
     harness.run_steps(3);
+    harness.get_by_label("Character and build");
     harness.get_by_label("What do you want to do?");
     harness.get_by_label("Gear search");
     harness.get_by_label(
@@ -173,15 +174,13 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     harness.get_by_label("Duplicates");
     harness.get_by_label("List the blue items you own more than once, with where each copy lies.");
     harness.get_by_label("Item database");
-    assert_eq!(harness.query_all_by_label("Character").count(), 0);
-    click(&mut harness, "Build wizard", 0);
-    assert!(harness.state().wizard && !harness.state().start_screen);
     for label in [
         "Character",
         "Masteries",
         "Main damage source",
         "Second damage source",
         "Build weapons",
+        "Second weapons",
         "Main damage types",
         "Second damage types",
         "Staying alive",
@@ -200,7 +199,12 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
         );
     }
     assert_eq!(harness.query_all_by_label("Resistance goal").count(), 0);
-    harness.get_by_label("Answer the questions and plan.");
+    // The wizard plans for the build of the main page and asks nothing.
+    click(&mut harness, "Build wizard", 0);
+    assert!(harness.state().wizard && !harness.state().start_screen);
+    harness.get_by_label("For Hero");
+    assert_eq!(harness.query_all_by_label("Masteries").count(), 0);
+    harness.get_by_label("Plan to see the skills and the devotion for the build described on the main page.");
 
     // The plan for the chosen character.
     click(&mut harness, "Plan", 0);
@@ -211,7 +215,7 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     harness.get_by_label("The plan is shown, nothing is written into a savegame.");
     assert!(harness.state().form.build.planned);
 
-    // Back in the gear search the answers have set its options.
+    // Back on the main page the gear search opens.
     click(&mut harness, "Start screen", 0);
     assert!(harness.state().start_screen);
     click(&mut harness, "Gear search", 0);

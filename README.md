@@ -216,15 +216,19 @@ the penalty of the difficulty.
 
 ### The front ends
 
-The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
-gdr does as large entries: the gear search, the [build wizard](#the-build-wizard), the
+The window (`gdr`) and the terminal front end (`gdr --tui`) start with the main page. Its left
+half holds the character and the description of its build: the questions of the
+[build wizard](#the-build-wizard), and the game and save folder. The character is chosen
+here and nowhere else, and everything gdr does reads this one description. Its right half
+offers what gdr does as large entries: the gear search, the build wizard, the
 [shrines](#the-shrines), the [duplicates](#the-duplicates), the
 [item database](#the-item-database), the [quests](#the-quests) and the
-[locked places](#the-locked-places). An
-entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
+[locked places](#the-locked-places). An entry is opened with a click, or in the terminal with
+`Tab` to the right half, the arrow keys and `Enter`; `Esc` goes back to the main page. An entry
+names the character it works for and asks only for what steers its own run.
 
-In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
-option of the table above. Counted resistances, locked slots and mules are ticked
+In the gear search both do the same: set the options in the form, search. The form has a field
+for every option of the table above. Counted resistances, locked slots and mules are ticked
 in a menu instead of typed. The proposal then shows the same rows and details as the command
 line prints.
 
@@ -251,14 +255,14 @@ set in the form are written to the configuration file.
 
 | Key in `gdr --tui`     | Does                                                |
 |------------------------|-----------------------------------------------------|
-| `Tab`                  | switch between the form and the proposal            |
+| `Tab`                  | switch between the left and the right half          |
 | `Up`, `Down`           | move to another line or row                         |
 | `Enter`                | edit a text, `Enter` again ends it; open a menu     |
 | space                  | tick a name in a menu; `Esc` closes the menu        |
 | `Tab` while typing     | complete a path: game or save folder                |
 | `Left`, `Right`, space | change a choice or a switch, or the character       |
 | `s`                    | search; in the build wizard: plan                   |
-| `Esc`                  | back to the start screen                            |
+| `Esc`                  | back to the main page                               |
 | `x`                    | stop the search                                     |
 | `l`                    | lock or unlock the slot of the row                  |
 | `o`                    | rule out the item of the row                        |
@@ -289,10 +293,9 @@ gdr "My Character" --wizard                    # default answers
 gdr "My Character" --wizard --main-damage pierce --build-weapons dual
 ```
 
-In the window and the terminal front end the wizard is the second entry of the start screen.
-Its questions take the place of the options of the gear search; "Plan" (`s`) makes the
-plan for the chosen character. The wizard plans for a character that exists: create it in
-the game first.
+In the window and the terminal front end the questions are answered on the main page, and the
+wizard is the second entry there: "Plan" (`s`) makes the plan for the chosen character. The
+wizard plans for a character that exists: create it in the game first.
 
 | Question              | Option             | Answers                                            |
 |-----------------------|--------------------|----------------------------------------------------|

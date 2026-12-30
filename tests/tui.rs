@@ -120,7 +120,7 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
     let mut tui = tui("tui-search");
     let text = screen(&mut tui);
     for label in [
-        "Character",
+        " Form: Hero ",
         "Mode",
         "Resistance goal",
         "Difficulty",
@@ -136,16 +136,13 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
         "Respec",
         "Time limit",
         "Auto mode",
-        "Game folder",
-        "Save folder",
     ] {
         assert!(text.contains(label), "no {label} on screen:\n{text}");
     }
-    assert!(
-        text.contains("Choose a character, set the options and search."),
-        "{text}"
-    );
-    assert!(chosen_line(&mut tui).starts_with("Character            Hero"));
+    // The character and the folders are on the main page.
+    assert!(!text.contains("Game folder"), "{text}");
+    assert!(text.contains("Set the options and search."), "{text}");
+    assert!(chosen_line(&mut tui).starts_with("Mode"));
 
     search(&mut tui);
     let text = screen(&mut tui);
@@ -192,7 +189,11 @@ fn typing_goes_into_the_chosen_text_and_choices_step() {
     assert!(tui.session.searching().is_none());
     assert_eq!(tui.session.form.target, "70");
 
-    // The other character has a form of its own.
+    // The other character has a form of its own; it is chosen on the
+    // main page.
+    press(&mut tui, KeyCode::Esc);
+    assert!(tui.session.start_screen);
+    press(&mut tui, KeyCode::Tab);
     go_to(&mut tui, "Character");
     press(&mut tui, KeyCode::Right);
     assert_eq!(tui.session.character(), Some("Second Hero"));
@@ -309,6 +310,9 @@ fn tab_completes_a_path_that_is_typed() {
     }
     let dir = dir.display().to_string();
     let mut tui = tui("tui-complete-game");
+    // The folders are on the main page.
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Tab);
 
     // A folder field takes folders, and says what it found.
     go_to(&mut tui, "Game folder");
@@ -327,7 +331,7 @@ fn tab_completes_a_path_that_is_typed() {
     press(&mut tui, KeyCode::Esc);
 
     // In a field that holds no path Tab ends the typing, as before.
-    go_to(&mut tui, "Target");
+    go_to(&mut tui, "Masteries");
     press(&mut tui, KeyCode::Enter);
     press(&mut tui, KeyCode::Tab);
     assert!(!tui.editing);
@@ -412,7 +416,7 @@ fn the_mouse_fills_in_the_form_and_searches() {
     click(&mut tui, "Counted resistances", 0);
     click(&mut tui, "Counted resistances", 0);
     click(&mut tui, "[ ] fire", 0);
-    click(&mut tui, "Choose a character", 0);
+    click(&mut tui, "Set the options", 0);
     assert!(tui.menu.is_none());
 
     // The wheel over the form moves the chosen line.
@@ -489,90 +493,20 @@ fn rows_with_something_to_do_stand_out() {
 }
 
 #[test]
-fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
+fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     let (folders, env) = machine("tui-wizard");
     let mut tui = Tui::new(Session::start(env, folders));
-    // The start screen offers both, and nothing else is drawn yet.
+    // The main page: the character and its build on the left, what gdr
+    // does on the right.
     let text = screen(&mut tui);
     for words in [
-        "what do you want to do?",
-        "> GEAR SEARCH <",
-        "Propose the best equipment for a character",
-        "BUILD WIZARD",
-        "Plan skills and devotion for a character or a new one",
-        "ITEM DATABASE",
-        "Arrows choose   Enter open   q quit",
-    ] {
-        assert!(text.contains(words), "no {words} on the start screen:\n{text}");
-    }
-    assert!(!text.contains(" Form "), "{text}");
-    assert!(!text.contains("> BUILD WIZARD <"), "{text}");
-    // Keys of the modes do nothing here.
-    press(&mut tui, KeyCode::Char('s'));
-    assert!(tui.session.start_screen && tui.session.searching().is_none());
-
-    // Enter opens the chosen entry: the gear search first.
-    press(&mut tui, KeyCode::Enter);
-    assert!(!tui.session.start_screen && !tui.session.wizard);
-    let text = screen(&mut tui);
-    assert!(text.contains(" Form "), "{text}");
-    assert!(text.contains("Esc start screen"), "{text}");
-
-    // The third entry lists the shrines of the chosen character at once.
-    press(&mut tui, KeyCode::Esc);
-    press(&mut tui, KeyCode::Right);
-    press(&mut tui, KeyCode::Right);
-    let text = screen(&mut tui);
-    assert!(text.contains("> SHRINES <"), "{text}");
-    press(&mut tui, KeyCode::Enter);
-    assert!(tui.session.shrines);
-    let text = screen(&mut tui);
-    for part in [" Shrines ", "Shrines of Hero", "Burial Hill", "s read again"] {
-        assert!(text.contains(part), "{part} is missing in\n{text}");
-    }
-    assert!(!text.contains("Masteries"), "{text}");
-
-    // The fourth entry lists the duplicates of blue items; it asks for no
-    // character.
-    press(&mut tui, KeyCode::Esc);
-    press(&mut tui, KeyCode::Right);
-    let text = screen(&mut tui);
-    assert!(text.contains("> DUPLICATES <"), "{text}");
-    press(&mut tui, KeyCode::Enter);
-    assert!(tui.session.duplicates);
-    let text = screen(&mut tui);
-    for part in [" Duplicates ", "Duplicates of blue items", "s read again"] {
-        assert!(text.contains(part), "{part} is missing in\n{text}");
-    }
-    assert!(!text.contains("Character"), "{text}");
-    // The entries stand in two columns: Down and Up go a row further,
-    // and stop at the last and the first row.
-    press(&mut tui, KeyCode::Esc);
-    press(&mut tui, KeyCode::Down);
-    press(&mut tui, KeyCode::Up);
-    press(&mut tui, KeyCode::Up);
-    let text = screen(&mut tui);
-    assert!(text.contains("> BUILD WIZARD <"), "{text}");
-    press(&mut tui, KeyCode::Left);
-
-    // Esc goes back; Right chooses the wizard, Enter opens it: its
-    // questions take the place of the options of the gear search.
-    press(&mut tui, KeyCode::Esc);
-    assert!(tui.session.start_screen);
-    press(&mut tui, KeyCode::Right);
-    let text = screen(&mut tui);
-    assert!(text.contains("> BUILD WIZARD <"), "{text}");
-    press(&mut tui, KeyCode::Enter);
-    assert!(tui.session.wizard);
-    let text = screen(&mut tui);
-    for label in [
-        " Build wizard ",
-        " Build plan ",
-        "Character",
+        " Character and build ",
+        "Character            Hero",
         "Masteries",
         "Main damage source",
         "Second damage source",
         "Build weapons",
+        "Second weapons",
         "Main damage types",
         "Second damage types",
         "Staying alive",
@@ -583,13 +517,25 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Skills to keep",
         "Build around",
         "Game folder",
-        "Answer the questions and plan.",
-        "s plan",
-        "Esc start screen",
+        "Save folder",
+        "what do you want to do?",
+        "GEAR SEARCH",
+        "Propose the best equipment for a character",
+        "BUILD WIZARD",
+        "Plan skills and devotion for a character",
+        "ITEM DATABASE",
+        "Tab other half",
     ] {
-        assert!(text.contains(label), "no {label} on the screen:\n{text}");
+        assert!(text.contains(words), "no {words} on the main page:\n{text}");
     }
+    assert!(!text.contains(" Form"), "{text}");
     assert!(!text.contains("Resistance goal"), "{text}");
+    // The keys start on the left: no entry is marked yet.
+    assert!(!text.contains("> GEAR SEARCH <"), "{text}");
+    assert!(chosen_line(&mut tui).starts_with("Character            Hero"));
+    // Keys of the entries do nothing here.
+    press(&mut tui, KeyCode::Char('s'));
+    assert!(tui.session.start_screen && tui.session.searching().is_none());
 
     // A choice steps.
     go_to(&mut tui, "Main damage source");
@@ -601,6 +547,76 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     tick(&mut tui, "Skills to keep", "Swing");
     assert_eq!(tui.session.form.build.keep, "Swing");
 
+    // Tab goes to the entries, Enter opens the chosen one: the gear
+    // search first. It names the character and asks for no build.
+    press(&mut tui, KeyCode::Tab);
+    assert!(screen(&mut tui).contains("> GEAR SEARCH <"));
+    press(&mut tui, KeyCode::Enter);
+    assert!(!tui.session.start_screen && !tui.session.wizard);
+    let text = screen(&mut tui);
+    assert!(text.contains(" Form: Hero "), "{text}");
+    assert!(text.contains("Esc start screen"), "{text}");
+    assert!(!text.contains("Main damage source"), "{text}");
+
+    // The third entry lists the shrines of the chosen character at once.
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Right);
+    press(&mut tui, KeyCode::Right);
+    let text = screen(&mut tui);
+    assert!(text.contains("> SHRINES <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.shrines);
+    let text = screen(&mut tui);
+    for part in [
+        " Shrines: Hero ",
+        "Shrines of Hero",
+        "Burial Hill",
+        "s read again",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("Masteries"), "{text}");
+    // It has nothing to set: the keys stay with the list.
+    press(&mut tui, KeyCode::Tab);
+    assert_eq!(tui.pane, Pane::Proposal);
+
+    // The fourth entry lists the duplicates of blue items; it is about
+    // no character.
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Right);
+    let text = screen(&mut tui);
+    assert!(text.contains("> DUPLICATES <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.duplicates);
+    let text = screen(&mut tui);
+    for part in [" Duplicates ", "Duplicates of blue items", "s read again"] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("Hero "), "{text}");
+    // The entries stand in two columns: Down and Up go a row further,
+    // and stop at the last and the first row.
+    press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Up);
+    press(&mut tui, KeyCode::Up);
+    let text = screen(&mut tui);
+    assert!(text.contains("> BUILD WIZARD <"), "{text}");
+
+    // Enter opens the wizard: it plans for the build of the main page.
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.wizard);
+    let text = screen(&mut tui);
+    for label in [
+        " Build wizard: Hero ",
+        " Build plan ",
+        "Plan to see the skills and the devotion for the build described on the main page.",
+        "s plan",
+        "Esc start screen",
+    ] {
+        assert!(text.contains(label), "no {label} on the screen:\n{text}");
+    }
+    assert!(!text.contains("Masteries"), "{text}");
+
     // `s` plans: the plan is drawn, turning points and headings apart.
     press(&mut tui, KeyCode::Char('s'));
     assert_eq!(tui.session.message, None);
@@ -611,35 +627,37 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "{text}"
     );
 
-    // The plan scrolls with the keys of the other half.
-    press(&mut tui, KeyCode::Tab);
+    // The plan scrolls.
     press(&mut tui, KeyCode::PageDown);
     let text = screen(&mut tui);
     assert!(!text.contains("Build plan for Hero, level 30"), "{text}");
     assert!(text.contains("Level "), "{text}");
 
-    // A changed answer is said; `w` goes back to the gear search.
+    // A click on the bottom line goes back to the main page; a changed
+    // description is said when the wizard is opened again, and the plan
+    // is still there.
+    click(&mut tui, "Esc start screen", 2);
+    assert!(tui.session.start_screen);
     press(&mut tui, KeyCode::Tab);
     go_to(&mut tui, "Buttons");
     press(&mut tui, KeyCode::Right);
+    screen(&mut tui);
+    click(&mut tui, "BUILD WIZARD", 2);
+    assert!(tui.session.wizard && !tui.session.start_screen);
     let text = screen(&mut tui);
-    assert!(text.contains("The answers changed since this plan."), "{text}");
-    // A click on the bottom line goes back to the start screen, a click
-    // on an entry opens it.
-    click(&mut tui, "Esc start screen", 2);
-    assert!(tui.session.start_screen);
+    assert!(
+        text.contains("The description of the build changed since this plan."),
+        "{text}"
+    );
+    press(&mut tui, KeyCode::PageUp);
+    assert!(screen(&mut tui).contains("Build plan for Hero, level 30"));
+    // A click on an entry opens it.
+    press(&mut tui, KeyCode::Esc);
     screen(&mut tui);
     click(&mut tui, "GEAR SEARCH", 2);
     assert!(!tui.session.start_screen && !tui.session.wizard);
     let text = screen(&mut tui);
     assert!(text.contains("Resistance goal"), "{text}");
-    assert!(!text.contains("Main damage source"), "{text}");
-    // The plan is still there when the wizard is opened again.
-    press(&mut tui, KeyCode::Esc);
-    screen(&mut tui);
-    click(&mut tui, "BUILD WIZARD", 2);
-    let text = screen(&mut tui);
-    assert!(text.contains("Build plan for Hero, level 30"), "{text}");
 }
 
 #[test]
@@ -680,6 +698,8 @@ fn the_clipboard_sequence_carries_the_text_in_base64() {
 fn the_item_database_is_searched_and_an_item_is_remembered() {
     let (folders, env) = machine("tui-items");
     let mut tui = Tui::new(Session::start(env, folders));
+    // The entries are the right half of the main page.
+    press(&mut tui, KeyCode::Tab);
     // The fifth entry of the start screen.
     for _ in 0..4 {
         press(&mut tui, KeyCode::Right);
@@ -691,7 +711,7 @@ fn the_item_database_is_searched_and_an_item_is_remembered() {
     // The hero is level 30: the ring for level 60 is not shown.
     let text = screen(&mut tui);
     for part in [
-        " Filters ",
+        " Filters: Hero ",
         " Item database ",
         "1 items and sets found.",
         "Ember Band  (legendary ring, level 20)",
@@ -760,6 +780,8 @@ fn the_item_database_is_searched_and_an_item_is_remembered() {
 fn the_quests_of_the_character_are_listed() {
     let (folders, env) = machine("tui-quests");
     let mut tui = Tui::new(Session::start(env, folders));
+    // The entries are the right half of the main page.
+    press(&mut tui, KeyCode::Tab);
     // The sixth entry of the start screen.
     for _ in 0..5 {
         press(&mut tui, KeyCode::Right);
@@ -770,7 +792,7 @@ fn the_quests_of_the_character_are_listed() {
     assert!(tui.session.quests);
     let text = screen(&mut tui);
     for part in [
-        " Quests ",
+        " Quests: Hero ",
         "Quests of Hero, normal",
         "Under way: 1",
         "Old Town: The Road (main story), step 2 of 3",
@@ -804,6 +826,8 @@ fn the_quests_of_the_character_are_listed() {
 fn the_locked_places_are_listed() {
     let (folders, env) = machine("tui-locked");
     let mut tui = Tui::new(Session::start(env, folders));
+    // The entries are the right half of the main page.
+    press(&mut tui, KeyCode::Tab);
     // The seventh entry of the start screen.
     for _ in 0..6 {
         press(&mut tui, KeyCode::Right);
