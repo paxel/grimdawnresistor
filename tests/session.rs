@@ -144,6 +144,11 @@ fn each_character_keeps_its_own_form_across_sessions() {
         assert_eq!(session.form, Form::default());
         assert!(session.proposal.is_none());
         session.form.mode = "tank".to_string();
+        // A change is in the file as soon as the front end ticks again.
+        session.form.build.survive = "leech".to_string();
+        session.poll();
+        let stored = Settings::load(&env.characters_file().unwrap()).unwrap();
+        assert_eq!(stored.form("Second Hero").build.survive, "leech");
     }
     let file = env.characters_file().unwrap();
     let stored = Settings::load(&file).unwrap();

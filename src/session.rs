@@ -971,6 +971,8 @@ impl Session {
     /// now and then whether the savegames changed. True when something
     /// changed that a front end shows.
     pub fn poll(&mut self) -> bool {
+        // What changed in the form is kept at once, not only on leaving.
+        self.remember();
         let mut changed = false;
         let finished = match &self.job {
             Some(job) => match job.result.try_recv() {

@@ -243,8 +243,10 @@ line prints.
   run to run, is shown without a beep. The beep is played with `pw-play`, `paplay` or `aplay`,
   whichever is there; the terminal front end rings the terminal bell as well.
 
-The form of each character is remembered in `characters.toml` next to the configuration file
-(`~/.config/gdr/characters.toml` on Linux), ruled-out items included. The game and save folder
+The form of each character, with the description of its build, is remembered in
+`characters.toml` next to the configuration file (`~/.config/gdr/characters.toml` on Linux),
+ruled-out items included. It is written as soon as a field changes, and choosing a character
+loads what was kept for it. The game and save folder
 set in the form are written to the configuration file.
 
 | Key in `gdr --tui`     | Does                                                |
