@@ -437,7 +437,9 @@ Twin Falls Rift
   one too; it can be the better start.
 - A shrine below the ground stands under the riftgate of its area, without metres: where the
   game keeps a cave says nothing about its entrance.
-- North is the top of the map of the game.
+- North is the top of the map of the game. The direction was measured against the riftgate map
+  of acts 1 to 4; in the later acts that map is drawn more freely and the direction is not
+  checked.
 - The window also draws a sketch for each part of the story with a shrine above the ground:
   riftgates as squares, restored shrines grey, open ones bright with a line from their riftgate.
 
