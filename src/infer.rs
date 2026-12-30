@@ -147,7 +147,8 @@ impl Questions {
     }
 
     /// The text of a question that can be read from a character.
-    fn answer(&self, id: FieldId) -> Option<&String> {
+    /// The answer to a question of the description as it stands.
+    pub fn answer(&self, id: FieldId) -> Option<&String> {
         Some(match id {
             FieldId::BuildMasteries => &self.masteries,
             FieldId::BuildSource => &self.source,

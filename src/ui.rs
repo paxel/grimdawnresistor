@@ -243,6 +243,9 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
     let searching = session.searching().is_some();
     if session.start_screen {
         ui.strong("Character and build");
+        if let Some((what, time)) = session.loading() {
+            ui.label(format!("{what}, {} s", time.as_secs()));
+        }
         ui.add_space(4.0);
         fields(session, ui, searching);
         return;

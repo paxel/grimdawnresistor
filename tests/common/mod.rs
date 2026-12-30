@@ -1475,3 +1475,14 @@ pub fn settle(session: &mut grimdawnresistor::session::Session) {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
+
+/// A session whose character has been read.
+#[allow(dead_code)]
+pub fn started(
+    env: grimdawnresistor::paths::Environment,
+    given: grimdawnresistor::paths::PathSettings,
+) -> grimdawnresistor::session::Session {
+    let mut session = grimdawnresistor::session::Session::start(env, given);
+    settle(&mut session);
+    session
+}

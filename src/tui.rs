@@ -651,6 +651,10 @@ impl Tui {
             let first = match &self.session.message {
                 Some(message) => Line::from(message.clone()).fg(Color::Red),
                 None if !self.matches.is_empty() => Line::from(self.matches.join("  ")),
+                None if self.session.loading().is_some() => {
+                    let (what, time) = self.session.loading().unwrap_or_default();
+                    Line::from(format!("{what}, {} s", time.as_secs()))
+                }
                 None => {
                     Line::from("Choose the character and describe its build, then open what you want to do.")
                 }

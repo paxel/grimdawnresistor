@@ -58,6 +58,14 @@ struct Loading {
     started: Instant,
 }
 
+/// The build of a character that is being read in the background.
+struct BuildReading {
+    /// What the character shows, with whose it is and the description
+    /// as it stood when the reading began.
+    result: Receiver<(Result<Vec<crate::infer::Reading>>, String, Box<Questions>)>,
+    started: Instant,
+}
+
 /// What gdr does, as the start screen offers it: the name, and what it
 /// is in two halves of a sentence. [`Session::open_entry`] opens one by
 /// its number.
@@ -182,6 +190,8 @@ pub struct Session {
     job: Option<Job>,
     /// What the open page waits for.
     loading: Option<Loading>,
+    /// The build of the chosen character, while it is read.
+    reading: Option<BuildReading>,
     /// How long the last search took.
     pub took: Option<Duration>,
     /// When the savegames the last search read were written.
@@ -262,6 +272,7 @@ impl Session {
             message: None,
             job: None,
             loading: None,
+            reading: None,
             took: None,
             searched_at: None,
             saves_changed: false,
@@ -372,6 +383,8 @@ impl Session {
             return;
         }
         self.remember();
+        // What was being read of the character before is dropped.
+        self.reading = None;
         self.selected = Some(index);
         self.load_form(index);
         self.proposal = None;
@@ -396,14 +409,50 @@ impl Session {
         }
     }
 
-    /// Reads the description of the build from the chosen character and
-    /// overwrites what is there; what a savegame does not show stays.
+    /// Reads the description of the build from the chosen character, in
+    /// the background, and overwrites what is there; what a savegame
+    /// does not show stays, and so does a field the player changes
+    /// while the character is read.
     pub fn read_build(&mut self) {
         let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
             return;
         };
-        match crate::infer::read(&paths, &name) {
-            Ok(readings) => self.form.build.take(&readings),
+        let before = Box::new(self.form.build.clone());
+        let (sender, result) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("gdr-read".to_string())
+            .spawn(move || {
+                crate::idle::step_back();
+                let read = crate::infer::read(&paths, &name);
+                // Nobody listens when another character was chosen by then.
+                let _ = sender.send((read, name, before));
+            });
+        match spawned {
+            Ok(_) => {
+                self.reading = Some(BuildReading {
+                    result,
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => self.message = Some(format!("cannot start reading: {error}")),
+        }
+    }
+
+    /// Takes in the build that was read of a character, when that one
+    /// is still the chosen one.
+    fn take_build(&mut self, read: Result<Vec<crate::infer::Reading>>, name: &str, before: &Questions) {
+        if self.character() != Some(name) {
+            return;
+        }
+        match read {
+            Ok(readings) => {
+                // A field the player changed meanwhile is the player's.
+                let untouched: Vec<crate::infer::Reading> = readings
+                    .into_iter()
+                    .filter(|reading| self.form.build.answer(reading.id) == before.answer(reading.id))
+                    .collect();
+                self.form.build.take(&untouched);
+            }
             Err(error) => self.message = Some(format!("cannot read the build of {name}: {error}")),
         }
     }
@@ -470,9 +519,15 @@ impl Session {
     /// What the open page waits for, and for how long already; `None`
     /// when it waits for nothing.
     pub fn loading(&self) -> Option<(&'static str, Duration)> {
-        self.loading
+        let page = self
+            .loading
             .as_ref()
-            .map(|loading| (loading.what, loading.started.elapsed()))
+            .map(|loading| (loading.what, loading.started.elapsed()));
+        let build = self
+            .reading
+            .as_ref()
+            .map(|reading| ("Reading the build from the character", reading.started.elapsed()));
+        page.or(build)
     }
 
     /// Takes in what was made for the open page.
@@ -1148,6 +1203,21 @@ impl Session {
             match loaded {
                 Ok(loaded) => self.take(loaded),
                 Err(()) => self.message = Some("the reading ended without a result".to_string()),
+            }
+            changed = true;
+        }
+        let read = match &self.reading {
+            Some(reading) => match reading.result.try_recv() {
+                Ok(read) => Some(Some(read)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(None),
+            },
+            None => None,
+        };
+        if let Some(read) = read {
+            self.reading = None;
+            if let Some((read, name, before)) = read {
+                self.take_build(read, &name, &before);
             }
             changed = true;
         }

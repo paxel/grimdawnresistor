@@ -2,7 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{machine, settle};
+use common::{machine, settle, started};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use grimdawnresistor::session::Session;
@@ -10,7 +10,7 @@ use grimdawnresistor::ui;
 
 fn window(name: &str) -> Harness<'static, Session> {
     let (folders, env) = machine(name);
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.form.build.damage = "fire".to_string();
     session.form.resistances = "fire".to_string();
     // The start screen has a test of its own.

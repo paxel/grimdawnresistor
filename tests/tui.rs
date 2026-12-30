@@ -2,8 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{machine, settle};
-use grimdawnresistor::session::Session;
+use common::{machine, settle, started};
 use grimdawnresistor::tui::{Pane, Tui};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -11,7 +10,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 
 fn tui(name: &str) -> Tui {
     let (folders, env) = machine(name);
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The start screen has a test of its own.
     tui.session.open(false);
     tui
@@ -498,7 +497,7 @@ fn rows_with_something_to_do_stand_out() {
 #[test]
 fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     let (folders, env) = machine("tui-wizard");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The main page: the character and its build on the left, what gdr
     // does on the right.
     let text = screen(&mut tui);
@@ -736,7 +735,7 @@ fn the_clipboard_sequence_carries_the_text_in_base64() {
 #[test]
 fn the_item_database_is_searched_and_an_item_is_remembered() {
     let (folders, env) = machine("tui-items");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The entries are the right half of the main page.
     press(&mut tui, KeyCode::Tab);
     // The fifth entry of the start screen.
@@ -818,7 +817,7 @@ fn the_item_database_is_searched_and_an_item_is_remembered() {
 #[test]
 fn the_quests_of_the_character_are_listed() {
     let (folders, env) = machine("tui-quests");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The entries are the right half of the main page.
     press(&mut tui, KeyCode::Tab);
     // The sixth entry of the start screen.
@@ -864,7 +863,7 @@ fn the_quests_of_the_character_are_listed() {
 #[test]
 fn the_locked_places_are_listed() {
     let (folders, env) = machine("tui-locked");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The entries are the right half of the main page.
     press(&mut tui, KeyCode::Tab);
     // The seventh entry of the start screen.
