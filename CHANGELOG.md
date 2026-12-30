@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build of a character is read in the background, with the seconds counting on the main page ([gdr-1124](https://github.com/paxel/grimdawnresistor/issues/126)).
 - In the terminal front end the build wizard, the shrines, the duplicates and the locked places take the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).
 
+### Fixed
+- The build wizard takes no skill that fires with a default weapon attack for a build in a form, which has no such attack ([gdr-1125](https://github.com/paxel/grimdawnresistor/issues/127)).
+
 ---
 
 Historical changes have been moved to [OLDER_CHANGES.md](OLDER_CHANGES.md).

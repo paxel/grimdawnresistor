@@ -516,6 +516,24 @@ impl<'a> Build<'a> {
         {
             odds.push(format!("only one form can be on, and that is {form}"));
         }
+        // A form attacks with what it gives: nothing fires with a default
+        // weapon attack.
+        if !node.share_of_hits.is_empty()
+            && let Some(form) = form
+        {
+            odds.push(format!(
+                "it fires with a default weapon attack, and the build is in the form of {form}, which has none"
+            ));
+        }
+        if !node.gives.is_empty() {
+            let pool = others(&|held| !held.share_of_hits.is_empty());
+            if !pool.is_empty() {
+                odds.push(format!(
+                    "a form has no default weapon attack, and the build has {} for it",
+                    pool.join(", ")
+                ));
+            }
+        }
         if node.exclusive {
             let other = others(&|held| held.exclusive);
             if let Some(other) = other.first() {
@@ -587,6 +605,8 @@ impl<'a> Build<'a> {
         let mut exclusive = 0;
         let mut filled = [0usize; 6];
         let mut forms = 0;
+        // Skills that fire with a default weapon attack: a form has none.
+        let mut pool = 0;
         for (m, mastery) in self.masteries.iter().enumerate() {
             if allocation.bars[m] > mastery.max_level {
                 return false;
@@ -604,12 +624,14 @@ impl<'a> Build<'a> {
                 }
                 exclusive += usize::from(node.exclusive);
                 forms += usize::from(!node.gives.is_empty());
+                pool += usize::from(!node.share_of_hits.is_empty());
                 for job in &self.jobs[m][s] {
                     filled[*job as usize] += 1;
                 }
             }
         }
         exclusive <= 1
+            && (forms == 0 || pool == 0)
             && forms <= self.forms
             && filled.iter().sum::<usize>() <= self.buttons
             && filled

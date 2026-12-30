@@ -768,3 +768,46 @@ fn the_build_screen_calls_two_one_handed_weapons_dual_wield() {
         .map(|(_, shown)| *shown);
     assert_eq!(shown, Some("dual wield"));
 }
+
+#[test]
+fn a_build_in_a_form_takes_no_skill_that_fires_with_a_default_weapon_attack() {
+    // The beasts, and a skill that takes the place of a weapon hit now
+    // and then.
+    let mut beast = beast();
+    let mut bite = skill("Bite", SkillKind::Passive, 1, 10, "offensivePhysicalMin", 30.0);
+    bite.weapon_damage = vec![200.0; 10];
+    bite.share_of_hits = vec![0.3; 10];
+    beast.skills.push(bite);
+    let masteries = vec![&beast];
+    let named = Questions {
+        keep: "Wolf".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&named), &named);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let at = |name: &str| beast.skills.iter().position(|node| node.name == name).unwrap();
+    assert_eq!(target.skills[0][at("Wolf")], 10);
+    assert_eq!(target.skills[0][at("Bite")], 0);
+    assert!(
+        build
+            .odds(
+                &target,
+                Place {
+                    mastery: 0,
+                    skill: Some(at("Bite"))
+                }
+            )
+            .contains(
+                &"it fires with a default weapon attack, and the build is in the form of Wolf, which has none"
+                    .to_string()
+            )
+    );
+    // No allocation holds both, whichever the plan starts from.
+    let open = Questions::default().answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&open), &open);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let forms = target.skills[0][at("Wolf")] + target.skills[0][at("Raven")];
+    assert!(forms == 0 || target.skills[0][at("Bite")] == 0);
+}
