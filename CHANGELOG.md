@@ -33,6 +33,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--duplicates`, and a fourth entry of the start screen, list the blue items that are there more than once, with where each copy lies, the best roll first ([gdr-1095](https://github.com/paxel/grimdawnresistor/issues/97), [gdr-1096](https://github.com/paxel/grimdawnresistor/issues/98)).
 - "Copy tasks" and "Copy all" above a proposal put what the player has to do, or all of it, on the clipboard, in the window and the terminal front end ([gdr-1099](https://github.com/paxel/grimdawnresistor/issues/101)).
 
+### Changed
+
+- The gear search looks first among the best few items and components for each goal and then in the whole pool, so a large pool gives a good set much sooner ([gdr-1100](https://github.com/paxel/grimdawnresistor/issues/102)).
+
 ### Fixed
 
 - The game no longer stutters while a search runs next to it: on Linux the search runs at the lowest priority and takes the time the game leaves ([gdr-1093](https://github.com/paxel/grimdawnresistor/issues/95)).

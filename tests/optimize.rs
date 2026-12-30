@@ -772,11 +772,14 @@ fn a_search_that_runs_out_of_time_says_so() {
             ItemKind::Amulet,
             ItemKind::Medal,
         ][(n % 10) as usize];
-        // Every item is best in a different mix, so nothing can be dropped up front.
-        let a = (n * 37 % 41) as f32;
+        // Every item is best in a different mix, so nothing can be dropped
+        // up front, and the best set is not made of the best few items for
+        // one goal: the shortlist does not hold it.
+        let a = (n * 37 % 41) as f32 / 3.0;
         let values = [
             ("defensiveFire", a),
-            ("defensiveCold", 41.0 - a),
+            ("defensiveCold", 14.0 - a),
+            ("defensiveLightning", (n * 29 % 43) as f32 / 3.0),
             ("offensiveFireModifier", (n * 53 % 47) as f32),
         ];
         items.push(spare(make(&format!("item {n}"), kind, &values), n));
@@ -788,8 +791,8 @@ fn a_search_that_runs_out_of_time_says_so() {
         components: Vec::new(),
         sets: Default::default(),
     };
-    let mut resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
-    resist.overcap = 500.0;
+    // The caps count: a set has to mix its items to reach them.
+    let resist = resist_goal(&[Resistance::Fire, Resistance::Cold, Resistance::Lightning]);
     let damage = fire_goal();
     let solution = Problem {
         pool: &pool,
@@ -3266,4 +3269,71 @@ fn up_to_the_given_share_of_the_damage_goes_for_points_above_what_is_worn() {
     assert_eq!(balanced(None), vec![(Slot::Head, "Dull Helm".to_string())]);
     assert_eq!(balanced(Some(5.0)), vec![(Slot::Head, "Warm Helm".to_string())]);
     assert_eq!(balanced(Some(100.0)), vec![(Slot::Head, "Dull Helm".to_string())]);
+}
+
+#[test]
+fn a_set_piece_that_is_on_no_shortlist_is_still_found_and_proven() {
+    // Four helms beat the piece of the set alone, so the shortlist of the
+    // best three leaves it out; the whole pool has it, and the set wins.
+    let mut items = vec![
+        spare(
+            set_piece("Flame Helm", ItemKind::Head, "helm", &[("defensiveFire", 10.0)]),
+            0,
+        ),
+        spare(
+            set_piece("Flame Boots", ItemKind::Feet, "boots", &[("defensiveFire", 10.0)]),
+            1,
+        ),
+        spare(
+            set_piece("Flame Belt", ItemKind::Waist, "belt", &[("defensiveFire", 10.0)]),
+            2,
+        ),
+    ];
+    for n in 0..4 {
+        items.push(spare(
+            make(
+                &format!("Helm {n}"),
+                ItemKind::Head,
+                &[("defensiveFire", 20.0 + n as f32)],
+            ),
+            3 + n,
+        ));
+    }
+    let pool = Pool {
+        items,
+        unknown: 0,
+        stock: Default::default(),
+        components: Vec::new(),
+        sets: flame_set(&[&[], &[("defensiveFire", 5.0)], &[("defensiveFire", 45.0)]]),
+    };
+    let resist = resist_goal(&[Resistance::Fire]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        toughness: Toughness::default(),
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
+        mode: Mode::Damage,
+        replace_components: false,
+        time_limit: Duration::from_secs(10),
+        threads: 1,
+    };
+    // The best helm with boots and belt gives 23 + 20 + 5 = 48; the three
+    // pieces give 30 + 45 = 75.
+    let solution = problem.solve();
+    assert_eq!(
+        names(&pool, &solution.slots),
+        vec![
+            (Slot::Head, "Flame Helm".to_string()),
+            (Slot::Feet, "Flame Boots".to_string()),
+            (Slot::Waist, "Flame Belt".to_string()),
+        ]
+    );
+    assert!(solution.proven_optimal);
 }

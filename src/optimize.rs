@@ -286,6 +286,12 @@ pub struct Problem<'a> {
     pub threads: usize,
 }
 
+/// How many items and components of a kind the shortlist takes for each
+/// goal. Twice as many found no better set where it was measured.
+const SHORTLIST: usize = 3;
+/// The share of the time limit the search on the shortlist may take: a third.
+const SHORTLIST_SHARE: u32 = 3;
+
 /// From this many copies on a loose component cannot run out: no set has
 /// more sockets.
 const PLENTY: u32 = Slot::ALL.len() as u32;
@@ -912,10 +918,111 @@ impl<'a> Problem<'a> {
         self.evaluate(&worn)
     }
 
-    /// Searches the best set.
+    /// Searches the best set: first among a shortlist of the pool, the
+    /// best few items and components for each goal, then in the whole
+    /// pool from the set that gave. The shortlist finds a good set much
+    /// sooner; only the whole pool can prove one.
     pub fn solve(&self) -> Solution {
+        let started = Instant::now();
+        let first = self.beyond_shortlist().map(|(items, components)| {
+            let mut excluded = self.excluded.clone();
+            excluded.extend(items);
+            Problem {
+                excluded,
+                time_limit: self.time_limit / SHORTLIST_SHARE,
+                ..self.clone()
+            }
+            .solve_staged(None, &components)
+        });
+        Problem {
+            time_limit: self.time_limit.saturating_sub(started.elapsed()),
+            ..self.clone()
+        }
+        .solve_staged(first.as_ref(), &[])
+    }
+
+    /// What is not on the shortlist: the items and the loose components
+    /// that are not among the best few of their kind for any goal. Worn
+    /// items are always on it. `None` when the shortlist is the whole pool.
+    fn beyond_shortlist(&self) -> Option<(Vec<usize>, Vec<usize>)> {
+        // The best few of each kind per goal, by what each brings alone.
+        fn best<K: Ord + Clone>(rated: &[(K, usize, Vec<f32>)]) -> Vec<usize> {
+            let mut kept = Vec::new();
+            let mut kinds: Vec<&K> = rated.iter().map(|(kind, ..)| kind).collect();
+            kinds.sort();
+            kinds.dedup();
+            for kind in kinds {
+                let of_kind: Vec<&(K, usize, Vec<f32>)> =
+                    rated.iter().filter(|(other, ..)| other == kind).collect();
+                let goals = of_kind.iter().map(|(.., goals)| goals.len()).max().unwrap_or(0);
+                for goal in 0..goals {
+                    let at = |entry: &&(K, usize, Vec<f32>)| entry.2.get(goal).copied().unwrap_or(0.0);
+                    let mut ranked: Vec<&(K, usize, Vec<f32>)> =
+                        of_kind.iter().copied().filter(|entry| at(entry) > 0.0).collect();
+                    ranked.sort_by(|a, b| at(b).total_cmp(&at(a)));
+                    kept.extend(ranked.iter().take(SHORTLIST).map(|(_, number, _)| *number));
+                }
+            }
+            kept
+        }
+        let goals = |stats: &Stats| {
+            let values = self.values(stats);
+            let mut goals = values.gain;
+            goals.push(values.damage);
+            goals.push(values.tough);
+            goals.push(values.skill.iter().sum());
+            goals
+        };
+        let items: Vec<(ItemKind, usize, Vec<f32>)> = self
+            .pool
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.excluded.contains(index))
+            .map(|(index, entry)| (entry.item.kind, index, goals(&entry.item.stats)))
+            .collect();
+        let mut on_list = best(&items);
+        on_list.extend(
+            self.pool
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| matches!(entry.location, Location::Equipped(_)))
+                .map(|(index, _)| index),
+        );
+        let components: Vec<(&[String], usize, Vec<f32>)> = self
+            .pool
+            .components
+            .iter()
+            .enumerate()
+            .map(|(number, loose)| {
+                (
+                    loose.component.fits.as_slice(),
+                    number,
+                    goals(&loose.component.stats),
+                )
+            })
+            .collect();
+        let sockets = best(&components);
+        let beyond = |all: usize, listed: &[usize]| -> Vec<usize> {
+            (0..all).filter(|number| !listed.contains(number)).collect()
+        };
+        let items: Vec<usize> = beyond(self.pool.items.len(), &on_list)
+            .into_iter()
+            .filter(|index| !self.excluded.contains(index))
+            .collect();
+        let components = beyond(self.pool.components.len(), &sockets);
+        match items.is_empty() && components.is_empty() {
+            true => None,
+            false => Some((items, components)),
+        }
+    }
+
+    /// One stage of the search: on the pool without `cut`, the loose
+    /// components left out, starting from `start` when there is one.
+    fn solve_staged(&self, start: Option<&Solution>, cut: &[usize]) -> Solution {
         if !self.resist.keeps() {
-            return self.solve_after(None);
+            return self.solve_after(start, cut);
         }
         // Where points are kept back for the end, far more sets are equal
         // in the resistances, and the search for the other goals is seldom
@@ -933,18 +1040,18 @@ impl<'a> Problem<'a> {
             time_limit: self.time_limit / 2,
             ..self.clone()
         }
-        .solve_after(None);
+        .solve_after(start, cut);
         Problem {
             time_limit: self.time_limit.saturating_sub(started.elapsed()),
             ..self.clone()
         }
-        .solve_after(Some(&first))
+        .solve_after(Some(&first), cut)
     }
 
     /// Searches the best set, starting from `start` when there is one.
-    fn solve_after(&self, start: Option<&Solution>) -> Solution {
+    fn solve_after(&self, start: Option<&Solution>, cut: &[usize]) -> Solution {
         if self.wearer.points.is_none() {
-            return self.solve_from(start, &self.excluded);
+            return self.solve_from(start, &self.excluded, cut);
         }
         // First the best set with the attribute points where they are, for
         // half the time at most: a set that asks to move points must beat it.
@@ -957,12 +1064,12 @@ impl<'a> Problem<'a> {
             time_limit: self.time_limit / 2,
             ..self.clone()
         }
-        .solve_from(start, &self.excluded);
+        .solve_from(start, &self.excluded, cut);
         Problem {
             time_limit: self.time_limit.saturating_sub(started.elapsed()),
             ..self.clone()
         }
-        .solve_from(Some(&settled), &self.excluded)
+        .solve_from(Some(&settled), &self.excluded, cut)
     }
 
     /// Searches the best hands for the weapon set that is not in use, by
@@ -1058,13 +1165,13 @@ impl<'a> Problem<'a> {
         };
         SecondSet {
             before: second.evaluate_current(),
-            solution: second.solve_from(None, &in_main_hands),
+            solution: second.solve_from(None, &in_main_hands, &[]),
         }
     }
 
     /// Searches the best set, starting from `start` when there is one;
     /// the items `excluded` are not there to choose from.
-    fn solve_from(&self, start: Option<&Solution>, excluded: &[usize]) -> Solution {
+    fn solve_from(&self, start: Option<&Solution>, excluded: &[usize], cut: &[usize]) -> Solution {
         // Each thing that comes out of the material storage fits it on its
         // own. When the chosen ones do not fit together, one is left out and
         // the search starts again.
@@ -1075,10 +1182,13 @@ impl<'a> Problem<'a> {
         let spare: Vec<usize> = (0..self.pool.components.len())
             .filter(|number| self.made_twin(*number, &all).is_some())
             .collect();
+        // What the stage leaves out of the loose components, with the spare ones.
+        let mut left_out = spare.clone();
+        left_out.extend(cut.iter().copied().filter(|number| !spare.contains(number)));
         let mut without = Without {
             items: excluded.to_vec(),
             tight: self.tight(&spare),
-            components: spare.clone(),
+            components: left_out.clone(),
             ..Without::default()
         };
         // A search that starts again has what is left of the time.
@@ -1111,7 +1221,7 @@ impl<'a> Problem<'a> {
                             solution = tried;
                         }
                     }
-                    if without.items.len() > excluded.len() || without.components.len() > spare.len() {
+                    if without.items.len() > excluded.len() || without.components.len() > left_out.len() {
                         solution.proven_optimal = false;
                         solution.materials_short = true;
                     }

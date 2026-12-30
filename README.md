@@ -488,6 +488,11 @@ After the search `gdr` checks whether an item that is worn or owned does as well
 would swap in or craft. Each of these checks is a small search of its own; together they get
 what the search left of its time; a fifth of it is kept for them.
 
+Every search has two stages. The first one looks only at a shortlist: of each kind of item and
+component the best three for each goal, and what is worn. It takes a third of the time limit at
+most and finds a good set much sooner than a search among everything. The second stage searches
+the whole pool from that set; only it can prove a set.
+
 The time limit holds for the whole run. With `--respec` the search with the attribute points
 where they are has half of it at most, and with `--second-set` the main set has three quarters
 and the second weapon set the rest.
