@@ -4,22 +4,21 @@
 
 use std::collections::HashMap;
 
-use crate::arc::read_start;
 use crate::character::{Character, ObjectId};
 use crate::game::GameData;
 use crate::paths::GamePaths;
+use crate::world::{Spot, World};
 use crate::{Error, Result};
 
 /// The names of the three difficulties, in the order of the savegame.
 pub const DIFFICULTIES: [&str; 3] = ["Normal", "Elite", "Ultimate"];
 
 const RECORD_START: &str = "records/interactive/devotionshrine";
-const WORLD_MAP: &str = "world001.map";
-/// The part of a map file that lists the objects of its groups.
-const GROUPS: u32 = 17;
+/// The records of the riftgates start like this.
+const GATE_START: &str = "records/ui/riftgatemap/locations/riftgate";
 
 /// A shrine of the game and what the character has done with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Shrine {
     pub record: String,
     /// The part of the story the shrine belongs to, such as "Act 1".
@@ -33,16 +32,58 @@ pub struct Shrine {
     /// Open on that difficulty although a later shrine of the acts the
     /// character has come through is restored there: it went past it.
     pub missed: [bool; 3],
+    /// Where the shrine stands, when the world map says it.
+    pub spot: Option<Spot>,
+    /// The way to it, when the world map knows a riftgate for it.
+    pub route: Option<Route>,
+}
+
+/// A riftgate of the game.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gate {
+    pub name: String,
+    pub spot: Spot,
+}
+
+/// The way to a shrine: a straight line from a riftgate. Walls, doors and
+/// the entrances of caves are not known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    /// The name of the riftgate: the nearest one above the ground, or
+    /// for a shrine below the ground the one of its area.
+    pub gate: String,
+    /// The metres from the riftgate and the direction; nothing for a
+    /// shrine below the ground, where a straight line says nothing.
+    pub far: Option<(u32, &'static str)>,
+    /// The riftgate the game counts the area of the shrine to, when that
+    /// is another one than the nearest.
+    pub area: Option<String>,
 }
 
 /// The shrines of the game with what a character has done with them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Listing {
     /// In the order of the story.
     pub shrines: Vec<Shrine>,
     /// Per difficulty: restored shrines the world map does not place, so
     /// that the list cannot name them.
     pub unplaced: [usize; 3],
+    /// The riftgates of the game that the world map places.
+    pub gates: Vec<Gate>,
+}
+
+impl Listing {
+    /// The difficulties the character plays on: the first one, and every
+    /// one it has restored a shrine on.
+    pub fn started(&self) -> [bool; 3] {
+        [0, 1, 2].map(|d| d == 0 || self.shrines.iter().any(|shrine| shrine.restored[d]))
+    }
+
+    /// True when the shrine is open on a difficulty the character plays on.
+    pub fn is_open(&self, shrine: &Shrine) -> bool {
+        let started = self.started();
+        (0..3).any(|d| started[d] && !shrine.restored[d])
+    }
 }
 
 impl Shrine {
@@ -54,44 +95,6 @@ impl Shrine {
         } else {
             self.offerings[open].join(", ")
         })
-    }
-}
-
-/// The shrines of the world map with the ids of their objects. A shrine can
-/// stand for several objects: the game places some of them more than once.
-pub fn world_shrines(paths: &GamePaths) -> Result<Vec<(ObjectId, String)>> {
-    // Every expansion brings the whole world again; the last one has it all.
-    let archives = paths.level_archives();
-    let Some(archive) = archives.last() else {
-        return Err(Error::Input(format!(
-            "no level archive in {}",
-            paths.game_dir.display()
-        )));
-    };
-    let label = archive.display().to_string();
-    let missing = || Error::format(label.clone(), "the world map has no list of shrines");
-    // The parts of a map file follow its eight-byte head, each with its kind
-    // and its size in front.
-    let mut at = 8usize;
-    loop {
-        let head = read_start(archive, WORLD_MAP, at + 8)?.ok_or_else(missing)?;
-        if head.len() < at + 8 || !head.starts_with(b"MAP") {
-            return Err(missing());
-        }
-        let number =
-            |from: usize| u32::from_le_bytes([head[from], head[from + 1], head[from + 2], head[from + 3]]);
-        let kind = number(at);
-        let size = number(at + 4) as usize;
-        if kind == GROUPS {
-            let all = read_start(archive, WORLD_MAP, at + 8 + size)?.ok_or_else(missing)?;
-            let found = find_shrines(&all[(at + 8).min(all.len())..]);
-            return if found.is_empty() {
-                Err(missing())
-            } else {
-                Ok(found)
-            };
-        }
-        at = at.checked_add(8 + size).ok_or_else(missing)?;
     }
 }
 
@@ -138,9 +141,39 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
             character.name
         )));
     };
+    let world = World::open(paths)?;
     let mut objects: HashMap<String, Vec<ObjectId>> = HashMap::new();
-    for (id, record) in world_shrines(paths)? {
-        objects.entry(record).or_default().push(id);
+    let mut spots: HashMap<String, Spot> = HashMap::new();
+    for object in world.objects(RECORD_START) {
+        if let Some(spot) = world.place(&object) {
+            spots.entry(object.record.clone()).or_insert(spot);
+        }
+        objects.entry(object.record).or_default().push(object.id);
+    }
+    if objects.is_empty() {
+        return Err(Error::format(
+            paths.game_dir.display().to_string(),
+            "the world map has no list of shrines",
+        ));
+    }
+    // The riftgates, each with the tag of its name: the area of a piece
+    // of the world names its riftgate by that tag.
+    let mut gates: Vec<(String, Gate)> = Vec::new();
+    for object in world.objects(GATE_START) {
+        let Some(spot) = world.place(&object) else {
+            continue;
+        };
+        let Some(fields) = game.db.record(&object.record)? else {
+            continue;
+        };
+        let Some(tag) = fields.text("description") else {
+            continue;
+        };
+        if fields.text("Class") != Some("StaticTeleporter") || gates.iter().any(|(have, _)| have == tag) {
+            continue;
+        }
+        let name = game.text(tag);
+        gates.push((tag.to_string(), Gate { name, spot }));
     }
     let mut list = Vec::new();
     let mut placed: Vec<ObjectId> = Vec::new();
@@ -183,6 +216,11 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
                 .collect()
         });
         let done = [0, 1, 2].map(|d| ids.iter().any(|id| restored[d].contains(id)));
+        let spot = spots.remove(&record);
+        let route = match &spot {
+            Some(spot) => route(game, spot, &gates)?,
+            None => None,
+        };
         list.push(Shrine {
             part: part(&record),
             record,
@@ -190,6 +228,8 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
             offerings,
             restored: done,
             missed: [false; 3],
+            spot,
+            route,
         });
     }
     list.sort_by(|a, b| order(&a.record).cmp(&order(&b.record)));
@@ -218,11 +258,166 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
     Ok(Listing {
         shrines: list,
         unplaced,
+        gates: gates.into_iter().map(|(_, gate)| gate).collect(),
     })
 }
 
-/// The list of the character with that name, as text.
-pub fn run(paths: &GamePaths, name: &str) -> Result<String> {
+/// The way to a shrine at that place. Above the ground it starts at the
+/// nearest riftgate above the ground; below, only the riftgate of the
+/// area is named.
+fn route(game: &GameData, spot: &Spot, gates: &[(String, Gate)]) -> Result<Option<Route>> {
+    let tag = match game.db.record(&spot.zone)? {
+        Some(zone) => zone.text("TeleportNameTag").map(str::to_string),
+        None => None,
+    };
+    let area = gates
+        .iter()
+        .find(|(have, _)| Some(have) == tag.as_ref())
+        .map(|(_, gate)| gate.name.clone());
+    if !spot.surface {
+        return Ok(area.map(|gate| Route {
+            gate,
+            far: None,
+            area: None,
+        }));
+    }
+    let nearest = gates
+        .iter()
+        .map(|(_, gate)| gate)
+        .filter(|gate| gate.spot.surface)
+        .min_by(|a, b| spot.metres_from(&a.spot).total_cmp(&spot.metres_from(&b.spot)));
+    Ok(nearest.map(|gate| Route {
+        gate: gate.name.clone(),
+        // To ten metres: a straight line is no more exact than that.
+        far: Some((
+            (spot.metres_from(&gate.spot) / 10.0).round() as u32 * 10,
+            spot.direction_from(&gate.spot),
+        )),
+        area: area.filter(|area| *area != gate.name),
+    }))
+}
+
+/// What a dot of a sketch stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DotKind {
+    Gate,
+    /// A shrine that is open on a difficulty the character plays on.
+    Open,
+    Restored,
+}
+
+/// A riftgate or a shrine in a sketch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dot {
+    pub kind: DotKind,
+    pub name: String,
+    /// Metres to the east and to the south of the upper left corner.
+    pub at: [f32; 2],
+}
+
+/// The shrines above the ground of one part of the story with the
+/// riftgates around them, as the map of the game would show them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sketch {
+    pub part: String,
+    /// How many metres the sketch is wide and high.
+    pub size: [f32; 2],
+    pub dots: Vec<Dot>,
+    /// From the riftgate of its way to each open shrine.
+    pub lines: Vec<([f32; 2], [f32; 2])>,
+}
+
+/// How far around the shrines of a part a riftgate is still drawn, in metres.
+const MARGIN: f32 = 300.0;
+
+/// A sketch for each part of the story that has a shrine above the
+/// ground; none when the world map places no riftgate.
+pub fn sketches(listing: &Listing) -> Vec<Sketch> {
+    let mut parts: Vec<&str> = Vec::new();
+    for shrine in &listing.shrines {
+        if !parts.contains(&shrine.part.as_str()) {
+            parts.push(&shrine.part);
+        }
+    }
+    let surface = |spot: &Option<Spot>| spot.as_ref().filter(|spot| spot.surface).cloned();
+    let mut found = Vec::new();
+    for part in parts {
+        let shrines: Vec<(&Shrine, Spot)> = listing
+            .shrines
+            .iter()
+            .filter(|shrine| shrine.part == part)
+            .filter_map(|shrine| surface(&shrine.spot).map(|spot| (shrine, spot)))
+            .collect();
+        if shrines.is_empty() || listing.gates.is_empty() {
+            continue;
+        }
+        let low = |f: fn(&Spot) -> f32| shrines.iter().map(|(_, s)| f(s)).fold(f32::MAX, f32::min);
+        let high = |f: fn(&Spot) -> f32| shrines.iter().map(|(_, s)| f(s)).fold(f32::MIN, f32::max);
+        let (west, east) = (low(|s| s.east) - MARGIN, high(|s| s.east) + MARGIN);
+        let (north, south) = (low(|s| s.south) - MARGIN, high(|s| s.south) + MARGIN);
+        // The riftgates around the shrines, and those a way starts at.
+        let starts = |gate: &Gate| {
+            shrines.iter().any(|(shrine, _)| {
+                listing.is_open(shrine)
+                    && shrine
+                        .route
+                        .as_ref()
+                        .is_some_and(|route| route.far.is_some() && route.gate == gate.name)
+            })
+        };
+        let gates: Vec<&Gate> = listing
+            .gates
+            .iter()
+            .filter(|gate| gate.spot.surface)
+            .filter(|gate| {
+                let inside =
+                    (west..=east).contains(&gate.spot.east) && (north..=south).contains(&gate.spot.south);
+                inside || starts(gate)
+            })
+            .collect();
+        let left = gates.iter().map(|g| g.spot.east).fold(west + MARGIN, f32::min);
+        let top = gates.iter().map(|g| g.spot.south).fold(north + MARGIN, f32::min);
+        let right = gates.iter().map(|g| g.spot.east).fold(east - MARGIN, f32::max);
+        let bottom = gates.iter().map(|g| g.spot.south).fold(south - MARGIN, f32::max);
+        let at = |spot: &Spot| [spot.east - left, spot.south - top];
+        let mut dots: Vec<Dot> = gates
+            .iter()
+            .map(|gate| Dot {
+                kind: DotKind::Gate,
+                name: gate.name.clone(),
+                at: at(&gate.spot),
+            })
+            .collect();
+        let mut lines = Vec::new();
+        for (shrine, spot) in &shrines {
+            let open = listing.is_open(shrine);
+            dots.push(Dot {
+                kind: if open { DotKind::Open } else { DotKind::Restored },
+                name: shrine.area.clone(),
+                at: at(spot),
+            });
+            let gate = shrine
+                .route
+                .as_ref()
+                .filter(|route| open && route.far.is_some())
+                .and_then(|route| gates.iter().find(|gate| gate.name == route.gate));
+            if let Some(gate) = gate {
+                lines.push((at(&gate.spot), at(spot)));
+            }
+        }
+        found.push(Sketch {
+            part: part.to_string(),
+            size: [right - left, bottom - top],
+            dots,
+            lines,
+        });
+    }
+    found
+}
+
+/// The list of the character with that name, with the name as the
+/// savegame writes it.
+pub fn read(paths: &GamePaths, name: &str) -> Result<(String, Listing)> {
     let mut characters = Vec::new();
     for file in paths.character_files() {
         characters.push(Character::open(&file)?);
@@ -235,7 +430,13 @@ pub fn run(paths: &GamePaths, name: &str) -> Result<String> {
         )));
     };
     let listing = shrines(paths, &GameData::open(paths)?, hero)?;
-    Ok(report(&hero.name, &listing))
+    Ok((hero.name.clone(), listing))
+}
+
+/// The list of the character with that name, as text.
+pub fn run(paths: &GamePaths, name: &str) -> Result<String> {
+    let (name, listing) = read(paths, name)?;
+    Ok(report(&name, &listing))
 }
 
 /// The letter behind "devotionshrine" names the part of the story.
@@ -303,5 +504,72 @@ pub fn report(name: &str, listing: &Listing) -> String {
     }
     out += "\nx restored, . open, ! missed: open although a later shrine is restored.\n";
     out += "\"wants\" is for the first difficulty the shrine is open on.\n";
+    out += &ways(listing);
+    out
+}
+
+/// The ways to the open shrines, those of one riftgate together: one trip
+/// clears several. Nothing when the world map places no riftgate.
+fn ways(listing: &Listing) -> String {
+    let open: Vec<&Shrine> = listing
+        .shrines
+        .iter()
+        .filter(|shrine| listing.is_open(shrine))
+        .collect();
+    if listing.gates.is_empty() || open.is_empty() {
+        return String::new();
+    }
+    let started = listing.started();
+    // The riftgates in the order of their first shrine; what has none last.
+    let mut gates: Vec<Option<&str>> = Vec::new();
+    for shrine in &open {
+        let gate = shrine.route.as_ref().map(|route| route.gate.as_str());
+        if gate.is_some() && !gates.contains(&gate) {
+            gates.push(gate);
+        }
+    }
+    gates.push(None);
+    let wide = open.iter().map(|s| s.area.chars().count()).max().unwrap_or(0);
+    let mut out = "\nWays to the open shrines, by riftgate\n".to_string();
+    for gate in gates {
+        let rows: Vec<&&Shrine> = open
+            .iter()
+            .filter(|shrine| shrine.route.as_ref().map(|route| route.gate.as_str()) == gate)
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        out += &format!("\n{}\n", gate.unwrap_or("No riftgate known"));
+        for shrine in rows {
+            let marks: Vec<&str> = (0..3)
+                .map(|d| match started[d] && !shrine.restored[d] {
+                    true => ["N", "E", "U"][d],
+                    false => "-",
+                })
+                .collect();
+            let way = match &shrine.route {
+                Some(Route {
+                    far: Some((metres, direction)),
+                    area,
+                    ..
+                }) => match area {
+                    Some(area) => format!("{metres} m {direction}; the area belongs to {area}"),
+                    None => format!("{metres} m {direction}"),
+                },
+                Some(_) => "below the ground, in the area of this riftgate".to_string(),
+                None => String::new(),
+            };
+            let row = format!(
+                "   {}  {:6}  {:wide$}  {way}",
+                marks.join(" "),
+                shrine.part,
+                shrine.area
+            );
+            out += row.trim_end();
+            out.push('\n');
+        }
+    }
+    out += "\nN, E, U: open on normal, elite, ultimate. The metres are a straight line from the\n";
+    out += "riftgate: walls, doors and the entrances of caves are not known.\n";
     out
 }

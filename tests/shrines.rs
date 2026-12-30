@@ -122,6 +122,126 @@ fn shrines_come_in_story_order_with_marks_and_what_they_want() {
 }
 
 #[test]
+fn the_world_map_places_its_objects_through_the_pieces_of_the_world() {
+    use common::placed_world_map;
+    use grimdawnresistor::world::World;
+    let map = placed_world_map(
+        &[
+            (1, "Records/Thing/A.dbr", 10, [10.0, 3.0, 0.0]),
+            (2, "records/thing/b.dbr", 11, [0.0, 0.0, 10.0]),
+            (3, "records/thing/c.dbr", 12, [0.0; 3]),
+            (4, "records/other/d.dbr", 10, [0.0; 3]),
+        ],
+        &[
+            (10, [100, 0, 0], "Records/Zone/Town.dbr", "Levels/Region0A001.lvl"),
+            (11, [100, 5, 0], "", "Levels/Undergrounds/RegionUG_Cave.lvl"),
+        ],
+    );
+    let world = World::parse(&map).unwrap();
+    let things = world.objects("records/thing/");
+    let records: Vec<&str> = things.iter().map(|object| object.record.as_str()).collect();
+    assert_eq!(
+        records,
+        [
+            "records/thing/a.dbr",
+            "records/thing/b.dbr",
+            "records/thing/c.dbr"
+        ]
+    );
+    assert_eq!((things[0].id, things[0].local), ([1; 16], [10.0, 3.0, 0.0]));
+    // The place in the world is the place of the piece plus the place in
+    // it, turned the way the map of the game shows the world.
+    let a = world.place(&things[0]).unwrap();
+    let b = world.place(&things[1]).unwrap();
+    assert!(a.surface && !b.surface);
+    assert_eq!((a.zone.as_str(), b.zone.as_str()), ("records/zone/town.dbr", ""));
+    assert!((a.metres_from(&b) - 200.0_f32.sqrt()).abs() < 0.01);
+    // More x and less z is east on the map, more of both is south.
+    assert_eq!(a.direction_from(&b), "east");
+    assert_eq!(b.direction_from(&a), "west");
+    let south = world.place(&grimdawnresistor::world::Object {
+        local: [20.0, 0.0, 10.0],
+        ..things[0].clone()
+    });
+    assert_eq!(south.unwrap().direction_from(&a), "south");
+    // An object of a piece that is not in the list has no place.
+    assert_eq!(world.place(&things[2]), None);
+    // A map without a list of pieces still names its objects, and one
+    // without a list of objects is no world.
+    let bare = World::parse(&world_map(&[(1, "records/thing/a.dbr")])).unwrap();
+    assert_eq!(bare.objects("records/thing/").len(), 1);
+    assert_eq!(bare.place(&bare.objects("records/thing/")[0]), None);
+    assert!(World::parse(b"MAP\x09\0\0\0\0").is_none());
+}
+
+#[test]
+fn an_open_shrine_has_a_way_from_a_riftgate() {
+    let (paths, data, hero) = setup("shrines-ways");
+    let listing = shrines(&paths, &data, &hero).unwrap();
+    let names: Vec<&str> = listing.gates.iter().map(|gate| gate.name.as_str()).collect();
+    assert_eq!(names, ["Town Rift", "Hill Rift"]);
+    // The character plays on normal and elite.
+    assert_eq!(listing.started(), [true, true, false]);
+    let open: Vec<bool> = listing.shrines.iter().map(|s| listing.is_open(s)).collect();
+    assert_eq!(open, [false, true, true, true]);
+    let text = report(&hero.name, &listing);
+    let ways = &text[text.find("Ways to the open shrines").expect("the ways")..];
+    assert_eq!(
+        ways,
+        "Ways to the open shrines, by riftgate\n\
+         \n\
+         Hill Rift\n   \
+         N E -  Act 1   Foggy Bank  300 m north-west; the area belongs to Town Rift\n\
+         \n\
+         Town Rift\n   \
+         - E -  Act 2   Old Town    below the ground, in the area of this riftgate\n\
+         \n\
+         No riftgate known\n   \
+         N - -  Act 7   Far Realm\n\
+         \n\
+         N, E, U: open on normal, elite, ultimate. The metres are a straight line from the\n\
+         riftgate: walls, doors and the entrances of caves are not known.\n"
+    );
+}
+
+#[test]
+fn a_part_of_the_story_with_a_shrine_above_the_ground_has_a_sketch() {
+    use grimdawnresistor::shrines::{DotKind, sketches};
+    let (paths, data, hero) = setup("shrines-sketch");
+    let listing = shrines(&paths, &data, &hero).unwrap();
+    let all = sketches(&listing);
+    // Act 2 has its shrine below the ground and act 7 has no place.
+    assert_eq!(all.len(), 1);
+    let sketch = &all[0];
+    assert_eq!(sketch.part, "Act 1");
+    let dots: Vec<(DotKind, &str)> = sketch
+        .dots
+        .iter()
+        .map(|dot| (dot.kind, dot.name.as_str()))
+        .collect();
+    assert_eq!(
+        dots,
+        [
+            (DotKind::Gate, "Town Rift"),
+            (DotKind::Gate, "Hill Rift"),
+            (DotKind::Restored, "Burial Hill"),
+            (DotKind::Open, "Foggy Bank"),
+        ]
+    );
+    // Everything lies inside the sketch, and the one line goes from the
+    // riftgate of the hill to the open shrine, 300 m long.
+    for dot in &sketch.dots {
+        assert!((0.0..=sketch.size[0]).contains(&dot.at[0]), "{dot:?}");
+        assert!((0.0..=sketch.size[1]).contains(&dot.at[1]), "{dot:?}");
+    }
+    assert_eq!(sketch.lines, [(sketch.dots[1].at, sketch.dots[3].at)]);
+    let (from, to) = sketch.lines[0];
+    assert!(((from[0] - to[0]).hypot(from[1] - to[1]) - 300.0).abs() < 0.01);
+    // The shrine lies north-west of the riftgate: left of it and above.
+    assert!(to[0] < from[0] && to[1] < from[1]);
+}
+
+#[test]
 fn the_list_is_made_for_a_character_by_name() {
     let (paths, _, _) = setup("shrines-run");
     assert!(run(&paths, "hero").unwrap().starts_with("Shrines of Hero"));

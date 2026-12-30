@@ -254,3 +254,19 @@ fn the_item_database_lists_what_the_filters_find_and_remembers_an_item() {
     click(&mut harness, "Forget", 0);
     assert!(harness.state().form.shop.remembered.is_empty());
 }
+
+#[test]
+fn the_shrines_have_their_ways_and_a_sketch() {
+    let mut harness = window("ui-shrines");
+    harness.state_mut().start_screen = true;
+    harness.run_steps(3);
+    click(&mut harness, "Shrines", 0);
+    assert!(harness.state().shrines);
+    harness.get_by_label("Ways to the open shrines, by riftgate");
+    harness.get_by_label("Hill Rift");
+    harness.get_by_label("Sketch of Act 1");
+    assert_eq!(harness.state().sketches().len(), 1);
+    // The duplicates have no sketch.
+    harness.state_mut().open_duplicates();
+    assert!(harness.state().sketches().is_empty());
+}

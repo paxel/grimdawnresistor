@@ -121,6 +121,8 @@ pub struct Session {
     pub guide: Option<Guide>,
     /// The list of shrines of the chosen character.
     shrine_list: Option<Guide>,
+    /// The same shrines with their places, for the sketches of the window.
+    shrine_map: Option<shrines::Listing>,
     /// What that plan was made from: the answers, and for whom.
     planned: Option<(Questions, Option<String>)>,
     /// The skills the menu of "Skills to keep" offers, and for whom.
@@ -205,6 +207,7 @@ impl Session {
             new_character: false,
             guide: None,
             shrine_list: None,
+            shrine_map: None,
             planned: None,
             skill_names: std::cell::RefCell::new(None),
             item_names: std::cell::RefCell::new(None),
@@ -540,14 +543,19 @@ impl Session {
             self.message = Some("choose the character whose shrines to list".to_string());
             return;
         };
-        match shrines::run(paths, &name) {
-            Ok(text) => {
+        self.shrine_map = None;
+        match shrines::read(paths, &name) {
+            Ok((name, listing)) => {
+                let text = shrines::report(&name, &listing);
+                self.shrine_map = Some(listing);
                 let lines = text
                     .lines()
                     .enumerate()
                     .map(|(n, line)| Line {
                         kind: match line {
-                            _ if n == 0 => LineKind::Title,
+                            _ if n == 0 || line.starts_with("Ways to") => LineKind::Title,
+                            // A way to an open shrine, under its riftgate.
+                            row if row.starts_with("   ") && !row.trim().is_empty() => LineKind::Step,
                             row if row.get(..7).is_some_and(|marks| marks.contains('!')) => LineKind::Turn,
                             row if row.starts_with(" x ") || row.starts_with(" . ") => LineKind::Step,
                             _ => LineKind::Note,
@@ -558,6 +566,15 @@ impl Session {
                 self.shrine_list = Some(Guide { lines });
             }
             Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    /// The sketches of the shrines that are listed: one for each part of
+    /// the story with a shrine above the ground.
+    pub fn sketches(&self) -> Vec<shrines::Sketch> {
+        match &self.shrine_map {
+            Some(listing) if self.shrines && !self.duplicates => shrines::sketches(listing),
+            _ => Vec::new(),
         }
     }
 

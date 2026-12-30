@@ -414,7 +414,32 @@ screen; the list is made as soon as a character is chosen.
   items to offer, or a fight.
 - A few shrines are not placed on the game's world map; the list cannot name them and only
   counts the restored ones among them.
-- The place is the name of the area; the game files hold no way to it.
+
+Below the list are the ways to the open shrines, those of one riftgate together, so that one
+trip clears several:
+
+```
+Ways to the open shrines, by riftgate
+
+Old Arkovia Rift
+   N E -  Act 2   Arkovian Undercity  below the ground, in the area of this riftgate
+   - E -  Act 2   Rocky Coast         160 m south-east
+
+Twin Falls Rift
+   - E -  Act 2   Old Arkovia         130 m south-east; the area belongs to Old Arkovia Rift
+```
+
+- A shrine is open here when it is not restored on a difficulty the character plays on: normal,
+  and every difficulty it has restored a shrine on. `N`, `E` and `U` say on which.
+- A shrine above the ground stands under the nearest riftgate above the ground, with the metres
+  and the direction from it in a straight line: walls, doors and the entrances of caves are not
+  known. When the game counts the area of the shrine to another riftgate, the row names that
+  one too; it can be the better start.
+- A shrine below the ground stands under the riftgate of its area, without metres: where the
+  game keeps a cave says nothing about its entrance.
+- North is the top of the map of the game.
+- The window also draws a sketch for each part of the story with a shrine above the ground:
+  riftgates as squares, restored shrines grey, open ones bright with a line from their riftgate.
 
 Nothing is written into a savegame.
 

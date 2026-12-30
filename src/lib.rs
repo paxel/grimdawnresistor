@@ -41,6 +41,7 @@ pub mod tree;
 pub mod tui;
 pub mod ui;
 pub mod wizard;
+pub mod world;
 
 pub use error::Error;
 

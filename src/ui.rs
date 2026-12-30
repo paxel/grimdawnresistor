@@ -463,6 +463,68 @@ pub fn verdict(proposal: &Proposal, took: Option<Duration>) -> String {
     }
 }
 
+/// The sketches under the list of shrines: riftgates as squares,
+/// restored shrines grey, open ones bright with a line from the riftgate
+/// of their way. North is up, as on the map of the game.
+fn sketches(session: &Session, ui: &mut egui::Ui) {
+    use crate::shrines::DotKind;
+    const GATE: Color32 = Color32::from_rgb(0x70, 0xB0, 0xF0);
+    const OPEN: Color32 = Color32::from_rgb(0xFF, 0xD0, 0x40);
+    const DONE: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+    // Room for the names around the dots.
+    const EDGE: f32 = 70.0;
+    for sketch in session.sketches() {
+        ui.add_space(12.0);
+        ui.label(RichText::new(format!("Sketch of {}", sketch.part)).strong());
+        ui.label("squares: riftgates; bright: open shrines; grey: restored; north is up");
+        let width = ui.available_width().clamp(360.0, 760.0) - 2.0 * EDGE;
+        let scale = (width / sketch.size[0].max(100.0)).min(420.0 / sketch.size[1].max(100.0));
+        let size = egui::vec2(
+            sketch.size[0] * scale + 2.0 * EDGE,
+            sketch.size[1] * scale + 2.0 * EDGE,
+        );
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, Color32::from_rgb(0x18, 0x1C, 0x24));
+        let place = |at: [f32; 2]| rect.min + egui::vec2(EDGE + at[0] * scale, EDGE + at[1] * scale);
+        for (from, to) in &sketch.lines {
+            painter.line_segment([place(*from), place(*to)], egui::Stroke::new(1.5, OPEN));
+        }
+        let font = egui::FontId::proportional(11.0);
+        for dot in &sketch.dots {
+            let at = place(dot.at);
+            let color = match dot.kind {
+                DotKind::Gate => GATE,
+                DotKind::Open => OPEN,
+                DotKind::Restored => DONE,
+            };
+            match dot.kind {
+                DotKind::Gate => {
+                    painter.rect_filled(egui::Rect::from_center_size(at, egui::vec2(8.0, 8.0)), 1.0, color);
+                }
+                _ => {
+                    painter.circle_filled(at, 4.0, color);
+                }
+            }
+            // The name of a riftgate above its square, of a shrine below its dot.
+            let (anchor, shift) = match dot.kind {
+                DotKind::Gate => (egui::Align2::CENTER_BOTTOM, -6.0),
+                _ => (egui::Align2::CENTER_TOP, 6.0),
+            };
+            painter.text(
+                at + egui::vec2(0.0, shift),
+                anchor,
+                &dot.name,
+                font.clone(),
+                color,
+            );
+        }
+    }
+}
+
 /// The plan of the wizard: headings strong, turning points marked like
 /// the tasks of a proposal.
 fn plan(session: &Session, ui: &mut egui::Ui) {
@@ -486,6 +548,7 @@ fn plan(session: &Session, ui: &mut egui::Ui) {
             }
         }
     }
+    sketches(session, ui);
 }
 
 /// The two buttons above what is shown: the tasks, or all of it, to the

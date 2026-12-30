@@ -422,16 +422,36 @@ pub fn shrine_id(number: u8) -> [u8; 16] {
 }
 
 /// The start of a world map that places these shrines, as (number, record).
+/// It has no list of the pieces of the world.
 pub fn world_map(shrines: &[(u8, &str)]) -> Vec<u8> {
+    let objects: Vec<MapObject> = shrines
+        .iter()
+        .map(|(number, record)| (*number, *record, 7, [0.0; 3]))
+        .collect();
+    placed_world_map(&objects, &[])
+}
+
+/// An object of a made-up world: the number of its id, its record, the
+/// number of its piece and its place there.
+pub type MapObject<'a> = (u8, &'a str, u8, [f32; 3]);
+/// A piece of a made-up world: its number, where it lies, the record of
+/// its area and its file.
+pub type MapLevel<'a> = (u8, [i32; 3], &'a str, &'a str);
+
+/// The start of a world map with these objects and these pieces.
+pub fn placed_world_map(objects: &[MapObject], levels: &[MapLevel]) -> Vec<u8> {
     let mut groups = Vec::new();
     groups.extend(16u32.to_le_bytes());
     groups.extend(b"Devotion Shrines");
-    groups.extend((shrines.len() as u32).to_le_bytes());
-    for (number, record) in shrines {
+    groups.extend((objects.len() as u32).to_le_bytes());
+    for (number, record, level, at) in objects {
         groups.extend(shrine_id(*number));
         groups.extend((record.len() as u32).to_le_bytes());
         groups.extend(record.as_bytes());
-        groups.extend([7u8; 28]);
+        groups.extend([*level; 16]);
+        for value in at {
+            groups.extend(value.to_le_bytes());
+        }
     }
     let mut map = b"MAP\x09".to_vec();
     map.extend(0u32.to_le_bytes());
@@ -442,6 +462,25 @@ pub fn world_map(shrines: &[(u8, &str)]) -> Vec<u8> {
     map.extend(17u32.to_le_bytes());
     map.extend((groups.len() as u32).to_le_bytes());
     map.extend(groups);
+    if !levels.is_empty() {
+        let mut list = Vec::new();
+        list.extend((levels.len() as u32).to_le_bytes());
+        for (number, origin, zone, file) in levels {
+            // The size of the piece, twice, then where it lies.
+            for value in [64, 20, 64, 64, 24, 64].iter().chain(origin) {
+                list.extend(value.to_le_bytes());
+            }
+            list.extend([*number; 16]);
+            for text in [zone, "", "", file] {
+                list.extend((text.len() as u32).to_le_bytes());
+                list.extend(text.as_bytes());
+            }
+            list.extend([0u8; 8]);
+        }
+        map.extend(1u32.to_le_bytes());
+        map.extend((list.len() as u32).to_le_bytes());
+        map.extend(list);
+    }
     map.extend(26u32.to_le_bytes());
     map.extend(4u32.to_le_bytes());
     map.extend([0u8; 4]);
@@ -866,14 +905,82 @@ impl TestGame {
         self.texts.push_str(
             "tagCrystal=Crystal\ntagShard=Shard\ntagShrineA01=Burial Hill\ntagShrineA02=Foggy Bank\ntagShrineB01=???\ntagShrineG01=Far Realm\n",
         );
-        let map = world_map(&[
-            (1, "records/interactive/devotionshrinea01.dbr"),
-            (2, "Records/Interactive/DevotionShrineA02.dbr"),
-            (3, "records/interactive/devotionshrineb01.dbr"),
-            (4, "records/interactive/devotionshrineb01.dbr"),
-            (5, "records/interactive/devotionshrine_quest.dbr"),
-            (6, "records/interactive/devotionshrineg01.dbr"),
-        ]);
+        // Two riftgates, and the areas of the riftgate map they stand for.
+        for (name, tag) in [("town", "tagRiftTown"), ("hill", "tagRiftHill")] {
+            self.arz.record(
+                &format!("records/ui/riftgatemap/locations/riftgatea_{name}.dbr"),
+                &[("Class", text("StaticTeleporter")), ("description", text(tag))],
+            );
+            self.arz.record(
+                &format!("records/ui/riftgatemap/locations/riftgatemap1a_{name}.dbr"),
+                &[("TeleportNameTag", text(tag))],
+            );
+        }
+        self.texts
+            .push_str("tagRiftTown=Town Rift\ntagRiftHill=Hill Rift\n");
+        let town = "Records/UI/RiftgateMap/Locations/riftgatemap1a_town.dbr";
+        let hill = "records/ui/riftgatemap/locations/riftgatemap1a_hill.dbr";
+        // Foggy Bank stands 640 m from the riftgate of the town, to whose
+        // area it belongs, and 300 m from the one of the hill. Old Town
+        // lies below the ground, and the piece of Far Realm is not listed.
+        let map = placed_world_map(
+            &[
+                (
+                    1,
+                    "records/interactive/devotionshrinea01.dbr",
+                    10,
+                    [10.0, 0.0, 10.0],
+                ),
+                (
+                    2,
+                    "Records/Interactive/DevotionShrineA02.dbr",
+                    11,
+                    [0.0, 2.0, 0.0],
+                ),
+                (
+                    3,
+                    "records/interactive/devotionshrineb01.dbr",
+                    12,
+                    [5.0, 0.0, 5.0],
+                ),
+                (
+                    4,
+                    "records/interactive/devotionshrineb01.dbr",
+                    12,
+                    [9.0, 0.0, 9.0],
+                ),
+                (
+                    5,
+                    "records/interactive/devotionshrine_quest.dbr",
+                    10,
+                    [1.0, 0.0, 1.0],
+                ),
+                (6, "records/interactive/devotionshrineg01.dbr", 99, [0.0; 3]),
+                (
+                    20,
+                    "records/ui/riftgatemap/locations/riftgatea_town.dbr",
+                    10,
+                    [0.0; 3],
+                ),
+                (
+                    21,
+                    "Records/UI/RiftgateMap/Locations/RiftgateA_Hill.dbr",
+                    13,
+                    [44.0, 0.0, 0.0],
+                ),
+            ],
+            &[
+                (10, [0, 0, 0], town, "Levels/Region0A001.lvl"),
+                (11, [640, 0, 0], town, "Levels/Region0A002.lvl"),
+                (
+                    12,
+                    [5000, 0, 5000],
+                    town,
+                    "Levels/Undergrounds/RegionUG_Cave_A01.lvl",
+                ),
+                (13, [896, 0, 0], hill, "Levels/Region0A003.lvl"),
+            ],
+        );
         write_arc_bytes(
             &self.game_dir().join("resources/Levels.arc"),
             &[("mainmenu/mainmenu.map", b"MAP"), ("world001.map", &map)],
