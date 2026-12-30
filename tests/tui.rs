@@ -90,6 +90,7 @@ fn tick(tui: &mut Tui, label: &str, name: &str) {
     let field = grimdawnresistor::form::FIELDS
         .iter()
         .chain(&grimdawnresistor::form::WIZARD_FIELDS)
+        .chain(&grimdawnresistor::form::SHOP_FIELDS)
         .find(|field| field.label == label)
         .unwrap();
     let at = tui
@@ -733,6 +734,14 @@ fn the_item_database_is_searched_and_an_item_is_remembered() {
         text.find("Ember Band").unwrap() < text.find("Storm Band").unwrap(),
         "{text}"
     );
+    // A feature is ticked in a menu: only the ring that has it stays.
+    tick(&mut tui, "Features", "lightning-resistance");
+    assert_eq!(tui.session.form.shop.features, "lightning-resistance");
+    let text = screen(&mut tui);
+    assert!(text.contains("1 items and sets found."), "{text}");
+    assert!(!text.contains("Ember Band"), "{text}");
+    tick(&mut tui, "Features", "lightning-resistance");
+    assert_eq!(tui.session.form.shop.features, "");
     // In the list, Down chooses the second row and Enter opens its card.
     press(&mut tui, KeyCode::Tab);
     press(&mut tui, KeyCode::Down);

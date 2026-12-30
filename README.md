@@ -455,7 +455,7 @@ you own it or not. In the window and the terminal front end it is the fifth entr
 screen.
 
 ```
-$ gdr --items "ring fire level<50"
+$ gdr --items "ring fire level<=50"
 Items and sets: 2 found
 Ember Band  (epic ring, level 30)  * owned
 Pack Band  (legendary ring, level 50)

@@ -716,6 +716,10 @@ fn the_item_database_takes_the_level_of_the_character_and_remembers_per_characte
     session.toggle_remembered("Storm Band");
     assert!(session.is_remembered("storm band"));
     assert_eq!(plain(&session), ["Storm Band"]);
+    // What is ticked stays in the menu, so that it can be unticked.
+    session.form.build.around = "Ember Band".to_string();
+    assert_eq!(plain(&session), ["Ember Band", "Storm Band"]);
+    session.form.build.around.clear();
 
     // The other character has remembered nothing; the hero's list is kept
     // for the next start.
@@ -727,4 +731,11 @@ fn the_item_database_takes_the_level_of_the_character_and_remembers_per_characte
     let mut again = again;
     again.toggle_remembered("Storm Band");
     assert!(again.form.shop.remembered.is_empty());
+
+    // Without a game the database says so, and keeps saying it.
+    let (_, env) = machine("session-items-nowhere");
+    let mut lost = Session::start(env, PathSettings::default());
+    lost.open_items();
+    assert!(lost.found().is_empty());
+    assert!(lost.message.is_some(), "no message without a game");
 }

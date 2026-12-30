@@ -109,6 +109,8 @@ pub struct Session {
     /// database, and the filters they were found with.
     found: Vec<usize>,
     found_for: Option<(Shop, Option<u32>)>,
+    /// True when the message tells what is wrong with the filters.
+    filter_failed: bool,
     /// The level of every character, read with the item database.
     levels: Vec<(String, u32)>,
     /// The name of the item or set whose card is open.
@@ -197,6 +199,7 @@ impl Session {
             catalog: None,
             found: Vec::new(),
             found_for: None,
+            filter_failed: false,
             levels: Vec::new(),
             card: None,
             new_character: false,
@@ -422,9 +425,15 @@ impl Session {
             match self.form.shop.filter(level) {
                 Ok(filter) => {
                     self.found = filter.positions(all);
-                    self.message = None;
+                    // Only the message about the filters goes with them.
+                    if std::mem::take(&mut self.filter_failed) {
+                        self.message = None;
+                    }
                 }
-                Err(error) => self.message = Some(error.to_string()),
+                Err(error) => {
+                    self.message = Some(error.to_string());
+                    self.filter_failed = true;
+                }
             }
         }
         let all = self.catalog.as_deref().unwrap_or_default();
@@ -643,7 +652,7 @@ impl Session {
                     .as_deref()
                     .unwrap_or_default()
                     .iter()
-                    .filter(|name| remembered.is_empty() || remembered.contains(&plain(name)))
+                    .filter(|name| remembered.is_empty() || remembered.contains(&plain(name)) || ticked(name))
                     .cloned()
                     .collect();
                 let mut names: Vec<String> = all.iter().filter(|name| ticked(name)).cloned().collect();
@@ -766,8 +775,10 @@ impl Session {
             }
         };
         self.remember();
+        // The item database is no option of the search.
         self.searched = Form {
             auto: false,
+            shop: Shop::default(),
             ..self.form.clone()
         };
         self.searched_at = paths.saves_changed_at();

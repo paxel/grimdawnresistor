@@ -118,6 +118,40 @@ fn every_field_reads_and_writes_its_own_part_of_the_form() {
 }
 
 #[test]
+fn every_kind_the_item_database_offers_is_one_its_items_have() {
+    use grimdawnresistor::itemdb::{KINDS, kind_name};
+    let field = SHOP_FIELDS.iter().find(|field| field.label == "Kind").unwrap();
+    let Kind::Choice(values) = field.kind else {
+        panic!("the kind is no choice");
+    };
+    let known: Vec<&str> = KINDS.iter().map(|kind| kind_name(*kind)).collect();
+    for (value, _) in values
+        .iter()
+        .filter(|(value, _)| !value.is_empty() && *value != "set")
+    {
+        assert!(known.contains(value), "{value} is no kind of item");
+    }
+    // And every kind can be chosen.
+    for kind in known {
+        assert!(
+            values.iter().any(|(value, _)| *value == kind),
+            "{kind} is not offered"
+        );
+    }
+    // What the choices and the ticked features hold is a filter.
+    let mut form = Form::default();
+    for (value, _) in values {
+        form.shop.kind = value.to_string();
+        form.shop.filter(None).unwrap();
+    }
+    form.shop.features = "fire-resistance,pets".to_string();
+    form.shop.sort = "feature".to_string();
+    form.shop.rarity = "epic".to_string();
+    let filter = form.shop.filter(Some(40)).unwrap();
+    assert_eq!((filter.level, filter.features.len()), (Some(40), 2));
+}
+
+#[test]
 fn what_makes_no_sense_is_said_in_words() {
     let form = |change: fn(&mut Form)| {
         let mut form = Form {
