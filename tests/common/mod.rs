@@ -645,23 +645,96 @@ impl TestCharacter {
     }
 }
 
+/// A step of a made-up quest: its name, what the journal says, and what
+/// it lists to do.
+pub type TestStep<'a> = (&'a str, &'a str, &'a [&'a str]);
+
 /// A quest file: its id, whether it belongs to the main story, the
-/// number of its steps, and its texts: the heading, the title, the name
-/// and the text of the first step, then whatever follows.
+/// number of its steps, and its texts: the heading, the title, then the
+/// name and the text of each step that has them. The steps have no goals.
 pub fn quest_file(id: u32, main: bool, steps: u32, texts: &[&str]) -> Vec<u8> {
-    let mut file = b"QST2".to_vec();
-    // The layout, where the texts start, then the head of the quest with
-    // the id of its first step.
-    for value in [9, 28, id, u32::from(main), steps, id + 1] {
-        file.extend(value.to_le_bytes());
+    let named: Vec<TestStep> = (0..steps as usize)
+        .map(|n| match texts.get(2 + 2 * n..4 + 2 * n) {
+            Some(pair) => (pair[0], pair[1], &[][..]),
+            None => ("", "", &[][..]),
+        })
+        .collect();
+    quest_file_with(id, main, texts[0], texts[1], &named)
+}
+
+/// A quest file with these steps, built as the game builds them: a step
+/// has a block that gives a token when it is taken, its goals with a
+/// condition each (the first goal also with an action of its own), and
+/// two blocks for when it is done, one with a condition.
+pub fn quest_file_with(id: u32, main: bool, heading: &str, title: &str, steps: &[TestStep]) -> Vec<u8> {
+    fn number(out: &mut Vec<u8>, values: &[u32]) {
+        for value in values {
+            out.extend(value.to_le_bytes());
+        }
     }
-    file.extend(1u32.to_le_bytes());
-    file.extend(4u32.to_le_bytes());
+    fn text(out: &mut Vec<u8>, value: &str) {
+        number(out, &[value.len() as u32]);
+        out.extend(value.as_bytes());
+    }
+    let mut body = Vec::new();
+    let mut texts = vec![heading, title];
+    number(&mut body, &[id, u32::from(main), steps.len() as u32]);
+    for (n, (name, journal, goals)) in steps.iter().enumerate() {
+        texts.extend([*name, *journal]);
+        // The step, and one block when it is taken: no condition, one
+        // action that gives a token.
+        number(&mut body, &[id + 1 + n as u32, 0, 1, 0, 0, 1, 9]);
+        body.push(0);
+        text(&mut body, "A_TOKEN");
+        texts.push("");
+        number(&mut body, &[goals.len() as u32]);
+        for (g, goal) in goals.iter().enumerate() {
+            // A goal: two conditions joined, a token and creatures to kill.
+            number(&mut body, &[id + 100 + g as u32, 0, 2, 1, 7]);
+            body.push(0);
+            number(&mut body, &[2]);
+            text(&mut body, "A_TOKEN");
+            body.push(1);
+            number(&mut body, &[10]);
+            body.push(1);
+            number(&mut body, &[3, 2]);
+            text(&mut body, "records/creatures/rat.dbr");
+            text(&mut body, "records/creatures/bat.dbr");
+            number(&mut body, &[3]);
+            // The first goal runs a script with one value when it is met.
+            if g == 0 {
+                number(&mut body, &[1, 11]);
+                body.push(1);
+                text(&mut body, "QuestEvent(event)");
+                number(&mut body, &[1, 4, 0]);
+                body.push(0);
+                text(&mut body, "AN_EVENT");
+            } else {
+                number(&mut body, &[0]);
+            }
+            texts.push(goal);
+        }
+        // Two blocks when the step is done: one that names the quest,
+        // one that pays on a difficulty.
+        number(&mut body, &[2, 0, 0, 1, 2]);
+        body.push(0);
+        text(&mut body, "quests/a.qst");
+        number(&mut body, &[0, 1, 0, 4]);
+        body.push(0);
+        number(&mut body, &[2, 0, 1, 8]);
+        body.push(0);
+        number(&mut body, &[100]);
+        body.extend([0, 1]);
+        texts.extend(["", ""]);
+    }
+    let mut file = b"QST2".to_vec();
+    number(&mut file, &[9, 12 + body.len() as u32]);
+    file.extend(body);
+    number(&mut file, &[1, 4]);
     file.extend(b"enUS");
-    file.extend((texts.len() as u32).to_le_bytes());
-    for text in texts {
-        file.extend((text.len() as u32).to_le_bytes());
-        file.extend(text.as_bytes());
+    number(&mut file, &[texts.len() as u32]);
+    for value in texts {
+        text(&mut file, value);
     }
     file
 }
@@ -1105,7 +1178,21 @@ impl TestGame {
             ),
             (
                 "mq_road.qst",
-                quest_file(200, true, 3, &["Old Town", "The Road", "Leave town", "Go north."]),
+                quest_file_with(
+                    200,
+                    true,
+                    "Old Town",
+                    "The Road",
+                    &[
+                        ("Leave town", "Go north.", &["Open the gate"]),
+                        (
+                            "Cross the river",
+                            "The bridge is {^n}down.",
+                            &["Find planks", "", "Mend the bridge"],
+                        ),
+                        ("Arrive", "You made it.", &[]),
+                    ],
+                ),
             ),
             (
                 "sq_well.qst",

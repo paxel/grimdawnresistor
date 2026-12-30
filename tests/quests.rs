@@ -1,8 +1,10 @@
 mod common;
 
-use common::{character, game, quest_file, saved_quests, write_quests};
+use common::{character, game, quest_file_with, saved_quests, write_quests};
 use grimdawnresistor::paths::GamePaths;
-use grimdawnresistor::quests::{State, difficulty, listing, parse_quest, parse_saved, plain, report, run};
+use grimdawnresistor::quests::{
+    State, Step, difficulty, listing, parse_quest, parse_saved, plain, report, run,
+};
 
 fn setup(name: &str) -> GamePaths {
     let g = game(name);
@@ -30,32 +32,43 @@ fn setup(name: &str) -> GamePaths {
 }
 
 #[test]
-fn a_quest_file_names_its_heading_its_title_and_its_first_step() {
-    let file = quest_file(
+fn a_quest_file_names_its_heading_its_title_and_its_steps() {
+    let file = quest_file_with(
         7,
         true,
-        3,
+        "Old Town",
+        "The Gate",
         &[
-            "Old Town",
-            "The Gate",
-            "Find the key",
-            "The gate is {^n}shut. ^yAsk the smith.",
-            "more",
+            (
+                "Find the key",
+                "The gate is {^n}shut. ^yAsk the smith.",
+                &["Ask the smith", ""],
+            ),
+            ("Open the gate", "Turn the key.", &[]),
         ],
     );
     let quest = parse_quest(&file).unwrap();
-    assert_eq!((quest.id, quest.main, quest.steps), (7, true, 3));
+    assert_eq!((quest.id, quest.main, quest.steps), (7, true, 2));
     assert_eq!(
         (quest.heading.as_str(), quest.title.as_str()),
         ("Old Town", "The Gate")
     );
-    // The marks of the game for line breaks and colours are gone.
+    // The marks of the game for line breaks and colours are gone, and a
+    // goal without a text is left out.
     assert_eq!(
-        quest.first,
-        (
-            "Find the key".to_string(),
-            "The gate is shut. Ask the smith.".to_string()
-        )
+        quest.tasks,
+        [
+            Step {
+                name: "Find the key".to_string(),
+                text: "The gate is shut. Ask the smith.".to_string(),
+                goals: vec!["Ask the smith".to_string()],
+            },
+            Step {
+                name: "Open the gate".to_string(),
+                text: "Turn the key.".to_string(),
+                goals: Vec::new(),
+            },
+        ]
     );
     assert_eq!(plain("a{^n}{^n}b ^rc"), "a b c");
     // A file of another layout, or one that is cut off, is no quest.
@@ -64,6 +77,19 @@ fn a_quest_file_names_its_heading_its_title_and_its_first_step() {
     let mut other = file.clone();
     other[4] = 8;
     assert_eq!(parse_quest(&other), None);
+    // A part of a kind that is not known: the quest is told without its
+    // steps. The first block of the first step holds an action of kind 9.
+    let mut strange = file.clone();
+    assert_eq!(strange[48], 9);
+    strange[48] = 99;
+    let quest = parse_quest(&strange).unwrap();
+    assert_eq!((quest.title.as_str(), quest.steps), ("The Gate", 2));
+    assert!(quest.tasks.is_empty());
+    // So is a quest whose parts own another number of texts than it has.
+    let mut short = file.clone();
+    let count = short.windows(4).position(|w| w == b"enUS").unwrap() + 4;
+    short[count] -= 1;
+    assert!(parse_quest(&short).unwrap().tasks.is_empty());
 }
 
 #[test]
@@ -133,8 +159,10 @@ fn the_list_shows_what_is_open_or_everything() {
         "Quests of Hero, normal\n\
          \n\
          Under way: 2\n  \
-         Old Town: The Road (main story), step 2 of 3\n      \
-         (the text of this step is not read from the quest file)\n  \
+         Old Town: The Road (main story), step 2 of 3: Cross the river\n      \
+         The bridge is down.\n      \
+         - Find planks\n      \
+         - Mend the bridge\n  \
          Old Town: The Well (side quest), step 1 of 1: Clean the well\n      \
          It stinks.\n\
          \n\
@@ -147,8 +175,10 @@ fn the_list_shows_what_is_open_or_everything() {
         "Quests of Hero, normal\n\
          \n\
          Under way: 2\n  \
-         Old Town: The Road (main story), step 2 of 3\n      \
-         (the text of this step is not read from the quest file)\n  \
+         Old Town: The Road (main story), step 2 of 3: Cross the river\n      \
+         The bridge is down.\n      \
+         - Find planks\n      \
+         - Mend the bridge\n  \
          Old Town: The Well (side quest), step 1 of 1: Clean the well\n      \
          It stinks.\n\
          \n\

@@ -41,10 +41,19 @@ pub struct Quest {
     pub main: bool,
     /// How many steps the quest has.
     pub steps: usize,
-    /// The name of the first step and what the journal says about it.
-    /// The texts of the later steps are not read: where they stand in
-    /// the file depends on parts of it whose layout is not known.
-    pub first: (String, String),
+    /// The steps in their order; empty for a file whose parts could not
+    /// be followed to its end.
+    pub tasks: Vec<Step>,
+}
+
+/// A step of a quest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub name: String,
+    /// What the journal says about the step.
+    pub text: String,
+    /// What the journal lists to do in the step.
+    pub goals: Vec<String>,
 }
 
 /// How far a character is with a quest.
@@ -102,15 +111,183 @@ pub fn plain(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What a condition of a quest file holds behind its kind: `B` is a
+/// byte, `I` a number, `S` a text, `L` a count and that many texts.
+const CONDITIONS: [(u32, &str); 14] = [
+    (1, "BISIB"),
+    (3, "BII"),
+    (4, "BII"),
+    (5, "BIB"),
+    (6, "BISI"),
+    (7, "BISB"),
+    (9, "BISIB"),
+    (10, "BILI"),
+    (14, "BISIB"),
+    (17, "BI"),
+    (18, "BISB"),
+    (28, "BIIII"),
+    (29, "BIIII"),
+    (0, ""),
+];
+/// What an action of a quest file holds behind its kind; `A` is a count
+/// and that many values for a script, each two numbers, a byte and a
+/// text.
+const ACTIONS: [(u32, &str); 17] = [
+    (1, "BSI"),
+    (2, "BS"),
+    (3, "BSI"),
+    (4, "BI"),
+    (5, "BSI"),
+    (6, "BSI"),
+    (8, "BI"),
+    (9, "BS"),
+    (10, "BS"),
+    (11, "BSA"),
+    (15, "BI"),
+    (17, "BS"),
+    (18, "BI"),
+    (19, "BS"),
+    (20, "BSI"),
+    (25, "BI"),
+    (0, ""),
+];
+
+/// What a step owns of the texts of its quest: the place of its name,
+/// the number of the blocks that run when it is taken, and the number of
+/// its goals.
+type Owned = (usize, usize, usize);
+
+/// A walk over the steps of a quest file. Every read is `None` at the
+/// end of the part or at something that is not known.
+struct Walk<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl Walk<'_> {
+    fn number(&mut self) -> Option<u32> {
+        let value = number(self.data, self.at)?;
+        self.at += 4;
+        Some(value)
+    }
+
+    fn byte(&mut self) -> Option<u8> {
+        let value = *self.data.get(self.at)?;
+        self.at += 1;
+        Some(value)
+    }
+
+    fn text(&mut self) -> Option<()> {
+        let len = self.number()? as usize;
+        self.at = self.at.checked_add(len).filter(|end| *end <= self.data.len())?;
+        Some(())
+    }
+
+    /// A condition or an action: its kind, then what the table says.
+    fn node(&mut self, table: &[(u32, &str)]) -> Option<()> {
+        let kind = self.number()?;
+        let (_, layout) = table
+            .iter()
+            .find(|(have, layout)| *have == kind && !layout.is_empty())?;
+        for field in layout.chars() {
+            match field {
+                'B' => {
+                    self.byte()?;
+                }
+                'I' => {
+                    self.number()?;
+                }
+                'S' => self.text()?,
+                'L' => {
+                    for _ in 0..self.number()? {
+                        self.text()?;
+                    }
+                }
+                _ => {
+                    for _ in 0..self.number()? {
+                        self.number()?;
+                        self.number()?;
+                        self.byte()?;
+                        self.text()?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// A list of conditions: their count and, when there are any, how
+    /// they are joined.
+    fn conditions(&mut self) -> Option<()> {
+        let count = self.number()?;
+        if count > 0 {
+            self.number()?;
+        }
+        for _ in 0..count {
+            self.node(&CONDITIONS)?;
+        }
+        Some(())
+    }
+
+    /// A list of blocks, each with its conditions and its actions; the
+    /// number of the blocks.
+    fn blocks(&mut self) -> Option<usize> {
+        let count = self.number()?;
+        for _ in 0..count {
+            self.number()?;
+            self.conditions()?;
+            for _ in 0..self.number()? {
+                self.node(&ACTIONS)?;
+            }
+        }
+        Some(count as usize)
+    }
+
+    /// The steps of the quest: for each the place of its name among the
+    /// texts and the number of its goals, whose texts follow the name,
+    /// the text of the step and one text for each block that runs when
+    /// the step is taken. `None` unless the walk ends at `end`.
+    fn steps(&mut self, count: usize, end: usize) -> Option<(Vec<Owned>, usize)> {
+        // The heading and the title come first.
+        let mut texts = 2;
+        let mut steps = Vec::new();
+        for _ in 0..count {
+            let _id = self.number()?;
+            self.number()?;
+            let name = texts;
+            let taken = self.blocks()?;
+            let goals = self.number()? as usize;
+            for _ in 0..goals {
+                let _id = self.number()?;
+                self.number()?;
+                self.conditions()?;
+                for _ in 0..self.number()? {
+                    self.node(&ACTIONS)?;
+                }
+            }
+            let done = self.blocks()?;
+            self.byte()?;
+            self.byte()?;
+            steps.push((name, taken, goals));
+            texts += 2 + taken + goals + done;
+        }
+        (self.at == end).then_some((steps, texts))
+    }
+}
+
 /// Reads a quest file; `None` for a file of another layout. The file
 /// holds its id, whether it belongs to the main story and the number of
-/// its steps at its start, and its texts in a table at its end: the
-/// heading, the title, then the name and the text of the first step.
+/// its steps at its start, then the steps with their goals, conditions
+/// and actions, and its texts in a table at its end: the heading, the
+/// title, then the texts of the steps in the order of the parts that
+/// own them. The steps are told only when their parts can be followed
+/// exactly to the table and own exactly the texts it has.
 pub fn parse_quest(data: &[u8]) -> Option<Quest> {
     if !data.starts_with(QUEST_MAGIC) || number(data, 4)? != QUEST_VERSION {
         return None;
     }
-    let mut at = number(data, 8)? as usize;
+    let table = number(data, 8)? as usize;
+    let mut at = table;
     let languages = number(data, at)?;
     if languages == 0 {
         return None;
@@ -121,21 +298,39 @@ pub fn parse_quest(data: &[u8]) -> Option<Quest> {
     let count = number(data, at)? as usize;
     at += 4;
     let mut texts = Vec::new();
-    for _ in 0..count.min(4) {
+    for _ in 0..count {
         let len = number(data, at)? as usize;
         let end = at.checked_add(4)?.checked_add(len)?;
         texts.push(plain(&String::from_utf8_lossy(data.get(at + 4..end)?)));
         at = end;
     }
-    let mut texts = texts.into_iter();
-    let mut next = || texts.next().unwrap_or_default();
+    let text = |at: usize| texts.get(at).cloned().unwrap_or_default();
+    let steps = number(data, 20)? as usize;
+    let mut walk = Walk {
+        data: data.get(..table)?,
+        at: 24,
+    };
+    let tasks = match walk.steps(steps, table) {
+        Some((places, owned)) if owned == texts.len() => places
+            .into_iter()
+            .map(|(name, taken, goals)| Step {
+                name: text(name),
+                text: text(name + 1),
+                goals: (0..goals)
+                    .map(|goal| text(name + 2 + taken + goal))
+                    .filter(|goal| !goal.is_empty())
+                    .collect(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     Some(Quest {
         id: number(data, 12)?,
         main: number(data, 16)? != 0,
-        steps: number(data, 20)? as usize,
-        heading: next(),
-        title: next(),
-        first: (next(), next()),
+        steps,
+        heading: text(0),
+        title: text(1),
+        tasks,
     })
 }
 
@@ -348,11 +543,15 @@ pub fn report(name: &str, listing: &Listing, all: bool) -> String {
             kind(quest),
             quest.steps
         );
-        if step == 1 {
-            out += &format!(": {}\n", quest.first.0);
-            out += &wrapped(&quest.first.1, "      ");
-        } else {
-            out += "\n      (the text of this step is not read from the quest file)\n";
+        match quest.tasks.get(step - 1) {
+            Some(task) => {
+                out += &format!(": {}\n", task.name);
+                out += &wrapped(&task.text, "      ");
+                for goal in &task.goals {
+                    out += &wrapped(goal, "      - ");
+                }
+            }
+            None => out += "\n      (the texts of this quest could not be read from its file)\n",
         }
     }
 
@@ -371,13 +570,11 @@ pub fn report(name: &str, listing: &Listing, all: bool) -> String {
     };
     for entry in open {
         let quest = &entry.quest;
-        out += &format!(
-            "  {}: {} ({}); starts with: {}\n",
-            quest.heading,
-            quest.title,
-            kind(quest),
-            quest.first.0
-        );
+        out += &format!("  {}: {} ({})", quest.heading, quest.title, kind(quest));
+        out += &match quest.tasks.first() {
+            Some(task) => format!("; starts with: {}\n", task.name),
+            None => "\n".to_string(),
+        };
     }
 
     if all {

@@ -280,7 +280,8 @@ fn the_window_lists_the_quests_of_the_character() {
     assert!(harness.state().quests);
     harness.get_by_label("Quests of Hero, normal");
     harness.get_by_label("Under way: 1");
-    harness.get_by_label("  Old Town: The Road (main story), step 2 of 3");
+    harness.get_by_label("  Old Town: The Road (main story), step 2 of 3: Cross the river");
+    harness.get_by_label("      - Mend the bridge");
     harness.get_by_label("Show all");
     // No sketch of shrines under the quests.
     assert!(harness.state().sketches().is_empty());
