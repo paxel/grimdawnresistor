@@ -182,6 +182,8 @@ pub struct Session {
 pub enum Entry {
     /// The character to equip.
     Character,
+    /// Reads the description of the build from the character again.
+    ReadBuild,
     /// An option of the search.
     Field(&'static Field),
     /// The ruled-out item with that number.
@@ -304,7 +306,7 @@ impl Session {
                     .or((!self.characters.is_empty()).then_some(0));
                 if let Some(index) = index {
                     self.selected = Some(index);
-                    self.form = self.settings.form(&self.characters[index]);
+                    self.load_form(index);
                 }
                 self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
             }
@@ -343,7 +345,7 @@ impl Session {
         }
         self.remember();
         self.selected = Some(index);
-        self.form = self.settings.form(&self.characters[index]);
+        self.load_form(index);
         self.proposal = None;
         self.guide = None;
         self.planned = None;
@@ -356,12 +358,34 @@ impl Session {
         }
     }
 
+    /// Takes the form that is kept for a character. One that is seen for
+    /// the first time has its build read from its skills, devotion and gear.
+    fn load_form(&mut self, index: usize) {
+        self.form = self.settings.form(&self.characters[index]);
+        // Answers a plan was made from are the player's.
+        if !self.form.build.described && !self.form.build.planned {
+            self.read_build();
+        }
+    }
+
+    /// Reads the description of the build from the chosen character and
+    /// overwrites what is there; what a savegame does not show stays.
+    pub fn read_build(&mut self) {
+        let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
+            return;
+        };
+        match crate::infer::read(&paths, &name) {
+            Ok(readings) => self.form.build.take(&readings),
+            Err(error) => self.message = Some(format!("cannot read the build of {name}: {error}")),
+        }
+    }
+
     /// The lines of the form, in the order both front ends show them.
     /// The main page holds the character, the description of its build
     /// and the folders; an entry holds only what steers its own run.
     pub fn entries(&self) -> Vec<Entry> {
         if self.start_screen {
-            let mut entries = vec![Entry::Character];
+            let mut entries = vec![Entry::Character, Entry::ReadBuild];
             entries.extend(WIZARD_FIELDS.iter().map(Entry::Field));
             entries.push(Entry::GameDir);
             entries.push(Entry::SaveDir);
@@ -962,7 +986,9 @@ impl Session {
     /// now and then whether the savegames changed. True when something
     /// changed that a front end shows.
     pub fn poll(&mut self) -> bool {
-        // What changed in the form is kept at once, not only on leaving.
+        // A field the player changed is no longer one that was read. What
+        // changed in the form is kept at once, not only on leaving.
+        self.form.build.forget_changed();
         self.remember();
         let mut changed = false;
         let finished = match &self.job {

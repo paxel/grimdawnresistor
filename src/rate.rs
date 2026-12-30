@@ -129,6 +129,16 @@ fn fields(way: Survive) -> &'static [(&'static str, f32)] {
     }
 }
 
+/// What a way of staying alive gets from these values, by itself; only
+/// a shield blocks.
+pub fn way_worth(way: Survive, stats: &Stats, shield: bool) -> f32 {
+    fields(way)
+        .iter()
+        .filter(|(field, _)| shield || !field.contains("Block"))
+        .map(|(field, worth)| worth * stats.get(field))
+        .sum()
+}
+
 /// What a skill that is pressed does for the build: its job. A build has
 /// one skill for each, and as many second attacks as its buttons allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

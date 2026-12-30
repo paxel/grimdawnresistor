@@ -1,0 +1,522 @@
+//! Reads the description of a build from a character that is played:
+//! what its skills, its devotion and its gear show about the masteries,
+//! the damage sources, the damage types, the weapons and the ways of
+//! staying alive. Every reading comes with the reason for it, words
+//! first, then the numbers.
+
+use crate::character::Character;
+use crate::damage::DamageType;
+use crate::form::FieldId;
+use crate::game::GameData;
+use crate::guide::{Standing, Tables};
+use crate::item::{ItemKind, Stats};
+use crate::optimize::WeaponSetup;
+use crate::paths::GamePaths;
+use crate::tree::{Mastery, SkillKind, SkillNode};
+use crate::wizard::{Questions, Read, Survive};
+use crate::{Error, Result};
+
+/// A second damage source counts when it has this share of the points
+/// of the main one.
+const SECOND_SOURCE: f32 = 0.3;
+/// A damage type is a main one with this share of the bonus of the
+/// strongest type, and a second one with that share.
+const MAIN_TYPE: f32 = 0.75;
+const SECOND_TYPE: f32 = 0.4;
+/// The most damage types that are read as main and as second.
+const MOST_TYPES: usize = 3;
+/// A second way of staying alive counts with this share of the first.
+const SECOND_WAY: f32 = 0.5;
+
+/// A damage source: its name, the skill points in it, and the skills
+/// they are in.
+type Source = (&'static str, u32, Vec<(String, u32)>);
+
+/// What was read for one field of the description.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub id: FieldId,
+    /// The value, as the field holds it.
+    pub value: String,
+    /// What it was read from, words first, then the numbers.
+    pub reason: String,
+}
+
+/// What a character shows: all a reading is made from.
+#[derive(Debug, Clone, Default)]
+pub struct Evidence {
+    /// Masteries, skills and stars with points: record and points.
+    pub skills: Vec<(String, u32)>,
+    /// What the worn items give, summed.
+    pub gear: Stats,
+    /// What the set in hand holds, by name and kind: main hand, off hand.
+    pub hands: [Option<(String, ItemKind)>; 2],
+    /// The same for the other weapon set.
+    pub other_hands: [Option<(String, ItemKind)>; 2],
+}
+
+/// The fields of the description that are read from a character.
+pub const READ: [FieldId; 9] = [
+    FieldId::BuildMasteries,
+    FieldId::BuildSource,
+    FieldId::BuildSecondSource,
+    FieldId::BuildWeapons,
+    FieldId::BuildSecondWeapons,
+    FieldId::BuildDamage,
+    FieldId::BuildSecondDamage,
+    FieldId::BuildSurvive,
+    FieldId::BuildSecondSurvive,
+];
+
+/// The name a field of the description is kept under with its reading.
+pub fn key(id: FieldId) -> Option<&'static str> {
+    Some(match id {
+        FieldId::BuildMasteries => "masteries",
+        FieldId::BuildSource => "source",
+        FieldId::BuildSecondSource => "second_source",
+        FieldId::BuildWeapons => "weapons",
+        FieldId::BuildSecondWeapons => "second_weapons",
+        FieldId::BuildDamage => "damage",
+        FieldId::BuildSecondDamage => "second_damage",
+        FieldId::BuildSurvive => "survive",
+        FieldId::BuildSecondSurvive => "second_survive",
+        _ => return None,
+    })
+}
+
+impl Questions {
+    /// The text of a question that can be read from a character.
+    fn question(&mut self, id: FieldId) -> Option<&mut String> {
+        Some(match id {
+            FieldId::BuildMasteries => &mut self.masteries,
+            FieldId::BuildSource => &mut self.source,
+            FieldId::BuildSecondSource => &mut self.second_source,
+            FieldId::BuildWeapons => &mut self.weapons,
+            FieldId::BuildSecondWeapons => &mut self.second_weapons,
+            FieldId::BuildDamage => &mut self.damage,
+            FieldId::BuildSecondDamage => &mut self.second_damage,
+            FieldId::BuildSurvive => &mut self.survive,
+            FieldId::BuildSecondSurvive => &mut self.second_survive,
+            _ => return None,
+        })
+    }
+
+    /// Fills the questions with what was read, and keeps each reading
+    /// with its reason. What was not read stays as it is.
+    pub fn take(&mut self, readings: &[Reading]) {
+        self.read.clear();
+        for reading in readings {
+            let (Some(name), Some(text)) = (key(reading.id), self.question(reading.id)) else {
+                continue;
+            };
+            *text = reading.value.clone();
+            self.read.insert(
+                name.to_string(),
+                Read {
+                    value: reading.value.clone(),
+                    reason: reading.reason.clone(),
+                },
+            );
+        }
+        self.described = true;
+    }
+
+    /// The text of a question that can be read from a character.
+    fn answer(&self, id: FieldId) -> Option<&String> {
+        Some(match id {
+            FieldId::BuildMasteries => &self.masteries,
+            FieldId::BuildSource => &self.source,
+            FieldId::BuildSecondSource => &self.second_source,
+            FieldId::BuildWeapons => &self.weapons,
+            FieldId::BuildSecondWeapons => &self.second_weapons,
+            FieldId::BuildDamage => &self.damage,
+            FieldId::BuildSecondDamage => &self.second_damage,
+            FieldId::BuildSurvive => &self.survive,
+            FieldId::BuildSecondSurvive => &self.second_survive,
+            _ => return None,
+        })
+    }
+
+    /// The reason a field was read with, while it still holds what was
+    /// read: a field the player changed is the player's.
+    pub fn reason(&self, id: FieldId) -> Option<&str> {
+        let read = self.read.get(key(id)?)?;
+        (*self.answer(id)? == read.value).then_some(read.reason.as_str())
+    }
+
+    /// Forgets the readings of the fields the player changed.
+    pub fn forget_changed(&mut self) {
+        let gone: Vec<&'static str> = READ
+            .iter()
+            .filter(|id| self.reason(**id).is_none())
+            .filter_map(|id| key(*id))
+            .collect();
+        for name in gone {
+            self.read.remove(name);
+        }
+    }
+}
+
+/// Reads the description of the build of the character `name`.
+pub fn read(paths: &GamePaths, name: &str) -> Result<Vec<Reading>> {
+    let game = GameData::open(paths)?;
+    let tables = Tables::read(&game)?;
+    let mut found = None;
+    for file in paths.character_files() {
+        let hero = Character::open(&file)?;
+        if hero.name.eq_ignore_ascii_case(name) {
+            found = Some(hero);
+            break;
+        }
+    }
+    let Some(hero) = found else {
+        return Err(Error::Input(format!("no character named {name}")));
+    };
+    let hand = |saved: &crate::save::SavedItem| -> Result<Option<(String, ItemKind)>> {
+        Ok(game.resolve(saved)?.map(|item| (item.name, item.kind)))
+    };
+    let other = &hero.weapon_sets[1 - hero.active_weapon_set.min(1)];
+    let evidence = Evidence {
+        skills: Standing::of(&hero)?.skills,
+        gear: game.worn(&hero)?.stats,
+        hands: [hand(&hero.weapons().main_hand)?, hand(&hero.weapons().off_hand)?],
+        other_hands: [hand(&other.main_hand)?, hand(&other.off_hand)?],
+    };
+    Ok(readings(&tables, &evidence))
+}
+
+/// The points the character has in a record.
+fn points(evidence: &Evidence, record: &str) -> u32 {
+    evidence
+        .skills
+        .iter()
+        .find(|(have, _)| have == record)
+        .map_or(0, |(_, points)| *points)
+}
+
+/// What the hands of a weapon set hold, as a setup; `None` when they
+/// hold nothing that says it.
+fn setup(hands: &[Option<(String, ItemKind)>; 2]) -> Option<WeaponSetup> {
+    let kind = |hand: &Option<(String, ItemKind)>| hand.as_ref().map(|(_, kind)| *kind);
+    match (kind(&hands[0]), kind(&hands[1])) {
+        (Some(main), _) if main.two_handed() => Some(WeaponSetup::TwoHand),
+        (_, Some(ItemKind::Shield)) => Some(WeaponSetup::Shield),
+        (_, Some(ItemKind::Focus)) => Some(WeaponSetup::OffHand),
+        (Some(_), Some(_)) => Some(WeaponSetup::Dual),
+        _ => None,
+    }
+}
+
+/// The names of what the hands hold, for a sentence.
+fn held(hands: &[Option<(String, ItemKind)>; 2]) -> String {
+    let names: Vec<&str> = hands.iter().flatten().map(|(name, _)| name.as_str()).collect();
+    match names.is_empty() {
+        true => "nothing".to_string(),
+        false => names.join(" and "),
+    }
+}
+
+/// The skill a node hangs on in the end: a modifier belongs to its skill.
+fn root(mastery: &Mastery, mut at: usize) -> &SkillNode {
+    for _ in 0..mastery.skills.len() {
+        match mastery.skills[at].parent {
+            Some(parent) if parent < mastery.skills.len() => at = parent,
+            _ => break,
+        }
+    }
+    &mastery.skills[at]
+}
+
+/// A whole number of percent or points, as it is said.
+fn whole(amount: f32) -> String {
+    format!("{}", amount.round() as i64)
+}
+
+/// The largest entries of a list of names with points, as "A 16, B 10".
+fn largest(mut entries: Vec<(String, u32)>) -> String {
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    entries
+        .iter()
+        .take(3)
+        .map(|(name, points)| format!("{name} {points}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What is read from the evidence, field by field. A field the evidence
+/// says nothing about is left out.
+pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
+    let mut readings = Vec::new();
+    let mut add = |id: FieldId, value: String, reason: String| readings.push(Reading { id, value, reason });
+
+    // The masteries: the bars with points.
+    let taken: Vec<(&Mastery, u32)> = tables
+        .masteries
+        .iter()
+        .map(|mastery| (mastery, points(evidence, &mastery.record)))
+        .filter(|(_, points)| *points > 0)
+        .collect();
+    let (value, reason) = match taken.as_slice() {
+        [] => (
+            crate::wizard::PROPOSE.to_string(),
+            "the character has taken no mastery yet".to_string(),
+        ),
+        taken => (
+            taken
+                .iter()
+                .map(|(mastery, _)| mastery.name.to_lowercase())
+                .collect::<Vec<_>>()
+                .join(","),
+            format!(
+                "the masteries the character has taken: {}",
+                taken
+                    .iter()
+                    .map(|(mastery, points)| format!("{} with {points} points", mastery.name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ),
+    };
+    add(FieldId::BuildMasteries, value, reason);
+
+    // The weapons: what the two sets hold.
+    let first = setup(&evidence.hands);
+    if let Some(weapons) = first {
+        add(
+            FieldId::BuildWeapons,
+            weapons.name().to_string(),
+            format!("the weapon set in hand holds {}", held(&evidence.hands)),
+        );
+    }
+    match setup(&evidence.other_hands) {
+        Some(weapons) => add(
+            FieldId::BuildSecondWeapons,
+            weapons.name().to_string(),
+            format!("the other weapon set holds {}", held(&evidence.other_hands)),
+        ),
+        None => add(
+            FieldId::BuildSecondWeapons,
+            String::new(),
+            format!("the other weapon set holds {}", held(&evidence.other_hands)),
+        ),
+    }
+
+    // The damage sources: where the skill points for dealing damage are.
+    let ranged = evidence.hands[0]
+        .as_ref()
+        .is_some_and(|(_, kind)| matches!(kind, ItemKind::Ranged1h | ItemKind::Ranged2h));
+    // An attack with the weapon is what the main hand holds.
+    let weapon = if ranged { 1 } else { 0 };
+    let mut sources: Vec<Source> = vec![
+        ("melee", 0, Vec::new()),
+        ("ranged", 0, Vec::new()),
+        ("spells", 0, Vec::new()),
+        ("pets", 0, Vec::new()),
+    ];
+    // Everything the character has, summed: the bars, the skills, the
+    // stars and the gear.
+    let mut all = evidence.gear.clone();
+    for mastery in &tables.masteries {
+        let bar = points(evidence, &mastery.record);
+        if let Some(stats) = (bar as usize)
+            .checked_sub(1)
+            .and_then(|level| mastery.bar.get(level))
+        {
+            all.add_all(stats);
+        }
+        for (at, node) in mastery.skills.iter().enumerate() {
+            let spent = points(evidence, &node.record);
+            if spent == 0 {
+                continue;
+            }
+            let level = (spent as usize - 1).min(node.stats.len().saturating_sub(1));
+            if let Some(stats) = node.stats.get(level) {
+                all.add_all(stats);
+            }
+            let skill = root(mastery, at);
+            let level = points(evidence, &skill.record).max(1) as usize - 1;
+            let swings = |attack: &SkillNode| {
+                attack
+                    .weapon_damage
+                    .get(level)
+                    .or(attack.weapon_damage.last())
+                    .is_some_and(|share| *share > 0.0)
+            };
+            let source = match skill.kind {
+                SkillKind::Pet => 3,
+                SkillKind::Attack if swings(skill) => weapon,
+                SkillKind::Attack => 2,
+                // A form fights with the attacks it gives, and up close
+                // whatever the hands hold.
+                _ if skill.gives.iter().any(swings) => 0,
+                _ if !skill.gives.is_empty() => 2,
+                // A skill that takes the place of a weapon hit now and then.
+                _ if skill.share_of_hits.iter().any(|share| *share > 0.0) => weapon,
+                _ => continue,
+            };
+            sources[source].1 += spent;
+            match sources[source].2.iter_mut().find(|(name, _)| *name == skill.name) {
+                Some((_, sum)) => *sum += spent,
+                None => sources[source].2.push((skill.name.clone(), spent)),
+            }
+        }
+    }
+    for constellation in &tables.constellations {
+        for star in &constellation.stars {
+            if points(evidence, &star.record) > 0 {
+                all.add_all(&star.stats);
+            }
+        }
+    }
+    sources.sort_by_key(|source| std::cmp::Reverse(source.1));
+    let words = |name: &str| match name {
+        "melee" => "attacks with a melee weapon",
+        "ranged" => "attacks with a ranged weapon",
+        "spells" => "spells",
+        _ => "pets",
+    };
+    if sources[0].1 > 0 {
+        let (name, spent, skills) = sources[0].clone();
+        add(
+            FieldId::BuildSource,
+            name.to_string(),
+            format!(
+                "most skill points for dealing damage are in {}: {spent} ({})",
+                words(name),
+                largest(skills)
+            ),
+        );
+        let (next, also, skills) = sources[1].clone();
+        if also as f32 >= SECOND_SOURCE * spent as f32 {
+            add(
+                FieldId::BuildSecondSource,
+                next.to_string(),
+                format!(
+                    "{} come next with {also} skill points ({})",
+                    words(next),
+                    largest(skills)
+                ),
+            );
+        } else {
+            add(
+                FieldId::BuildSecondSource,
+                String::new(),
+                format!(
+                    "no other source has a third of the points of the main one; {} come next with {also}",
+                    words(next)
+                ),
+            );
+        }
+    }
+
+    // The damage types: the bonus in percent the character has gathered
+    // for each, without what counts for all of them alike.
+    let every = all.get("offensiveTotalDamageModifier");
+    let mut types: Vec<(DamageType, f32)> = DamageType::ALL
+        .iter()
+        .filter(|kind| **kind != DamageType::Pets)
+        .map(|kind| (*kind, kind.percent(&all) - every))
+        .filter(|(_, bonus)| *bonus > 0.0)
+        .collect();
+    types.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if let Some((_, top)) = types.first().copied() {
+        let said = |list: &[(DamageType, f32)]| {
+            list.iter()
+                .map(|(kind, bonus)| format!("{} +{} %", kind.name(), whole(*bonus)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let names = |list: &[(DamageType, f32)]| {
+            list.iter()
+                .map(|(kind, _)| kind.name())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let main: Vec<(DamageType, f32)> = types
+            .iter()
+            .filter(|(_, bonus)| *bonus >= MAIN_TYPE * top)
+            .take(MOST_TYPES)
+            .copied()
+            .collect();
+        let second: Vec<(DamageType, f32)> = types
+            .iter()
+            .skip(main.len())
+            .filter(|(_, bonus)| *bonus >= SECOND_TYPE * top)
+            .take(MOST_TYPES)
+            .copied()
+            .collect();
+        let rest = &types[main.len() + second.len()..];
+        add(
+            FieldId::BuildDamage,
+            names(&main),
+            format!("the largest bonus of skills, devotion and gear: {}", said(&main)),
+        );
+        let after = match rest.first() {
+            Some(next) => format!("; next is {}", said(&[*next])),
+            None => String::new(),
+        };
+        match second.is_empty() {
+            false => add(
+                FieldId::BuildSecondDamage,
+                names(&second),
+                format!(
+                    "the bonus that comes next, at least {} % of the largest: {}{after}",
+                    whole(SECOND_TYPE * 100.0),
+                    said(&second)
+                ),
+            ),
+            true => add(
+                FieldId::BuildSecondDamage,
+                String::new(),
+                format!(
+                    "no other bonus has {} % of the largest{after}",
+                    whole(SECOND_TYPE * 100.0)
+                ),
+            ),
+        }
+    }
+
+    // The ways of staying alive: what the character has gathered for each.
+    let shield = first == Some(WeaponSetup::Shield);
+    let mut ways: Vec<(Survive, &str, f32)> = [
+        (Survive::Armor, "armor"),
+        (Survive::Life, "life"),
+        (Survive::Regeneration, "regeneration"),
+        (Survive::Leech, "leech"),
+        (Survive::Dodge, "dodge"),
+    ]
+    .into_iter()
+    .map(|(way, name)| (way, name, crate::rate::way_worth(way, &all, shield)))
+    .filter(|(_, _, worth)| *worth > 0.0)
+    .collect();
+    ways.sort_by(|a, b| b.2.total_cmp(&a.2));
+    if let Some((_, name, top)) = ways.first().copied() {
+        let said = ways
+            .iter()
+            .map(|(_, name, worth)| format!("{name} {}", whole(*worth)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        add(
+            FieldId::BuildSurvive,
+            name.to_string(),
+            format!("what skills, devotion and gear give counts most for {name}; rated: {said}"),
+        );
+        match ways.get(1).copied() {
+            Some((_, next, worth)) if worth >= SECOND_WAY * top => add(
+                FieldId::BuildSecondSurvive,
+                next.to_string(),
+                format!(
+                    "{next} comes next, rated {} to the {} of {name}",
+                    whole(worth),
+                    whole(top)
+                ),
+            ),
+            _ => add(
+                FieldId::BuildSecondSurvive,
+                String::new(),
+                format!("no other way is rated half as high as {name}"),
+            ),
+        }
+    }
+    readings
+}

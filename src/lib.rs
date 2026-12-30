@@ -18,6 +18,7 @@ pub mod game;
 pub mod gear;
 pub mod guide;
 pub mod idle;
+pub mod infer;
 pub mod item;
 pub mod itemdb;
 pub mod launcher;

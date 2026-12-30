@@ -305,6 +305,19 @@ fn fields(session: &mut Session, ui: &mut egui::Ui, searching: bool) {
                     let label = ui.label("Character");
                     character(session, ui, searching, label.id);
                 }
+                Entry::ReadBuild => {
+                    ui.label("");
+                    if ui
+                        .button("Read from character")
+                        .on_hover_text(
+                            "fill in what the skills, the devotion and the gear of the character show; \
+                             overwrites masteries, damage sources and types, weapons and the ways of staying alive",
+                        )
+                        .clicked()
+                    {
+                        session.read_build();
+                    }
+                }
                 Entry::Field(field) => {
                     let label = ui.label(field.label).on_hover_text(field.hint);
                     input(session, field, ui, label.id);

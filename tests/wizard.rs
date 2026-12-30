@@ -61,7 +61,7 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
         content: "Hard".to_string(),
         keep: " Werewolf ,, blood of dreeg".to_string(),
         around: "* Carver , Wolf Set,".to_string(),
-        planned: false,
+        ..Questions::default()
     };
     let answers = questions.answers().unwrap();
     assert_eq!(answers.keep, ["Werewolf", "blood of dreeg"]);

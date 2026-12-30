@@ -227,6 +227,14 @@ offers what gdr does as large entries: the gear search, the build wizard, the
 `Tab` to the right half, the arrow keys and `Enter`; `Esc` goes back to the main page. An entry
 names the character it works for and asks only for what steers its own run.
 
+A character that gdr sees for the first time has its description read from what it shows: the
+masteries with points, the damage source from where the skill points for dealing damage are,
+the damage types from the bonus that skills, devotion and gear add up to, the weapons from
+what the two weapon sets hold, and the ways of staying alive from what skills, devotion and
+gear give for each. "Read from character" reads it again and overwrites those fields. Buttons,
+area or single target, content and the skills to keep are not in a savegame; they keep what
+they hold.
+
 In the gear search both do the same: set the options in the form, search. The form has a field
 for every option of the table above. Counted resistances, locked slots and mules are ticked
 in a menu instead of typed. The proposal then shows the same rows and details as the command

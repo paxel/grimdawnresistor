@@ -11,6 +11,15 @@ use grimdawnresistor::session::Session;
 use grimdawnresistor::settings::Settings;
 
 /// Waits for the running search and takes its result in.
+/// The form of a character that was only read: the defaults with the
+/// description as it was read.
+fn fresh(session: &Session) -> Form {
+    Form {
+        build: session.form.build.clone(),
+        ..Form::default()
+    }
+}
+
 fn finish(session: &mut Session) {
     let started = Instant::now();
     while session.searching().is_some() {
@@ -41,7 +50,9 @@ fn a_session_lists_the_characters_and_searches_in_the_background() {
     assert_eq!(session.message, None);
     assert_eq!(session.characters, vec!["Hero", "Second Hero"]);
     assert_eq!(session.character(), Some("Hero"));
-    assert_eq!(session.form, Form::default());
+    // A character that is seen for the first time has its build read.
+    assert!(session.form.build.described);
+    assert_eq!(session.form, fresh(&session));
     assert!(session.proposal.is_none());
 
     session.form.resistances = "fire".to_string();
@@ -141,7 +152,7 @@ fn each_character_keeps_its_own_form_across_sessions() {
         // The other character starts with the defaults and gets its own.
         session.select(1);
         assert_eq!(session.character(), Some("Second Hero"));
-        assert_eq!(session.form, Form::default());
+        assert_eq!(session.form, fresh(&session));
         assert!(session.proposal.is_none());
         session.form.mode = "tank".to_string();
         // A change is in the file as soon as the front end ticks again.
@@ -278,6 +289,44 @@ fn an_option_of_an_earlier_version_is_passed_over() {
     assert_eq!(stored.form("Hero").build.damage, "vitality");
 }
 
+#[test]
+fn a_build_that_was_planned_is_not_read_until_the_player_asks_for_it() {
+    let (folders, env) = machine("session-read");
+    let file = env.characters_file().unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // What 0.5.0 kept for a character with a plan.
+    std::fs::write(
+        &file,
+        "[characters.Hero.build]\ndamage = \"fire\"\nsecond_weapons = \"shield\"\nplanned = true\n",
+    )
+    .unwrap();
+    let mut session = Session::start(env, folders);
+    assert_eq!(session.message, None);
+    assert!(session.form.build.read.is_empty());
+    assert_eq!(session.form.build.second_weapons, "shield");
+    // "Read from character" overwrites what the savegame shows.
+    session.read_build();
+    assert_eq!(session.message, None);
+    assert!(session.form.build.described);
+    assert_eq!(session.form.build.second_weapons, "");
+    assert_eq!(
+        session
+            .form
+            .build
+            .reason(grimdawnresistor::form::FieldId::BuildSecondWeapons),
+        Some("the other weapon set holds nothing")
+    );
+    // What it does not show stays.
+    assert_eq!(session.form.build.damage, "fire");
+    // A field the player changes is no longer one that was read.
+    session.form.build.second_weapons = "dual".to_string();
+    session.poll();
+    assert!(!session.form.build.read.contains_key("second_weapons"));
+    // The other character is seen for the first time.
+    session.select(1);
+    assert!(session.form.build.described);
+}
+
 /// Makes the savegames look written `seconds` from now.
 fn touch_saves(save_dir: &std::path::Path, seconds: u64) {
     let file: PathBuf = grimdawnresistor::paths::GamePaths {
@@ -362,7 +411,8 @@ fn the_main_page_lists_the_character_the_build_and_the_folders_and_an_entry_its_
     assert!(session.start_screen);
     let entries = session.entries();
     assert_eq!(entries[0], Entry::Character);
-    assert_eq!(entries.len(), 1 + WIZARD_FIELDS.len() + 2);
+    assert_eq!(entries[1], Entry::ReadBuild);
+    assert_eq!(entries.len(), 2 + WIZARD_FIELDS.len() + 2);
     assert_eq!(entries[entries.len() - 2..], [Entry::GameDir, Entry::SaveDir]);
     // The gear search: what steers its run, and nothing of the character.
     session.open(false);

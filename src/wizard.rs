@@ -3,6 +3,8 @@
 //! The answers are all a plan is made from: the same answers give the same
 //! plan, and a changed answer gives a new one.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::damage::{DamageGoal, DamageType, Weights};
@@ -178,6 +180,21 @@ pub struct Questions {
     /// the gear search shows attribute moves as deviations from the plan.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub planned: bool,
+    /// True once the answers were read from the character or set for
+    /// it: a character that is seen for the first time is read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub described: bool,
+    /// What was read from the character, by the name of the question.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub read: BTreeMap<String, Read>,
+}
+
+/// An answer that was read from the character, and what it was read from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Read {
+    pub value: String,
+    pub reason: String,
 }
 
 impl Default for Questions {
@@ -198,6 +215,8 @@ impl Default for Questions {
             keep: String::new(),
             around: String::new(),
             planned: false,
+            described: false,
+            read: BTreeMap::new(),
         }
     }
 }

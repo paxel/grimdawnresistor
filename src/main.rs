@@ -228,6 +228,8 @@ fn run(cli: &Cli) -> Result<String> {
         around: answer(&cli.build_around, defaults.around),
         // A gear search that is given answers is one for a character with a plan.
         planned: answered && !cli.wizard,
+        described: false,
+        read: Default::default(),
     };
     let form = Form {
         mode: cli.mode.clone(),

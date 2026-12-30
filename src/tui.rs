@@ -476,6 +476,11 @@ impl Tui {
                             self.session.select(next % count);
                         }
                     }
+                    Entry::ReadBuild => {
+                        if matches!(code, KeyCode::Enter | KeyCode::Char(' ')) {
+                            self.session.read_build();
+                        }
+                    }
                     Entry::Field(field) if matches!(field.kind, Kind::Pick(_)) => {
                         if code != KeyCode::Left && code != KeyCode::Delete {
                             self.menu = Some(0);
@@ -778,6 +783,10 @@ impl Tui {
                 Entry::Character => (
                     "Character".to_string(),
                     session.character().unwrap_or("none found").to_string(),
+                ),
+                Entry::ReadBuild => (
+                    "Read from character".to_string(),
+                    "Enter: fill in what it shows".to_string(),
                 ),
                 Entry::Field(field) => (field.label.to_string(), session.form.shown(field)),
                 Entry::RuledOut(index) => (

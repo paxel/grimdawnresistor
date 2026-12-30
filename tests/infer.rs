@@ -1,0 +1,249 @@
+use grimdawnresistor::form::FieldId;
+use grimdawnresistor::guide::Tables;
+use grimdawnresistor::infer::{Evidence, Reading, readings};
+use grimdawnresistor::item::{ItemKind, Stats};
+use grimdawnresistor::tree::{Mastery, SkillKind, SkillNode};
+use grimdawnresistor::wizard::Questions;
+
+fn stats(values: &[(&str, f32)]) -> Stats {
+    let mut stats = Stats::default();
+    for (field, amount) in values {
+        stats.add(field, *amount);
+    }
+    stats
+}
+
+/// A skill of ten levels that gives `per_level` of `field` a level.
+fn skill(name: &str, kind: SkillKind, weapon: f32, field: &str, per_level: f32) -> SkillNode {
+    SkillNode {
+        record: format!("records/skills/{}.dbr", name.to_lowercase()),
+        name: name.to_string(),
+        kind,
+        tier: 1,
+        max_level: 10,
+        stats: (1..=10)
+            .map(|level| stats(&[(field, per_level * level as f32)]))
+            .collect(),
+        weapon_damage: vec![weapon; 10],
+        ..SkillNode::default()
+    }
+}
+
+fn tables() -> Tables {
+    let swing = skill("Swing", SkillKind::Attack, 100.0, "offensivePhysicalMin", 2.0);
+    let cleave = SkillNode {
+        parent: Some(0),
+        ..skill("Cleave", SkillKind::Modifier, 0.0, "offensivePhysicalMin", 1.0)
+    };
+    let bolt = skill("Bolt", SkillKind::Attack, 0.0, "offensiveFireMin", 5.0);
+    let fury = skill("Fury", SkillKind::Passive, 0.0, "offensivePhysicalModifier", 10.0);
+    let wolf = skill("Wolf", SkillKind::Pet, 0.0, "petBonusLife", 1.0);
+    let beast = SkillNode {
+        gives: vec![skill(
+            "Claws",
+            SkillKind::Attack,
+            120.0,
+            "offensivePhysicalMin",
+            1.0,
+        )],
+        ..skill("Beast", SkillKind::Buff, 0.0, "characterLife", 10.0)
+    };
+    Tables {
+        masteries: vec![Mastery {
+            record: "records/skills/soldier.dbr".to_string(),
+            name: "Soldier".to_string(),
+            max_level: 50,
+            bar: (1..=50)
+                .map(|level| stats(&[("characterLife", 20.0 * level as f32)]))
+                .collect(),
+            skills: vec![swing, cleave, bolt, fury, wolf, beast],
+        }],
+        constellations: Vec::new(),
+        skill_points: Vec::new(),
+        devotion_points: 0,
+    }
+}
+
+fn points(list: &[(&str, u32)]) -> Vec<(String, u32)> {
+    list.iter()
+        .map(|(name, points)| (format!("records/skills/{name}.dbr"), *points))
+        .collect()
+}
+
+fn hand(name: &str, kind: ItemKind) -> Option<(String, ItemKind)> {
+    Some((name.to_string(), kind))
+}
+
+fn of(readings: &[Reading], id: FieldId) -> (&str, &str) {
+    let reading = readings
+        .iter()
+        .find(|reading| reading.id == id)
+        .unwrap_or_else(|| panic!("nothing read for {id:?}"));
+    (&reading.value, &reading.reason)
+}
+
+#[test]
+fn a_character_that_is_played_shows_its_build() {
+    let evidence = Evidence {
+        skills: points(&[
+            ("soldier", 20),
+            ("swing", 10),
+            ("cleave", 6),
+            ("bolt", 3),
+            ("fury", 5),
+        ]),
+        gear: stats(&[
+            ("offensiveSlowBleedingModifier", 45.0),
+            ("offensiveFireModifier", 10.0),
+            ("offensiveTotalDamageModifier", 30.0),
+            ("characterLifeRegen", 20.0),
+        ]),
+        hands: [hand("Axe", ItemKind::OneHand), hand("Board", ItemKind::Shield)],
+        other_hands: [hand("Maul", ItemKind::TwoHand), None],
+    };
+    let read = readings(&tables(), &evidence);
+    assert_eq!(
+        of(&read, FieldId::BuildMasteries),
+        (
+            "soldier",
+            "the masteries the character has taken: Soldier with 20 points"
+        )
+    );
+    assert_eq!(
+        of(&read, FieldId::BuildWeapons),
+        ("shield", "the weapon set in hand holds Axe and Board")
+    );
+    assert_eq!(
+        of(&read, FieldId::BuildSecondWeapons),
+        ("two-hand", "the other weapon set holds Maul")
+    );
+    // A modifier counts for the skill it hangs on; a passive is no source.
+    assert_eq!(
+        of(&read, FieldId::BuildSource),
+        (
+            "melee",
+            "most skill points for dealing damage are in attacks with a melee weapon: 16 (Swing 16)"
+        )
+    );
+    assert_eq!(
+        of(&read, FieldId::BuildSecondSource),
+        (
+            "",
+            "no other source has a third of the points of the main one; spells come next with 3"
+        )
+    );
+    // What counts for every damage type alike says nothing about the type.
+    assert_eq!(
+        of(&read, FieldId::BuildDamage),
+        (
+            "physical,bleeding",
+            "the largest bonus of skills, devotion and gear: physical +50 %, bleeding +45 %"
+        )
+    );
+    assert_eq!(
+        of(&read, FieldId::BuildSecondDamage),
+        ("", "no other bonus has 40 % of the largest; next is fire +10 %")
+    );
+    // The bar gives 400 life, the gear 20 regeneration a second.
+    let (way, reason) = of(&read, FieldId::BuildSurvive);
+    assert_eq!(way, "life");
+    assert!(
+        reason.ends_with("counts most for life; rated: life 20, regeneration 20"),
+        "{reason}"
+    );
+    assert_eq!(of(&read, FieldId::BuildSecondSurvive).0, "regeneration");
+    // What a savegame does not show is not read.
+    assert!(read.iter().all(|reading| !matches!(
+        reading.id,
+        FieldId::BuildStyle | FieldId::BuildFocus | FieldId::BuildContent | FieldId::BuildKeep
+    )));
+}
+
+#[test]
+fn the_source_is_where_the_points_are_and_a_form_fights_up_close() {
+    let pistol = [hand("Pistol", ItemKind::Ranged1h), None];
+    // An attack with the weapon is ranged with a gun in the main hand,
+    // and the pets come second with a third of its points.
+    let evidence = Evidence {
+        skills: points(&[("swing", 10), ("wolf", 4)]),
+        hands: pistol.clone(),
+        ..Evidence::default()
+    };
+    let read = readings(&tables(), &evidence);
+    assert_eq!(of(&read, FieldId::BuildSource).0, "ranged");
+    assert_eq!(
+        of(&read, FieldId::BuildSecondSource),
+        ("pets", "pets come next with 4 skill points (Wolf 4)")
+    );
+    // One hand alone names no setup.
+    assert!(read.iter().all(|reading| reading.id != FieldId::BuildWeapons));
+    // A form fights with the attacks it gives, whatever the hands hold.
+    let evidence = Evidence {
+        skills: points(&[("beast", 8), ("bolt", 2)]),
+        hands: pistol,
+        ..Evidence::default()
+    };
+    let read = readings(&tables(), &evidence);
+    assert_eq!(
+        of(&read, FieldId::BuildSource),
+        (
+            "melee",
+            "most skill points for dealing damage are in attacks with a melee weapon: 8 (Beast 8)"
+        )
+    );
+}
+
+#[test]
+fn a_character_that_shows_nothing_keeps_the_answers_it_has() {
+    let read = readings(&tables(), &Evidence::default());
+    assert_eq!(
+        of(&read, FieldId::BuildMasteries),
+        ("propose", "the character has taken no mastery yet")
+    );
+    assert_eq!(
+        of(&read, FieldId::BuildSecondWeapons),
+        ("", "the other weapon set holds nothing")
+    );
+    assert_eq!(read.len(), 2);
+}
+
+#[test]
+fn what_was_read_fills_the_answers_until_the_player_changes_a_field() {
+    let mut questions = Questions {
+        buttons: "3".to_string(),
+        ..Questions::default()
+    };
+    assert!(!questions.described);
+    let read = vec![
+        Reading {
+            id: FieldId::BuildDamage,
+            value: "fire,burn".to_string(),
+            reason: "because".to_string(),
+        },
+        Reading {
+            id: FieldId::BuildSource,
+            value: "spells".to_string(),
+            reason: "the points".to_string(),
+        },
+    ];
+    questions.take(&read);
+    assert!(questions.described);
+    assert_eq!(questions.damage, "fire,burn");
+    assert_eq!(questions.source, "spells");
+    // What was not read stays.
+    assert_eq!(questions.buttons, "3");
+    assert_eq!(questions.reason(FieldId::BuildDamage), Some("because"));
+    assert_eq!(questions.reason(FieldId::BuildSurvive), None);
+    assert_eq!(questions.reason(FieldId::BuildStyle), None);
+    // A changed field is the player's: its reading goes, the other stays.
+    questions.damage = "fire".to_string();
+    assert_eq!(questions.reason(FieldId::BuildDamage), None);
+    questions.forget_changed();
+    assert_eq!(questions.read.len(), 1);
+    assert_eq!(questions.reason(FieldId::BuildSource), Some("the points"));
+    // The answers are still answers, and are kept as they are written.
+    questions.answers().unwrap();
+    let written = toml::to_string(&questions).unwrap();
+    let back: Questions = toml::from_str(&written).unwrap();
+    assert_eq!(back, questions);
+}

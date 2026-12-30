@@ -502,6 +502,7 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     for words in [
         " Character and build ",
         "Character            Hero",
+        "Read from character",
         "Masteries",
         "Main damage source",
         "Second damage source",
@@ -542,6 +543,13 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     press(&mut tui, KeyCode::Right);
     assert_eq!(tui.session.form.build.source, "ranged");
     press(&mut tui, KeyCode::Left);
+
+    // Enter on its line reads the build from the character again.
+    tui.session.form.build.second_weapons = "dual".to_string();
+    go_to(&mut tui, "Read from character");
+    press(&mut tui, KeyCode::Enter);
+    assert_eq!(tui.session.message, None);
+    assert_eq!(tui.session.form.build.second_weapons, "");
 
     // The skills to keep are ticked in a menu of the skills by name.
     tick(&mut tui, "Skills to keep", "Swing");

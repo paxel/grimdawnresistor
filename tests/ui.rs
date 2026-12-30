@@ -166,6 +166,10 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     harness.state_mut().start_screen = true;
     harness.run_steps(3);
     harness.get_by_label("Character and build");
+    // The button reads the build from the character again.
+    harness.state_mut().form.build.second_weapons = "dual".to_string();
+    click(&mut harness, "Read from character", 0);
+    assert_eq!(harness.state().form.build.second_weapons, "");
     harness.get_by_label("What do you want to do?");
     harness.get_by_label("Gear search");
     harness.get_by_label(
