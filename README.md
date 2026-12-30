@@ -224,8 +224,8 @@ the penalty of the difficulty.
 
 The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
 gdr does as large entries: the gear search, the [build wizard](#the-build-wizard), the
-[shrines](#the-shrines), the [duplicates](#the-duplicates) and the
-[item database](#the-item-database). An
+[shrines](#the-shrines), the [duplicates](#the-duplicates), the
+[item database](#the-item-database) and the [quests](#the-quests). An
 entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
 
 In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
@@ -513,6 +513,30 @@ The query is a line of words, and an item has to fit every one of them:
 - Choosing a name opens its card. "Remember" on the card (`r` in the terminal) keeps the item
   for the chosen character. "Build around" of the [build wizard](#the-build-wizard) then
   offers only the remembered items of that character; with nothing remembered it offers all.
+
+### The quests
+
+`gdr NAME --quests` lists the quests of a character that are open. In the window and the
+terminal front end it is the sixth entry of the start screen.
+
+```console
+$ gdr Hero --quests
+$ gdr Hero --quests elite --all-quests
+```
+
+- The list is for one difficulty: the highest one the character has quests on, or the one
+  named behind `--quests` (`normal`, `elite`, `ultimate`).
+- "Under way" are the quests the character has taken: the heading the journal of the game
+  files it under, its title, whether it belongs to the main story, the step it is at, and what
+  the journal says about that step.
+- "Not started" are the quests under the headings the character has begun, each with the name
+  of its first step. The headings are those of the journal: mostly a region or a faction, for
+  the main story a chapter.
+- `--all-quests` ("Show all" in the front ends) lists every quest with its state, the done
+  ones and the bounties of the factions too.
+- gdr shows only what the savegame and the quest files of the game tell. They do not tell the
+  level of a quest or where on the map it is. The journal text is read for the first step of
+  a quest only; a quest at a later step is listed with the number of the step.
 
 ### Where the game is
 

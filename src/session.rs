@@ -10,12 +10,15 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::copies;
-use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut, SHOP_FIELDS, Shop, WIZARD_FIELDS};
+use crate::form::{
+    FIELDS, Field, Form, Journal, Kind, List, QUEST_FIELDS, RuledOut, SHOP_FIELDS, Shop, WIZARD_FIELDS,
+};
 use crate::guide::{self, Guide, Line, LineKind};
 use crate::item::Slot;
 use crate::itemdb;
 use crate::optimize::Score;
 use crate::paths::{Environment, GamePaths, PathSettings};
+use crate::quests;
 use crate::report::{self, Proposal};
 use crate::save::ItemKey;
 use crate::settings::Settings;
@@ -36,7 +39,7 @@ struct Job {
 /// What gdr does, as the start screen offers it: the name, and what it
 /// is in two halves of a sentence. [`Session::open_entry`] opens one by
 /// its number.
-pub const START: [(&str, &str, &str); 5] = [
+pub const START: [(&str, &str, &str); 6] = [
     (
         "Gear search",
         "Propose the best equipment for a character",
@@ -61,6 +64,11 @@ pub const START: [(&str, &str, &str); 5] = [
         "Item database",
         "Search the epic and legendary items and sets of the game",
         "by what they give, and remember some to build around.",
+    ),
+    (
+        "Quests",
+        "List the quests of a character that are open,",
+        "with what the journal says about the step it is at.",
     ),
 ];
 
@@ -101,6 +109,9 @@ pub struct Session {
     /// duplicates of blue items, so `shrines` is true as well; it needs
     /// no character.
     pub duplicates: bool,
+    /// True while the list shown in that place is the one of the quests
+    /// of the chosen character, so `shrines` is true as well.
+    pub quests: bool,
     /// True while the item database is shown; `wizard` is false then.
     pub items: bool,
     /// The item database, once read.
@@ -197,6 +208,7 @@ impl Session {
             copied: None,
             shrines: false,
             duplicates: false,
+            quests: false,
             items: false,
             catalog: None,
             found: Vec::new(),
@@ -351,6 +363,13 @@ impl Session {
         if self.duplicates {
             return vec![Entry::GameDir, Entry::SaveDir];
         }
+        if self.quests {
+            let mut entries = vec![Entry::Character];
+            entries.extend(QUEST_FIELDS.iter().map(Entry::Field));
+            entries.push(Entry::GameDir);
+            entries.push(Entry::SaveDir);
+            return entries;
+        }
         if self.shrines {
             return vec![Entry::Character, Entry::GameDir, Entry::SaveDir];
         }
@@ -374,8 +393,44 @@ impl Session {
         self.wizard = wizard;
         self.shrines = false;
         self.duplicates = false;
+        self.quests = false;
         self.items = false;
         self.start_screen = false;
+    }
+
+    /// Leaves the start screen for one of the lists that take the place
+    /// of the wizard's plan; the list is made at once.
+    fn open_list(&mut self, duplicates: bool, quests: bool) {
+        self.open(true);
+        self.shrines = true;
+        self.duplicates = duplicates;
+        self.quests = quests;
+        self.plan();
+    }
+
+    /// Leaves the start screen for the quests of the chosen character.
+    pub fn open_quests(&mut self) {
+        self.open_list(false, true);
+    }
+
+    /// The name of the list that is shown in place of a plan, and what
+    /// it is; `None` for the wizard and the gear search.
+    pub fn list(&self) -> Option<(&'static str, &'static str)> {
+        if !self.shrines {
+            None
+        } else if self.duplicates {
+            Some((
+                "Duplicates",
+                "The blue items that are there more than once, with every copy.",
+            ))
+        } else if self.quests {
+            Some(("Quests", "The quests of the chosen character on one difficulty."))
+        } else {
+            Some((
+                "Shrines",
+                "The shrines of the chosen character; a missed one stands out.",
+            ))
+        }
     }
 
     /// Leaves the start screen for the entry with that number in [`START`].
@@ -384,6 +439,7 @@ impl Session {
             2 => self.open_shrines(),
             3 => self.open_duplicates(),
             4 => self.open_items(),
+            5 => self.open_quests(),
             entry => self.open(entry == 1),
         }
     }
@@ -490,23 +546,55 @@ impl Session {
     /// Leaves the start screen for the list of shrines of the chosen
     /// character, which is made at once.
     pub fn open_shrines(&mut self) {
-        self.items = false;
-        self.wizard = true;
-        self.shrines = true;
-        self.duplicates = false;
-        self.start_screen = false;
-        self.plan();
+        self.open_list(false, false);
     }
 
     /// Leaves the start screen for the list of the blue items that are
     /// there more than once, which is made at once.
     pub fn open_duplicates(&mut self) {
-        self.items = false;
-        self.wizard = true;
-        self.shrines = true;
-        self.duplicates = true;
-        self.start_screen = false;
-        self.plan();
+        self.open_list(true, false);
+    }
+
+    /// The quests of the chosen character, as the lines of a plan: a
+    /// quest under way stands out, the text of its step is faint.
+    fn list_quests(&mut self, paths: &GamePaths) {
+        self.shrine_list = None;
+        let Some(name) = self.character().map(str::to_string) else {
+            self.message = Some("choose the character whose quests to list".to_string());
+            return;
+        };
+        let Journal { difficulty, all } = &self.form.journal;
+        let text =
+            quests::difficulty(difficulty).and_then(|difficulty| quests::run(paths, &name, difficulty, *all));
+        match text {
+            Ok(text) => {
+                let mut active = false;
+                let lines = text
+                    .lines()
+                    .enumerate()
+                    .map(|(n, line)| {
+                        if !line.starts_with(' ') {
+                            active = line.starts_with("Under way");
+                        }
+                        Line {
+                            kind: match line {
+                                _ if n == 0 || (!line.starts_with(' ') && line.contains(": ")) => {
+                                    LineKind::Title
+                                }
+                                row if row.starts_with("      ") => LineKind::Note,
+                                row if row.starts_with("  ") && active => LineKind::Turn,
+                                row if row.starts_with("  ") => LineKind::Step,
+                                _ => LineKind::Note,
+                            },
+                            text: line.to_string(),
+                        }
+                    })
+                    .collect();
+                self.shrine_list = Some(Guide { lines });
+                self.remember();
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
     }
 
     /// The list of duplicates, as the lines of a plan: the name of an
@@ -573,7 +661,7 @@ impl Session {
     /// the story with a shrine above the ground.
     pub fn sketches(&self) -> Vec<shrines::Sketch> {
         match &self.shrine_map {
-            Some(listing) if self.shrines && !self.duplicates => shrines::sketches(listing),
+            Some(listing) if self.shrines && !self.duplicates && !self.quests => shrines::sketches(listing),
             _ => Vec::new(),
         }
     }
@@ -740,6 +828,10 @@ impl Session {
             self.list_duplicates(&paths);
             return;
         }
+        if self.quests {
+            self.list_quests(&paths);
+            return;
+        }
         if self.shrines {
             self.list_shrines(&paths);
             return;
@@ -796,6 +888,7 @@ impl Session {
         self.searched = Form {
             auto: false,
             shop: Shop::default(),
+            journal: Journal::default(),
             ..self.form.clone()
         };
         self.searched_at = paths.saves_changed_at();

@@ -80,6 +80,19 @@ pub struct Form {
     pub build: Questions,
     /// The filters of the item database and what was remembered there.
     pub shop: Shop,
+    /// Which quests the list of quests shows.
+    pub journal: Journal,
+}
+
+/// Which quests the list of quests shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Journal {
+    /// `normal`, `elite` or `ultimate`; empty: the highest difficulty the
+    /// character has quests on.
+    pub difficulty: String,
+    /// Every quest with its state, not only what is open.
+    pub all: bool,
 }
 
 /// What the item database is asked for, as it is typed, and the items
@@ -170,6 +183,7 @@ impl Default for Form {
             ruled_out: Vec::new(),
             build: Questions::default(),
             shop: Shop::default(),
+            journal: Journal::default(),
         }
     }
 }
@@ -216,6 +230,29 @@ const ORDERS: &[(&str, &str)] = &[
     ("", "by name"),
     ("level", "by level"),
     ("feature", "by the first feature"),
+];
+
+const PLAYED: &[(&str, &str)] = &[
+    ("", "the highest one played"),
+    ("normal", "normal"),
+    ("elite", "elite"),
+    ("ultimate", "ultimate"),
+];
+
+/// The options of the list of quests.
+pub const QUEST_FIELDS: [Field; 2] = [
+    Field {
+        id: FieldId::QuestDifficulty,
+        label: "Difficulty",
+        hint: "the difficulty whose quests are listed; read again after a change",
+        kind: Kind::Choice(PLAYED),
+    },
+    Field {
+        id: FieldId::QuestAll,
+        label: "Show all",
+        hint: "every quest with its state, the bounties too; read again after a change",
+        kind: Kind::Flag,
+    },
 ];
 
 /// The filters of the item database, in the order they are shown.
@@ -493,6 +530,8 @@ pub enum FieldId {
     ShopOwned,
     ShopFeatures,
     ShopSort,
+    QuestDifficulty,
+    QuestAll,
 }
 
 /// How a field is filled in.
@@ -736,6 +775,7 @@ impl Form {
             FieldId::ShopLevel => &self.shop.level,
             FieldId::ShopFeatures => &self.shop.features,
             FieldId::ShopSort => &self.shop.sort,
+            FieldId::QuestDifficulty => &self.journal.difficulty,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
             FieldId::Weapons => &self.weapons,
@@ -749,7 +789,8 @@ impl Form {
             | FieldId::ReplaceComponents
             | FieldId::Respec
             | FieldId::Auto
-            | FieldId::ShopOwned => "",
+            | FieldId::ShopOwned
+            | FieldId::QuestAll => "",
         }
     }
 
@@ -783,6 +824,7 @@ impl Form {
             FieldId::ShopLevel => &mut self.shop.level,
             FieldId::ShopFeatures => &mut self.shop.features,
             FieldId::ShopSort => &mut self.shop.sort,
+            FieldId::QuestDifficulty => &mut self.journal.difficulty,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
             FieldId::Weapons => &mut self.weapons,
@@ -796,7 +838,8 @@ impl Form {
             | FieldId::ReplaceComponents
             | FieldId::Respec
             | FieldId::Auto
-            | FieldId::ShopOwned => return None,
+            | FieldId::ShopOwned
+            | FieldId::QuestAll => return None,
         })
     }
 
@@ -808,6 +851,7 @@ impl Form {
             FieldId::Respec => Some(&mut self.respec),
             FieldId::Auto => Some(&mut self.auto),
             FieldId::ShopOwned => Some(&mut self.shop.owned),
+            FieldId::QuestAll => Some(&mut self.journal.all),
             _ => None,
         }
     }
@@ -820,6 +864,7 @@ impl Form {
             FieldId::Respec => self.respec,
             FieldId::Auto => self.auto,
             FieldId::ShopOwned => self.shop.owned,
+            FieldId::QuestAll => self.journal.all,
             _ => false,
         }
     }

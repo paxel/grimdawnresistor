@@ -124,6 +124,15 @@ struct Cli {
     #[arg(long, value_name = "QUERY", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["tui", "wizard", "shrines", "duplicates"])]
     items: Option<String>,
 
+    /// Print the quests of the character that are open, in place of the
+    /// gear search: on the highest difficulty it plays, or on the one named
+    #[arg(long, value_name = "DIFFICULTY", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["tui", "wizard", "shrines", "duplicates", "items"])]
+    quests: Option<String>,
+
+    /// With --quests: every quest with its state, the bounties too
+    #[arg(long, requires = "quests")]
+    all_quests: bool,
+
     /// Wizard: one or two masteries of a new character, e.g. soldier,occultist; default: proposed
     #[arg(long, value_name = "NAMES")]
     masteries: Option<String>,
@@ -267,6 +276,7 @@ fn run(cli: &Cli) -> Result<String> {
         ruled_out: Vec::new(),
         build,
         shop: Default::default(),
+        journal: Default::default(),
     };
     let env = Environment::current();
     let locate = || {
@@ -288,6 +298,15 @@ fn run(cli: &Cli) -> Result<String> {
     }
     if let Some(query) = &cli.items {
         return grimdawnresistor::itemdb::run(&locate()?, query);
+    }
+    if let Some(difficulty) = &cli.quests {
+        let Some(name) = &cli.character else {
+            return Err(Error::Input(
+                "--quests needs the character whose quests to list".to_string(),
+            ));
+        };
+        let difficulty = grimdawnresistor::quests::difficulty(difficulty)?;
+        return grimdawnresistor::quests::run(&locate()?, name, difficulty, cli.all_quests);
     }
     if cli.shrines {
         let Some(name) = cli.character.as_deref() else {

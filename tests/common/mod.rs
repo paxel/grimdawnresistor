@@ -617,6 +617,64 @@ impl TestCharacter {
     }
 }
 
+/// A quest file: its id, whether it belongs to the main story, the
+/// number of its steps, and its texts: the heading, the title, the name
+/// and the text of the first step, then whatever follows.
+pub fn quest_file(id: u32, main: bool, steps: u32, texts: &[&str]) -> Vec<u8> {
+    let mut file = b"QST2".to_vec();
+    // The layout, where the texts start, then the head of the quest with
+    // the id of its first step.
+    for value in [9, 28, id, u32::from(main), steps, id + 1] {
+        file.extend(value.to_le_bytes());
+    }
+    file.extend(1u32.to_le_bytes());
+    file.extend(4u32.to_le_bytes());
+    file.extend(b"enUS");
+    file.extend((texts.len() as u32).to_le_bytes());
+    for text in texts {
+        file.extend((text.len() as u32).to_le_bytes());
+        file.extend(text.as_bytes());
+    }
+    file
+}
+
+/// The quests of a savegame: the id of each with the states of its steps
+/// (1 not started, 2 active, 3 done).
+pub fn saved_quests(quests: &[(u32, &[u32])]) -> Vec<u8> {
+    let mut w = SaveWriter::new(0x0dd_ba11);
+    w.u32(0x5854_5351).u32(0);
+    for _ in 0..16 {
+        w.u8(0);
+    }
+    w.block_start(10).u32(2).u32(1).string("A_TOKEN").block_end();
+    w.block_start(11).u32(4).u32(quests.len() as u32);
+    for (id, steps) in quests {
+        w.u32(*id);
+        for _ in 0..16 {
+            w.u8(1);
+        }
+        w.block_start(0).u32(steps.len() as u32);
+        for (n, state) in steps.iter().enumerate() {
+            w.u32(*id + 1 + n as u32);
+            for _ in 0..16 {
+                w.u8(2);
+            }
+            // The state, two marks and the count of one goal.
+            w.block_start(0).u32(*state).u8(0).u8(1).u32(7).block_end();
+        }
+        w.block_end();
+    }
+    w.block_end();
+    w.finish()
+}
+
+/// Writes the quests of a character on a difficulty next to its savegame.
+pub fn write_quests(character: &Path, difficulty: &str, quests: &[(u32, &[u32])]) {
+    let dir = character.with_file_name("levels_world001.map").join(difficulty);
+    std::fs::create_dir_all(&dir).expect("create quest dir");
+    std::fs::write(dir.join("quests.gdd"), saved_quests(quests)).expect("write quests");
+}
+
 /// The bytes of a shared stash file; `version` 5 writes the short item layout.
 pub fn shared_stash_bytes(tabs: &[Vec<TestItem>], version: u32) -> Vec<u8> {
     let mut w = SaveWriter::new(0x0bad_cafe);
@@ -988,6 +1046,55 @@ impl TestGame {
         );
     }
 
+    /// Adds the quests of a made-up game: two of the main story and a
+    /// side quest under "Old Town", a side quest under "Far Hills", a
+    /// bounty, and a file of another layout.
+    pub fn quest_records(&self) {
+        let files = [
+            (
+                "mq_gate.qst",
+                quest_file(
+                    100,
+                    true,
+                    2,
+                    &[
+                        "Old Town",
+                        "The Gate",
+                        "Find the key",
+                        "The gate is {^n}shut. ^yAsk the smith.",
+                    ],
+                ),
+            ),
+            (
+                "mq_road.qst",
+                quest_file(200, true, 3, &["Old Town", "The Road", "Leave town", "Go north."]),
+            ),
+            (
+                "sq_well.qst",
+                quest_file(
+                    300,
+                    false,
+                    1,
+                    &["Old Town", "The Well", "Clean the well", "It stinks."],
+                ),
+            ),
+            (
+                "sq_hill.qst",
+                quest_file(400, false, 1, &["Far Hills", "The Hill", "Climb", "It is high."]),
+            ),
+            (
+                "bounties/bq_rats.qst",
+                quest_file(500, false, 1, &["Bounties", "Rats", "Kill rats", "Ten of them."]),
+            ),
+            ("old.qst", b"QST1\x01\0\0\0".to_vec()),
+        ];
+        let files: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, data)| (*name, data.as_slice()))
+            .collect();
+        write_arc_bytes(&self.game_dir().join("resources/Quests.arc"), &files, true);
+    }
+
     pub fn write(&self) {
         self.arz.write(&self.game_dir().join("database/database.arz"));
         write_arc(
@@ -1052,12 +1159,25 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
     );
     g.wizard_records();
     g.shrine_records();
+    g.quest_records();
     g.write();
     let mut hero = character("Hero");
     hero.shrines = [vec![1, 4], vec![1], Vec::new()];
     hero.level = 30;
     hero.gear[0] = item(&old);
-    hero.write(&g.save_dir());
+    let file = hero.write(&g.save_dir());
+    // The gate is done, the road is at its second step, the well waits.
+    write_quests(
+        &file,
+        "Normal",
+        &[
+            (100, &[3, 3]),
+            (200, &[3, 2, 1]),
+            (300, &[1]),
+            (400, &[1]),
+            (500, &[1]),
+        ],
+    );
     character("Second Hero").write(&g.save_dir());
     write_shared_stash(&g.save_dir(), &[vec![item(&fire), item(&warm).at(3, 0)]]);
     let folders = PathSettings {

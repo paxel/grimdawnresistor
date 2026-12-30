@@ -234,10 +234,8 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
         }
         ui.strong(if session.items {
             "Item database"
-        } else if session.duplicates {
-            "Duplicates"
-        } else if session.shrines {
-            "Shrines"
+        } else if let Some((name, _)) = session.list() {
+            name
         } else if session.wizard {
             "Build wizard"
         } else {
@@ -419,13 +417,9 @@ fn status(session: &Session, ui: &mut egui::Ui) {
         return;
     }
     if session.wizard {
-        if session.shrines {
+        if let Some((_, what)) = session.list() {
             if session.shown().is_some() {
-                ui.label(if session.duplicates {
-                    "The blue items that are there more than once, with every copy."
-                } else {
-                    "The shrines of the chosen character; a missed one stands out."
-                });
+                ui.label(what);
             }
         } else if session.plan_changed() {
             ui.label("The answers changed since this plan. Plan again to take them in.");

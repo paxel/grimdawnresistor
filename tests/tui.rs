@@ -777,3 +777,47 @@ fn the_item_database_is_searched_and_an_item_is_remembered() {
     let text = screen(&mut tui);
     assert!(text.contains("level<x: no level after the <"), "{text}");
 }
+
+#[test]
+fn the_quests_of_the_character_are_listed() {
+    let (folders, env) = machine("tui-quests");
+    let mut tui = Tui::new(Session::start(env, folders));
+    // The sixth entry of the start screen.
+    for _ in 0..5 {
+        press(&mut tui, KeyCode::Right);
+    }
+    let text = screen(&mut tui);
+    assert!(text.contains("> QUESTS <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.quests);
+    let text = screen(&mut tui);
+    for part in [
+        " Quests ",
+        "Quests of Hero, normal",
+        "Under way: 1",
+        "Old Town: The Road (main story), step 2 of 3",
+        "Old Town: The Well (side quest); starts with: Clean the well",
+        "Difficulty",
+        "Show all",
+        "s read again",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("The Gate"), "{text}");
+    // With everything, after reading again, the done quest is there too.
+    go_to(&mut tui, "Show all");
+    press(&mut tui, KeyCode::Enter);
+    press(&mut tui, KeyCode::Char('s'));
+    let text = screen(&mut tui);
+    assert!(text.contains("Old Town: The Gate (main story)"), "{text}");
+    assert!(text.contains("Bounties: Rats"), "{text}");
+    // A difficulty without quests has nothing under way.
+    go_to(&mut tui, "Difficulty");
+    press(&mut tui, KeyCode::Right);
+    press(&mut tui, KeyCode::Right);
+    assert_eq!(tui.session.form.journal.difficulty, "elite");
+    press(&mut tui, KeyCode::Char('s'));
+    let text = screen(&mut tui);
+    assert!(text.contains("Quests of Hero, elite"), "{text}");
+    assert!(text.contains("Under way: 0"), "{text}");
+}

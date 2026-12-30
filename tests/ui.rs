@@ -270,3 +270,18 @@ fn the_shrines_have_their_ways_and_a_sketch() {
     harness.state_mut().open_duplicates();
     assert!(harness.state().sketches().is_empty());
 }
+
+#[test]
+fn the_window_lists_the_quests_of_the_character() {
+    let mut harness = window("ui-quests");
+    harness.state_mut().start_screen = true;
+    harness.run_steps(3);
+    click(&mut harness, "Quests", 0);
+    assert!(harness.state().quests);
+    harness.get_by_label("Quests of Hero, normal");
+    harness.get_by_label("Under way: 1");
+    harness.get_by_label("  Old Town: The Road (main story), step 2 of 3");
+    harness.get_by_label("Show all");
+    // No sketch of shrines under the quests.
+    assert!(harness.state().sketches().is_empty());
+}

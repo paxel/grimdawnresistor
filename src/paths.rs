@@ -167,6 +167,11 @@ impl GamePaths {
         self.content_files("resources", "levels.arc", |_| "levels.arc".to_string())
     }
 
+    /// The quest archives, base game first, then the expansions in order.
+    pub fn quest_archives(&self) -> Vec<PathBuf> {
+        self.content_files("resources", "quests.arc", |_| "quests.arc".to_string())
+    }
+
     /// The English text archives, base game first, then the expansions in order.
     pub fn text_archives(&self) -> Vec<PathBuf> {
         self.content_files("resources", "text_en.arc", |_| "text_en.arc".to_string())

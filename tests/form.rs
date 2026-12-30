@@ -1,4 +1,4 @@
-use grimdawnresistor::form::{FIELDS, FieldId, Form, Kind, SHOP_FIELDS, WIZARD_FIELDS};
+use grimdawnresistor::form::{FIELDS, FieldId, Form, Kind, QUEST_FIELDS, SHOP_FIELDS, WIZARD_FIELDS};
 use grimdawnresistor::optimize::{Mode, WeaponSetup};
 use grimdawnresistor::pool::Mules;
 
@@ -89,7 +89,12 @@ fn every_field_reads_and_writes_its_own_part_of_the_form() {
     let mut form = Form::default();
     // The fields of the gear search, the questions of the build wizard and
     // the filters of the item database.
-    let fields: Vec<_> = FIELDS.iter().chain(&WIZARD_FIELDS).chain(&SHOP_FIELDS).collect();
+    let fields: Vec<_> = FIELDS
+        .iter()
+        .chain(&WIZARD_FIELDS)
+        .chain(&SHOP_FIELDS)
+        .chain(&QUEST_FIELDS)
+        .collect();
     for (n, field) in fields.iter().enumerate() {
         match field.kind {
             Kind::Flag => {

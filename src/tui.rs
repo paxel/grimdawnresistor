@@ -718,10 +718,8 @@ impl Tui {
                 Line::from(message.clone()).fg(Color::Red)
             } else if !self.matches.is_empty() {
                 Line::from(self.matches.join("  "))
-            } else if session.duplicates {
-                Line::from("The blue items that are there more than once, with every copy.")
-            } else if session.shrines {
-                Line::from("The shrines of the chosen character; a missed one stands out.")
+            } else if let Some((_, what)) = session.list() {
+                Line::from(what)
             } else if session.plan_changed() {
                 Line::from("The answers changed since this plan. Plan again to take them in.")
             } else if session.guide.is_none() {
@@ -785,15 +783,13 @@ impl Tui {
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
         let block = Block::bordered().title(if self.session.items {
-            " Filters "
-        } else if self.session.duplicates {
-            " Duplicates "
-        } else if self.session.shrines {
-            " Shrines "
+            " Filters ".to_string()
+        } else if let Some((name, _)) = self.session.list() {
+            format!(" {name} ")
         } else if self.session.wizard {
-            " Build wizard "
+            " Build wizard ".to_string()
         } else {
-            " Form "
+            " Form ".to_string()
         });
         self.areas.form = block.inner(area);
         self.areas.form_skip = skip;
@@ -953,6 +949,8 @@ impl Tui {
             }
         } else if self.session.duplicates {
             " Duplicates "
+        } else if self.session.quests {
+            " Quests "
         } else if self.session.shrines {
             " Shrines "
         } else if self.session.wizard {

@@ -25,6 +25,7 @@ pub mod optimize;
 pub mod paths;
 pub mod plan;
 pub mod pool;
+pub mod quests;
 pub mod rate;
 pub mod recipes;
 pub mod report;
