@@ -56,6 +56,23 @@ pub struct Object {
     pub local: [f32; 3],
 }
 
+/// A group of the world map: objects that belong together, such as the
+/// two ends of an entrance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub id: ObjectId,
+    pub name: String,
+    /// What the group is for, such as "Dungeon Entrances".
+    pub category: String,
+    pub objects: Vec<Object>,
+    /// The groups this one leads to.
+    pub links: Vec<ObjectId>,
+}
+
+/// How wide a piece of the world is, in metres: pieces lie on a grid of
+/// this width.
+const PIECE: f32 = 128.0;
+
 /// A place on the map of the game.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
@@ -267,6 +284,158 @@ impl World {
         found
     }
 
+    /// The groups of the world map. A group is a number, its name, its
+    /// category, its objects, its id and the ids of the groups it leads
+    /// to. A list that ends early gives the groups before the end.
+    pub fn groups(&self) -> Vec<Group> {
+        let data = &self.groups;
+        let mut found = Vec::new();
+        let mut at = 8;
+        for _ in 0..number(data, 4).unwrap_or(0) {
+            let group = (|| {
+                let (name, next) = text(data, at + 4)?;
+                let (category, mut next) = text(data, next)?;
+                let count = number(data, next)?;
+                next += 4;
+                let mut objects = Vec::new();
+                for _ in 0..count {
+                    let mut id = [0u8; 16];
+                    id.copy_from_slice(data.get(next..next + 16)?);
+                    let (record, behind) = text(data, next + 16)?;
+                    let mut level = [0u8; 16];
+                    level.copy_from_slice(data.get(behind..behind + 16)?);
+                    let mut local = [0.0; 3];
+                    for (n, value) in local.iter_mut().enumerate() {
+                        *value = float(data, behind + 16 + 4 * n)?;
+                    }
+                    next = behind + 28;
+                    objects.push(Object {
+                        id,
+                        record: crate::arz::normalize(&record),
+                        level,
+                        local,
+                    });
+                }
+                let mut id = [0u8; 16];
+                id.copy_from_slice(data.get(next..next + 16)?);
+                let count = number(data, next + 16)? as usize;
+                next += 20;
+                let mut links = Vec::new();
+                for _ in 0..count {
+                    let mut link = [0u8; 16];
+                    link.copy_from_slice(data.get(next..next + 16)?);
+                    links.push(link);
+                    next += 16;
+                }
+                Some((
+                    Group {
+                        id,
+                        name,
+                        category,
+                        objects,
+                        links,
+                    },
+                    next,
+                ))
+            })();
+            let Some((group, next)) = group else {
+                break;
+            };
+            found.push(group);
+            at = next;
+        }
+        found
+    }
+
+    /// The area of every piece of the world, as a number: pieces that
+    /// touch are one area. The pieces above the ground and the others lie
+    /// in the same grid without touching, so they are kept apart.
+    pub fn areas(&self) -> HashMap<LevelId, usize> {
+        let mut ids: Vec<&LevelId> = self.levels.keys().collect();
+        ids.sort();
+        let cell = |level: &Level| {
+            (
+                (level.origin[0] / PIECE).floor() as i32,
+                (level.origin[2] / PIECE).floor() as i32,
+                Self::surface(level),
+            )
+        };
+        let mut grid: HashMap<(i32, i32, bool), Vec<usize>> = HashMap::new();
+        for (n, id) in ids.iter().enumerate() {
+            grid.entry(cell(&self.levels[*id])).or_default().push(n);
+        }
+        let mut area: Vec<usize> = (0..ids.len()).collect();
+        fn find(area: &mut [usize], mut n: usize) -> usize {
+            while area[n] != n {
+                area[n] = area[area[n]];
+                n = area[n];
+            }
+            n
+        }
+        for ((x, z, surface), here) in &grid {
+            for (dx, dz) in [(0, 0), (1, 0), (0, 1)] {
+                let Some(there) = grid.get(&(x + dx, z + dz, *surface)) else {
+                    continue;
+                };
+                for a in here {
+                    for b in there {
+                        let (a, b) = (find(&mut area, *a), find(&mut area, *b));
+                        // The lower number stays, so that the areas are
+                        // the same on every run.
+                        area[a.max(b)] = a.min(b);
+                    }
+                }
+            }
+        }
+        (0..ids.len()).map(|n| (*ids[n], find(&mut area, n))).collect()
+    }
+
+    /// What the makers of the game call the piece: the name of its file
+    /// without what tells the pieces of one place apart, in words.
+    pub fn piece_name(&self, level: &LevelId) -> Option<String> {
+        let file = &self.levels.get(level)?.file;
+        let stem = file.rsplit(['/', '\\']).next()?.split('.').next()?;
+        let mut stem = stem;
+        for start in ["RegionUG_", "RegionVoid_", "Region", "UG_"] {
+            if let Some(rest) = stem.strip_prefix(start) {
+                stem = rest;
+                break;
+            }
+        }
+        // The end counts the pieces: a letter and digits, or digits.
+        let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+        let stem = match stem.char_indices().last() {
+            Some((at, c)) if c.is_ascii_uppercase() && at > 0 => {
+                let before = stem[..at].chars().last();
+                match before.is_some_and(|b| b == '_' || b.is_ascii_lowercase()) {
+                    true => &stem[..at],
+                    false => stem,
+                }
+            }
+            _ => stem,
+        };
+        let mut name = String::new();
+        let mut last = ' ';
+        for c in stem.trim_matches('_').chars() {
+            if c == '_' {
+                name.push(' ');
+            } else {
+                if c.is_ascii_uppercase() && last.is_ascii_lowercase() {
+                    name.push(' ');
+                }
+                name.push(c);
+            }
+            last = c;
+        }
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// True for a piece above the ground.
+    fn surface(level: &Level) -> bool {
+        let file = level.file.rsplit(['/', '\\']).next().unwrap_or_default();
+        file.to_ascii_lowercase().starts_with("region0")
+    }
+
     /// Where an object stands on the map of the game; `None` when its
     /// piece is not in the list.
     pub fn place(&self, object: &Object) -> Option<Spot> {
@@ -279,11 +448,10 @@ impl World {
         let x = level.origin[0] + local[0];
         let z = level.origin[2] + local[2];
         let (sin, cos) = TURN_DEGREES.to_radians().sin_cos();
-        let file = level.file.rsplit(['/', '\\']).next().unwrap_or_default();
         Spot {
             east: x * cos - z * sin,
             south: x * sin + z * cos,
-            surface: file.to_ascii_lowercase().starts_with("region0"),
+            surface: Self::surface(level),
             zone: level.zone.clone(),
         }
     }

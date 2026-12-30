@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - The front ends start with one main page: the character and the description of its build on the left, what gdr does on the right; the character is chosen only there, and an entry asks only for what steers its own run ([gdr-1107](https://github.com/paxel/grimdawnresistor/issues/109)).
+- The way to a shrine in a cave, a cellar or behind a rift leads through every entrance on the way: from the riftgate to the entrance, the area it leads to, and on to the shrine; the shrine in the Bastion of Chaos has a way now ([gdr-1116](https://github.com/paxel/grimdawnresistor/issues/118)).
 - The command line works from the description kept for the character, or from what the character shows when none is kept; a question answered on the command line counts for that run alone ([gdr-1113](https://github.com/paxel/grimdawnresistor/issues/115)).
 - What is set for a character is saved as soon as a field changes, not only when the character is left ([gdr-1110](https://github.com/paxel/grimdawnresistor/issues/112)).
 - The main and the second damage type of a build may each hold several types; the main ones count full and the second ones half, for skills, devotion and gear ([gdr-1109](https://github.com/paxel/grimdawnresistor/issues/111)).

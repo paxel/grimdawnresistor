@@ -443,8 +443,14 @@ trip clears several:
 Ways to the open shrines, by riftgate
 
 Old Arkovia Rift
-   N E -  Act 2   Arkovian Undercity  below the ground, in the area of this riftgate
    - E -  Act 2   Rocky Coast         160 m south-east
+
+Broken Hills Rift
+   N E -  Act 2   Arkovian Undercity  through 3 entrances:
+            80 m north-east: Ruin Entrance -> to Ruins Old Arkovia
+            150 m north-west: Ruin Entrance -> to Ruins Old Arkovia
+            90 m north: Ruin Entrance -> to Arkovian Undercity
+            50 m west: the shrine
 
 Twin Falls Rift
    - E -  Act 2   Old Arkovia         130 m south-east; the area belongs to Old Arkovia Rift
@@ -452,12 +458,21 @@ Twin Falls Rift
 
 - A shrine is open here when it is not restored on a difficulty the character plays on: normal,
   and every difficulty it has restored a shrine on. `N`, `E` and `U` say on which.
-- A shrine above the ground stands under the nearest riftgate above the ground, with the metres
-  and the direction from it in a straight line: walls, doors and the entrances of caves are not
-  known. When the game counts the area of the shrine to another riftgate, the row names that
-  one too; it can be the better start.
-- A shrine below the ground stands under the riftgate of its area, without metres: where the
-  game keeps a cave says nothing about its entrance.
+- A shrine that stands in the area of a riftgate stands under the nearest one, with the metres
+  and the direction from it in a straight line: walls are not known. When the game counts the
+  area of the shrine to another riftgate, the row names that one too; it can be the better
+  start.
+- A shrine behind entrances, in a cave, a cellar or behind a rift, has the whole way: from
+  the riftgate the metres and the direction to the entrance, what the entrance is called and
+  the area it leads to, then from where it lets out to the next one, and at the end to the
+  shrine. The way with the fewest entrances is told, and a way around a locked entrance when
+  there is one.
+- An entrance the game puts at one of several places is told with all of them. A leg the world
+  map does not tell says so, and the way goes on behind it. "locked" stands at an entrance that
+  the story, a key or its other side opens.
+- An area with a shrine is called like the shrine; another one below the ground is called by
+  the name its piece of the world has in the files of the game, which is not always the name
+  on the map.
 - North is the top of the map of the game. The direction was measured against the riftgate map
   of acts 1 to 4; in the later acts that map is drawn more freely and the direction is not
   checked.

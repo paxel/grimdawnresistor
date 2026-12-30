@@ -27,7 +27,11 @@ fn a_shrine_is_found_by_the_id_in_front_of_its_record() {
     );
     // Other records and a name that is cut off are left out.
     assert!(find_shrines(&world_map(&[(1, "records/interactive/door.dbr")])).is_empty());
-    let cut = &map[..map.len() - 60];
+    let second = map
+        .windows(7)
+        .position(|w| w == b"b07.dbr")
+        .expect("the second shrine");
+    let cut = &map[..second + 2];
     assert_eq!(find_shrines(cut).len(), 1);
 }
 
@@ -194,14 +198,158 @@ fn an_open_shrine_has_a_way_from_a_riftgate() {
          N E -  Act 1   Foggy Bank  300 m north-west; the area belongs to Town Rift\n\
          \n\
          Town Rift\n   \
-         - E -  Act 2   Old Town    below the ground, in the area of this riftgate\n\
+         - E -  Act 2   Old Town    through 1 entrance:\n            \
+         50 m south: Cave Entrance -> to Old Town\n            \
+         40 m north-east: the shrine\n\
          \n\
          No riftgate known\n   \
          N - -  Act 7   Far Realm\n\
          \n\
          N, E, U: open on normal, elite, ultimate. The metres are a straight line from the\n\
-         riftgate: walls, doors and the entrances of caves are not known.\n"
+         riftgate, and behind an entrance from where it lets out: walls are not known.\n"
     );
+    // The cave mouth is the one entrance of the world: its other end is
+    // no way in, and a group with one end is no entrance.
+    assert_eq!(listing.doors.len(), 1);
+    let door = &listing.doors[0];
+    assert_eq!(
+        (door.name.as_str(), door.leads.as_str()),
+        ("Cave Entrance", "Old Town")
+    );
+    assert!(!door.locked);
+    assert_eq!((door.at.len(), door.out.len()), (1, 1));
+}
+
+/// A shrine with the route that `shrines` would give it for these
+/// riftgates and entrances: the listing is made by hand, the way is
+/// told by `chain`.
+#[test]
+fn a_way_goes_through_the_fewest_entrances_and_says_what_is_not_told() {
+    use common::{MapGroup, grouped_world_map};
+    use grimdawnresistor::shrines::chain;
+    let mut g = game("shrines-chain");
+    g.shrine_records();
+    for (name, class, tag, locked) in [
+        ("rift", "DynamicTeleporter", "tagRiftDoor", 0),
+        ("gate", "DungeonEntrance", "tagIron", 1),
+        ("mouth", "SetPiece", "", 0),
+        ("glow", "DungeonEntrance", "tagCave", 0),
+    ] {
+        let mut fields = vec![("Class", common::text(class)), ("locked", common::int(locked))];
+        if !tag.is_empty() {
+            fields.push(("description", common::text(tag)));
+        }
+        g.arz.record(&format!("records/doors/{name}.dbr"), &fields);
+    }
+    g.texts.push_str("tagRiftDoor=Dark Rift\ntagIron=Iron Door\n");
+    let town = "records/ui/riftgatemap/locations/riftgatemap1a_town.dbr";
+    let door = |id: u8, record: &'static str, level: u8, x: f32| (id, record, level, [x, 0.0, 0.0]);
+    let groups: Vec<MapGroup> = vec![
+        // A rift at one of two places leads to one of two places of the
+        // first deep.
+        (
+            "Rift_In",
+            "Any Entity",
+            vec![
+                door(40, "records/doors/rift.dbr", 10, 30.0),
+                door(41, "records/doors/rift.dbr", 10, 60.0),
+            ],
+            210,
+            vec![211],
+        ),
+        (
+            "Rift_Out",
+            "Any Entity",
+            vec![
+                door(42, "records/doors/rift.dbr", 20, 0.0),
+                door(43, "records/doors/rift.dbr", 20, 10.0),
+            ],
+            211,
+            vec![210],
+        ),
+        // From there a cave mouth that stands at one place leads on.
+        (
+            "Door_Deep_A",
+            "Dungeon Entrances",
+            vec![door(44, "records/doors/mouth.dbr", 20, 50.0)],
+            212,
+            vec![213],
+        ),
+        (
+            "Door_Deep_B",
+            "Dungeon Entrances",
+            vec![door(45, "records/doors/glow.dbr", 21, 0.0)],
+            213,
+            vec![212],
+        ),
+        // A locked door leads from the town straight to the last deep:
+        // one entrance, but locked.
+        (
+            "Door_Locked",
+            "Dungeon Entrances",
+            vec![
+                door(46, "records/doors/gate.dbr", 10, 100.0),
+                door(47, "records/doors/glow.dbr", 21, 20.0),
+            ],
+            214,
+            Vec::new(),
+        ),
+    ];
+    let map = grouped_world_map(
+        &[
+            (
+                1,
+                "records/interactive/devotionshrinea01.dbr",
+                21,
+                [40.0, 0.0, 0.0],
+            ),
+            (
+                20,
+                "records/ui/riftgatemap/locations/riftgatea_town.dbr",
+                10,
+                [0.0; 3],
+            ),
+        ],
+        &groups,
+        &[
+            (10, [0, 0, 0], town, "Levels/Region0A001.lvl"),
+            (20, [3000, 0, 3000], "", "Levels/Void/RegionVoid_FirstDeepA01.lvl"),
+            (21, [6000, 0, 6000], "", "Levels/Void/RegionUG_LastDeep_B02.lvl"),
+        ],
+        &[],
+    );
+    common::write_arc_bytes(
+        &g.game_dir().join("resources/Levels.arc"),
+        &[("mainmenu/mainmenu.map", b"MAP"), ("world001.map", &map)],
+        true,
+    );
+    g.write();
+    let file = character("Hero").write(&g.save_dir());
+    let hero = Character::open(&file).unwrap();
+    let paths = GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    };
+    let data = GameData::open(&paths).unwrap();
+    let listing = shrines(&paths, &data, &hero).unwrap();
+    let shrine = &listing.shrines[0];
+    assert_eq!(shrine.area, "Burial Hill");
+    // The way around the locked door is taken: two open entrances. An
+    // area without a shrine is called like its piece of the world.
+    assert_eq!(
+        chain(&listing, shrine),
+        [
+            "at one of 2 places, 30 m south-east or 60 m south-east: Dark Rift -> to First Deep",
+            "where the game data does not tell: Cave Entrance -> to Burial Hill",
+            "40 m south-east: the shrine",
+        ]
+    );
+    let locked = listing
+        .doors
+        .iter()
+        .find(|door| door.locked)
+        .expect("the locked door");
+    assert_eq!(locked.name, "Iron Door");
 }
 
 #[test]

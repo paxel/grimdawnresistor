@@ -443,9 +443,29 @@ pub fn placed_world_map(objects: &[MapObject], levels: &[MapLevel]) -> Vec<u8> {
     filled_world_map(objects, levels, &[])
 }
 
+/// A group of a made-up world behind the first one: its name, its
+/// category, its objects, the number of its id and the numbers of the
+/// groups it leads to.
+pub type MapGroup<'a> = (&'a str, &'a str, Vec<MapObject<'a>>, u8, Vec<u8>);
+
 /// A world map with these objects and these pieces, and behind them the
 /// content of some of the pieces, by their numbers.
 pub fn filled_world_map(objects: &[MapObject], levels: &[MapLevel], contents: &[(u8, &[u8])]) -> Vec<u8> {
+    grouped_world_map(objects, &[], levels, contents)
+}
+
+/// The same with more groups behind the first one, which holds `objects`.
+pub fn grouped_world_map(
+    objects: &[MapObject],
+    more: &[MapGroup],
+    levels: &[MapLevel],
+    contents: &[(u8, &[u8])],
+) -> Vec<u8> {
+    let mut all: Vec<MapGroup> = vec![("Shrines", "Devotion Shrines", objects.to_vec(), 200, Vec::new())];
+    all.extend(more.iter().cloned());
+    let world_map_parts = |_: &[MapObject], levels: &[MapLevel], places: &[(u8, u32, u32)]| {
+        world_map_parts(&all, levels, places)
+    };
     // Where a content lies depends on the length of what stands before
     // it: built once without the places, then with them.
     let start = world_map_parts(objects, levels, &[]).len();
@@ -462,18 +482,33 @@ pub fn filled_world_map(objects: &[MapObject], levels: &[MapLevel], contents: &[
     map
 }
 
-fn world_map_parts(objects: &[MapObject], levels: &[MapLevel], places: &[(u8, u32, u32)]) -> Vec<u8> {
+/// The list of the groups as the game writes it: a zero, the number of
+/// groups, and each group as a number, its name, its category, its
+/// objects, its id and the ids of the groups it leads to.
+fn world_map_parts(all: &[MapGroup], levels: &[MapLevel], places: &[(u8, u32, u32)]) -> Vec<u8> {
     let mut groups = Vec::new();
-    groups.extend(16u32.to_le_bytes());
-    groups.extend(b"Devotion Shrines");
-    groups.extend((objects.len() as u32).to_le_bytes());
-    for (number, record, level, at) in objects {
-        groups.extend(shrine_id(*number));
-        groups.extend((record.len() as u32).to_le_bytes());
-        groups.extend(record.as_bytes());
-        groups.extend([*level; 16]);
-        for value in at {
-            groups.extend(value.to_le_bytes());
+    groups.extend(0u32.to_le_bytes());
+    groups.extend((all.len() as u32).to_le_bytes());
+    for (name, category, objects, id, links) in all {
+        groups.extend(3u32.to_le_bytes());
+        for text in [name, category] {
+            groups.extend((text.len() as u32).to_le_bytes());
+            groups.extend(text.as_bytes());
+        }
+        groups.extend((objects.len() as u32).to_le_bytes());
+        for (number, record, level, at) in objects {
+            groups.extend(shrine_id(*number));
+            groups.extend((record.len() as u32).to_le_bytes());
+            groups.extend(record.as_bytes());
+            groups.extend([*level; 16]);
+            for value in at {
+                groups.extend(value.to_le_bytes());
+            }
+        }
+        groups.extend([*id; 16]);
+        groups.extend((links.len() as u32).to_le_bytes());
+        for link in links {
+            groups.extend([*link; 16]);
         }
     }
     let mut map = b"MAP\x09".to_vec();
@@ -1087,7 +1122,40 @@ impl TestGame {
         let far = "records/ui/riftgatemap/locations/riftgatemap1c_far.dbr";
         self.arz.record(far, &[("TeleportNameTag", text("tagRiftFar"))]);
         self.texts.push_str("tagRiftFar=Far Rift\n");
-        let map = filled_world_map(
+        // A cave mouth 50 m from the riftgate of the town leads below
+        // the ground, 40 m from the shrine of Old Town. The way back
+        // out ends at a place that is no way in.
+        self.arz.record(
+            "records/doors/cave.dbr",
+            &[
+                ("Class", text("DungeonEntrance")),
+                ("description", text("tagCave")),
+            ],
+        );
+        self.arz
+            .record("records/doors/exit.dbr", &[("Class", text("DungeonEntrance"))]);
+        self.texts.push_str("tagCave=Cave Entrance\n");
+        let entrances = [
+            (
+                "Door_Cave",
+                "Dungeon Entrances",
+                vec![
+                    (30, "Records/Doors/Cave.dbr", 10, [30.0, 0.0, 40.0]),
+                    (31, "records/doors/exit.dbr", 12, [5.0, 0.0, 45.0]),
+                ],
+                201,
+                Vec::new(),
+            ),
+            // Not an entrance: one end only.
+            (
+                "Door_Half",
+                "Dungeon Entrances",
+                vec![(32, "records/doors/cave.dbr", 12, [50.0, 0.0, 50.0])],
+                202,
+                Vec::new(),
+            ),
+        ];
+        let map = grouped_world_map(
             &[
                 (
                     1,
@@ -1133,6 +1201,7 @@ impl TestGame {
                     [44.0, 0.0, 0.0],
                 ),
             ],
+            &entrances,
             &[
                 (10, [0, 0, 0], town, "Levels/Region0A001.lvl"),
                 (11, [640, 0, 0], town, "Levels/Region0A002.lvl"),

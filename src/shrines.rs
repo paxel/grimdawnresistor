@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::character::{Character, ObjectId};
 use crate::game::GameData;
 use crate::paths::GamePaths;
-use crate::world::{Spot, World};
+use crate::world::{Group, Object, Spot, World};
 use crate::{Error, Result};
 
 /// The names of the three difficulties, in the order of the savegame.
@@ -34,6 +34,8 @@ pub struct Shrine {
     pub missed: [bool; 3],
     /// Where the shrine stands, when the world map says it.
     pub spot: Option<Spot>,
+    /// The area of the world it stands in, as the world map numbers them.
+    pub place: Option<usize>,
     /// The way to it, when the world map knows a riftgate for it.
     pub route: Option<Route>,
 }
@@ -43,18 +45,56 @@ pub struct Shrine {
 pub struct Gate {
     pub name: String,
     pub spot: Spot,
+    /// The area of the world it stands in.
+    pub place: usize,
 }
 
-/// The way to a shrine: a straight line from a riftgate. Walls, doors and
-/// the entrances of caves are not known.
+/// An entrance of the world: a door, a cave mouth or a rift that leads
+/// from one area into another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Door {
+    /// What the game calls it, such as "Cave Entrance".
+    pub name: String,
+    /// Where it stands. The game puts some entrances at one of several
+    /// places; then these are all of them.
+    pub at: Vec<Spot>,
+    /// The area it stands in, and the one it leads to.
+    pub area: usize,
+    pub to: usize,
+    /// Where it lets the player out, in the area it leads to; several
+    /// places when the game chooses one of them.
+    pub out: Vec<Spot>,
+    /// What the area it leads to is called.
+    pub leads: String,
+    /// Locked until the story, a key or the other side opens it.
+    pub locked: bool,
+}
+
+/// A step of a way: an entrance to go through.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    /// The entrance, as its number in the list of the entrances.
+    pub door: usize,
+    /// The metres and the direction to each place the entrance may stand
+    /// at, from the riftgate or from where the entrance before lets out;
+    /// nothing when the world map does not tell where that is.
+    pub far: Vec<(u32, &'static str)>,
+}
+
+/// The way to a shrine: from a riftgate through the entrances on the way,
+/// each leg a straight line. Walls are not known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
-    /// The name of the riftgate: the nearest one above the ground, or
-    /// for a shrine below the ground the one of its area.
+    /// The name of the riftgate the way starts at; for a shrine no way
+    /// is known to, the one of its area.
     pub gate: String,
-    /// The metres from the riftgate and the direction; nothing for a
-    /// shrine below the ground, where a straight line says nothing.
-    pub far: Option<(u32, &'static str)>,
+    /// The entrances to go through, in their order.
+    pub steps: Vec<Step>,
+    /// The metres and the direction of the last leg, from the riftgate
+    /// or from where the last entrance lets out: from each place when
+    /// the game lets out at one of several, and nothing when the world
+    /// map does not tell it.
+    pub far: Vec<(u32, &'static str)>,
     /// The riftgate the game counts the area of the shrine to, when that
     /// is another one than the nearest.
     pub area: Option<String>,
@@ -70,6 +110,8 @@ pub struct Listing {
     pub unplaced: [usize; 3],
     /// The riftgates of the game that the world map places.
     pub gates: Vec<Gate>,
+    /// The entrances of the world.
+    pub doors: Vec<Door>,
 }
 
 impl Listing {
@@ -142,11 +184,14 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
         )));
     };
     let world = World::open(paths)?;
+    let areas = world.areas();
     let mut objects: HashMap<String, Vec<ObjectId>> = HashMap::new();
-    let mut spots: HashMap<String, Spot> = HashMap::new();
+    let mut spots: HashMap<String, (Spot, Option<usize>)> = HashMap::new();
     for object in world.objects(RECORD_START) {
         if let Some(spot) = world.place(&object) {
-            spots.entry(object.record.clone()).or_insert(spot);
+            spots
+                .entry(object.record.clone())
+                .or_insert((spot, areas.get(&object.level).copied()));
         }
         objects.entry(object.record).or_default().push(object.id);
     }
@@ -173,7 +218,8 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
             continue;
         }
         let name = game.text(tag);
-        gates.push((tag.to_string(), Gate { name, spot }));
+        let place = areas.get(&object.level).copied().unwrap_or(usize::MAX);
+        gates.push((tag.to_string(), Gate { name, spot, place }));
     }
     let mut list = Vec::new();
     let mut placed: Vec<ObjectId> = Vec::new();
@@ -216,11 +262,7 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
                 .collect()
         });
         let done = [0, 1, 2].map(|d| ids.iter().any(|id| restored[d].contains(id)));
-        let spot = spots.remove(&record);
-        let route = match &spot {
-            Some(spot) => route(game, spot, &gates)?,
-            None => None,
-        };
+        let (spot, place) = spots.remove(&record).unzip();
         list.push(Shrine {
             part: part(&record),
             record,
@@ -229,8 +271,34 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
             restored: done,
             missed: [false; 3],
             spot,
-            route,
+            place: place.flatten(),
+            route: None,
         });
+    }
+    // An area below the ground is called like the shrine in it, or like
+    // the makers of the game call its piece of the world.
+    let mut names: HashMap<usize, String> = HashMap::new();
+    let mut pieces: Vec<_> = areas.iter().collect();
+    pieces.sort();
+    for (level, area) in pieces {
+        if let Some(name) = world.piece_name(level) {
+            names.entry(*area).or_insert(name);
+        }
+    }
+    for shrine in &list {
+        if let (Some(place), Some(spot)) = (shrine.place, &shrine.spot)
+            && !spot.surface
+        {
+            names.insert(place, shrine.area.clone());
+        }
+    }
+    let doors = doors(game, &world, &areas, &names, &gates)?;
+    let gate_list: Vec<Gate> = gates.iter().map(|(_, gate)| gate.clone()).collect();
+    let reach = Reach::of(&gate_list, &doors);
+    for shrine in &mut list {
+        if let Some(spot) = &shrine.spot {
+            shrine.route = route(game, spot, shrine.place, &gates, &doors, &reach)?;
+        }
     }
     list.sort_by(|a, b| order(&a.record).cmp(&order(&b.record)));
     // Only the acts come one after the other, and only as far as the
@@ -258,14 +326,248 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
     Ok(Listing {
         shrines: list,
         unplaced,
-        gates: gates.into_iter().map(|(_, gate)| gate).collect(),
+        gates: gate_list,
+        doors,
     })
 }
 
-/// The way to a shrine at that place. Above the ground it starts at the
-/// nearest riftgate above the ground; below, only the riftgate of the
-/// area is named.
-fn route(game: &GameData, spot: &Spot, gates: &[(String, Gate)]) -> Result<Option<Route>> {
+/// The category of the groups of the world map that hold the two ends
+/// of an entrance.
+const ENTRANCES: &str = "Dungeon Entrances";
+
+/// The entrances of the world. A group of two objects is an entrance
+/// with its two ends; a group that leads to another group is one end,
+/// at one of the places of its objects, and the other group is the
+/// other end. An end without a name only lets the player out.
+fn doors(
+    game: &GameData,
+    world: &World,
+    areas: &HashMap<crate::world::LevelId, usize>,
+    names: &HashMap<usize, String>,
+    gates: &[(String, Gate)],
+) -> Result<Vec<Door>> {
+    let groups = world.groups();
+    let by_id: HashMap<ObjectId, &Group> = groups.iter().map(|group| (group.id, group)).collect();
+    // What an end is called and whether it is locked; `None` when it is
+    // no way in.
+    let end = |object: &Object| -> Result<Option<(String, bool)>> {
+        let Some(fields) = game.db.record(&object.record)? else {
+            return Ok(None);
+        };
+        Ok(match fields.text("Class") {
+            Some("DungeonEntrance" | "DynamicTeleporter") => fields
+                .text("description")
+                .map(|tag| (game.text(tag), fields.number("locked") > 0.0)),
+            // A cave mouth the game puts at one of several places.
+            Some("SetPiece") => Some((String::new(), false)),
+            _ => None,
+        })
+    };
+    let placed = |object: &Object| Some((world.place(object)?, *areas.get(&object.level)?));
+    // What the area is called that an end at `spot` lets out into.
+    let leads = |area: usize, spot: &Spot| -> Result<String> {
+        if !spot.surface {
+            return Ok(names
+                .get(&area)
+                .cloned()
+                .unwrap_or_else(|| "an area without a name".to_string()));
+        }
+        let tag = match game.db.record(&spot.zone)? {
+            Some(zone) => zone.text("TeleportNameTag").map(str::to_string),
+            None => None,
+        };
+        let gate = gates
+            .iter()
+            .find(|(have, _)| Some(have) == tag.as_ref())
+            .map(|(_, gate)| gate.name.as_str());
+        Ok(match gate {
+            Some(gate) => format!("the open land of {gate}"),
+            None => "the open land".to_string(),
+        })
+    };
+    let mut doors = Vec::new();
+    for group in &groups {
+        let far: Vec<&Object> = group
+            .links
+            .iter()
+            .filter_map(|id| by_id.get(id))
+            .flat_map(|group| &group.objects)
+            .collect();
+        // The ends of this side, each with the ends it leads to.
+        let mut sides: Vec<(Vec<&Object>, Vec<&Object>)> = Vec::new();
+        if !far.is_empty() {
+            sides.push((group.objects.iter().collect(), far));
+        } else if group.category == ENTRANCES && group.objects.len() == 2 {
+            sides.push((vec![&group.objects[0]], vec![&group.objects[1]]));
+            sides.push((vec![&group.objects[1]], vec![&group.objects[0]]));
+        }
+        for (here, there) in sides {
+            let mut at = Vec::new();
+            let mut from = None;
+            let mut named: Option<(String, bool)> = None;
+            for object in here {
+                let (Some(found), Some((spot, area))) = (end(object)?, placed(object)) else {
+                    continue;
+                };
+                // The ends of one side stand in one area.
+                if from.is_some_and(|from| from != area) {
+                    continue;
+                }
+                from = Some(area);
+                at.push(spot);
+                named.get_or_insert(found);
+            }
+            let out: Vec<(Spot, usize)> = there.iter().filter_map(|object| placed(object)).collect();
+            let (Some(area), Some((name, locked)), Some((first, to))) = (from, named, out.first().cloned())
+            else {
+                continue;
+            };
+            if to == area {
+                continue;
+            }
+            // A cave mouth has no name of its own: it is called like its
+            // other end.
+            let name = match name.is_empty() {
+                false => name,
+                true => {
+                    let mut other = None;
+                    for object in &there {
+                        if let Some((name, _)) = end(object)?.filter(|(name, _)| !name.is_empty()) {
+                            other = Some(name);
+                            break;
+                        }
+                    }
+                    other.unwrap_or_else(|| "Entrance".to_string())
+                }
+            };
+            doors.push(Door {
+                name,
+                at,
+                area,
+                to,
+                leads: leads(to, &first)?,
+                out: out
+                    .into_iter()
+                    .filter(|(_, area)| *area == to)
+                    .map(|(spot, _)| spot)
+                    .collect(),
+                locked,
+            });
+        }
+    }
+    Ok(doors)
+}
+
+/// What a locked entrance counts on a way, in entrances: a way around it
+/// is taken when it is not that much longer.
+const LOCKED: u64 = 50;
+/// What an entrance counts against the metres of a way: the way with the
+/// fewest entrances is told, and among those the shortest.
+const ENTRANCE: u64 = 10_000_000;
+
+/// How every entrance is reached from the riftgates: the best way to
+/// the place it lets out at.
+struct Reach {
+    /// For each entrance what the way through it costs, and where the
+    /// way comes from: an entrance before it, or a riftgate.
+    best: Vec<Option<(u64, From)>>,
+}
+
+#[derive(Clone, Copy)]
+enum From {
+    Gate(usize),
+    Door(usize),
+}
+
+/// The metres from a place to the nearest place of an entrance; nothing
+/// when the place is not told.
+fn leg(from: Option<&Spot>, to: &[Spot]) -> u64 {
+    let Some(from) = from else {
+        return 0;
+    };
+    to.iter()
+        .map(|spot| spot.metres_from(from).round() as u64)
+        .min()
+        .unwrap_or(0)
+}
+
+impl Door {
+    /// Where the player stands behind the entrance, when it lets out at
+    /// one place only.
+    fn lets_out(&self) -> Option<&Spot> {
+        match self.out.as_slice() {
+            [spot] => Some(spot),
+            _ => None,
+        }
+    }
+
+    fn cost(&self) -> u64 {
+        ENTRANCE * if self.locked { LOCKED } else { 1 }
+    }
+}
+
+impl Reach {
+    fn of(gates: &[Gate], doors: &[Door]) -> Reach {
+        let mut best: Vec<Option<(u64, From)>> = vec![None; doors.len()];
+        let mut done = vec![false; doors.len()];
+        for (n, door) in doors.iter().enumerate() {
+            for (g, gate) in gates.iter().enumerate() {
+                if gate.place != door.area {
+                    continue;
+                }
+                let cost = door.cost() + leg(Some(&gate.spot), &door.at);
+                if best[n].is_none_or(|(have, _)| cost < have) {
+                    best[n] = Some((cost, From::Gate(g)));
+                }
+            }
+        }
+        // The nearest entrance that is not done yet is done next.
+        loop {
+            let next = (0..doors.len())
+                .filter(|n| !done[*n])
+                .filter_map(|n| best[n].map(|(cost, _)| (cost, n)))
+                .min();
+            let Some((cost, at)) = next else {
+                break;
+            };
+            done[at] = true;
+            let here = &doors[at];
+            for (n, door) in doors.iter().enumerate() {
+                if done[n] || door.area != here.to {
+                    continue;
+                }
+                let cost = cost + door.cost() + leg(here.lets_out(), &door.at);
+                if best[n].is_none_or(|(have, _)| cost < have) {
+                    best[n] = Some((cost, From::Door(at)));
+                }
+            }
+        }
+        Reach { best }
+    }
+}
+
+/// To ten metres and with its direction: a straight line is no more
+/// exact than that.
+fn far(to: &Spot, from: &Spot) -> (u32, &'static str) {
+    (
+        (to.metres_from(from) / 10.0).round() as u32 * 10,
+        to.direction_from(from),
+    )
+}
+
+/// The way to a shrine at that place: from the nearest riftgate of its
+/// area, or else through the fewest entrances. Where the world map
+/// knows no such way, a shrine above the ground gets the straight line
+/// from the nearest riftgate above the ground, and one below only the
+/// riftgate of its area.
+fn route(
+    game: &GameData,
+    spot: &Spot,
+    place: Option<usize>,
+    gates: &[(String, Gate)],
+    doors: &[Door],
+    reach: &Reach,
+) -> Result<Option<Route>> {
     let tag = match game.db.record(&spot.zone)? {
         Some(zone) => zone.text("TeleportNameTag").map(str::to_string),
         None => None,
@@ -274,27 +576,81 @@ fn route(game: &GameData, spot: &Spot, gates: &[(String, Gate)]) -> Result<Optio
         .iter()
         .find(|(have, _)| Some(have) == tag.as_ref())
         .map(|(_, gate)| gate.name.clone());
+    let nearest = |same: bool| {
+        gates
+            .iter()
+            .map(|(_, gate)| gate)
+            .filter(|gate| match same {
+                true => Some(gate.place) == place,
+                false => gate.spot.surface,
+            })
+            .min_by(|a, b| spot.metres_from(&a.spot).total_cmp(&spot.metres_from(&b.spot)))
+    };
+    let straight = |gate: &Gate| Route {
+        gate: gate.name.clone(),
+        steps: Vec::new(),
+        far: vec![far(spot, &gate.spot)],
+        area: area.clone().filter(|area| *area != gate.name),
+    };
+    if let Some(gate) = nearest(true) {
+        return Ok(Some(straight(gate)));
+    }
+    // The entrance into the area of the shrine that is reached best.
+    let last = (0..doors.len())
+        .filter(|n| Some(doors[*n].to) == place)
+        .filter_map(|n| {
+            let (cost, _) = reach.best[n]?;
+            Some((cost + leg(doors[n].lets_out(), std::slice::from_ref(spot)), n))
+        })
+        .min();
+    if let Some((_, last)) = last {
+        let mut chain = vec![last];
+        let mut gate = None;
+        while let Some((_, from)) = chain.last().and_then(|n| reach.best[*n]) {
+            match from {
+                From::Door(n) => chain.push(n),
+                From::Gate(g) => {
+                    gate = gates.get(g).map(|(_, gate)| gate);
+                    break;
+                }
+            }
+        }
+        chain.reverse();
+        if let Some(gate) = gate {
+            let mut stand = Some(&gate.spot);
+            let mut steps = Vec::new();
+            let mut out = std::slice::from_ref(&gate.spot);
+            for n in chain {
+                let mut legs: Vec<(u32, &'static str)> = match stand {
+                    Some(stand) => doors[n].at.iter().map(|at| far(at, stand)).collect(),
+                    None => Vec::new(),
+                };
+                legs.sort();
+                legs.dedup();
+                steps.push(Step { door: n, far: legs });
+                stand = doors[n].lets_out();
+                out = &doors[n].out;
+            }
+            let mut last: Vec<(u32, &'static str)> = out.iter().map(|out| far(spot, out)).collect();
+            last.sort();
+            last.dedup();
+            return Ok(Some(Route {
+                gate: gate.name.clone(),
+                steps,
+                far: last,
+                area: None,
+            }));
+        }
+    }
     if !spot.surface {
         return Ok(area.map(|gate| Route {
             gate,
-            far: None,
+            steps: Vec::new(),
+            far: Vec::new(),
             area: None,
         }));
     }
-    let nearest = gates
-        .iter()
-        .map(|(_, gate)| gate)
-        .filter(|gate| gate.spot.surface)
-        .min_by(|a, b| spot.metres_from(&a.spot).total_cmp(&spot.metres_from(&b.spot)));
-    Ok(nearest.map(|gate| Route {
-        gate: gate.name.clone(),
-        // To ten metres: a straight line is no more exact than that.
-        far: Some((
-            (spot.metres_from(&gate.spot) / 10.0).round() as u32 * 10,
-            spot.direction_from(&gate.spot),
-        )),
-        area: area.filter(|area| *area != gate.name),
-    }))
+    Ok(nearest(false).map(straight))
 }
 
 /// What a dot of a sketch stands for.
@@ -359,10 +715,9 @@ pub fn sketches(listing: &Listing) -> Vec<Sketch> {
         let starts = |gate: &Gate| {
             shrines.iter().any(|(shrine, _)| {
                 listing.is_open(shrine)
-                    && shrine
-                        .route
-                        .as_ref()
-                        .is_some_and(|route| route.far.is_some() && route.gate == gate.name)
+                    && shrine.route.as_ref().is_some_and(|route| {
+                        !route.far.is_empty() && route.steps.is_empty() && route.gate == gate.name
+                    })
             })
         };
         let gates: Vec<&Gate> = listing
@@ -399,7 +754,7 @@ pub fn sketches(listing: &Listing) -> Vec<Sketch> {
             let gate = shrine
                 .route
                 .as_ref()
-                .filter(|route| open && route.far.is_some())
+                .filter(|route| open && !route.far.is_empty() && route.steps.is_empty())
                 .and_then(|route| gates.iter().find(|gate| gate.name == route.gate));
             if let Some(gate) = gate {
                 lines.push((at(&gate.spot), at(spot)));
@@ -547,16 +902,20 @@ fn ways(listing: &Listing) -> String {
                     false => "-",
                 })
                 .collect();
+            let steps = shrine.route.as_ref().map_or(&[][..], |route| &route.steps);
             let way = match &shrine.route {
-                Some(Route {
-                    far: Some((metres, direction)),
-                    area,
-                    ..
-                }) => match area {
-                    Some(area) => format!("{metres} m {direction}; the area belongs to {area}"),
-                    None => format!("{metres} m {direction}"),
+                Some(route) if !steps.is_empty() => match steps.len() {
+                    1 => "through 1 entrance:".to_string(),
+                    n => format!("through {n} entrances:"),
                 },
-                Some(_) => "below the ground, in the area of this riftgate".to_string(),
+                Some(Route { far, area, .. }) if !far.is_empty() => {
+                    let (metres, direction) = far[0];
+                    match area {
+                        Some(area) => format!("{metres} m {direction}; the area belongs to {area}"),
+                        None => format!("{metres} m {direction}"),
+                    }
+                }
+                Some(_) => "below the ground, in the area of this riftgate; the way is not told".to_string(),
                 None => String::new(),
             };
             let row = format!(
@@ -567,9 +926,51 @@ fn ways(listing: &Listing) -> String {
             );
             out += row.trim_end();
             out.push('\n');
+            for line in chain(listing, shrine) {
+                out += &format!("            {line}\n");
+            }
         }
     }
     out += "\nN, E, U: open on normal, elite, ultimate. The metres are a straight line from the\n";
-    out += "riftgate: walls, doors and the entrances of caves are not known.\n";
+    out += "riftgate, and behind an entrance from where it lets out: walls are not known.\n";
     out
+}
+
+/// The steps of the way to a shrine behind entrances, one line for each
+/// entrance and one for the last leg; nothing for a way without entrances.
+pub fn chain(listing: &Listing, shrine: &Shrine) -> Vec<String> {
+    let Some(route) = shrine.route.as_ref().filter(|route| !route.steps.is_empty()) else {
+        return Vec::new();
+    };
+    let said = |(metres, direction): &(u32, &'static str)| format!("{metres} m {direction}");
+    let mut lines = Vec::new();
+    for step in &route.steps {
+        let Some(door) = listing.doors.get(step.door) else {
+            continue;
+        };
+        let place = match step.far.as_slice() {
+            [] => "where the game data does not tell".to_string(),
+            [one] => said(one),
+            several => format!(
+                "at one of {} places, {}",
+                several.len(),
+                several.iter().map(said).collect::<Vec<_>>().join(" or ")
+            ),
+        };
+        let locked = match door.locked {
+            true => " (locked: the story, a key or the other side opens it)",
+            false => "",
+        };
+        lines.push(format!("{place}: {} -> to {}{locked}", door.name, door.leads));
+    }
+    lines.push(match route.far.as_slice() {
+        [] => "the shrine: the game data does not tell where the entrance lets out".to_string(),
+        [one] => format!("{}: the shrine", said(one)),
+        several => format!(
+            "the entrance lets out at one of {} places; from there {}: the shrine",
+            several.len(),
+            several.iter().map(said).collect::<Vec<_>>().join(" or ")
+        ),
+    });
+    lines
 }
