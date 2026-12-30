@@ -477,9 +477,10 @@ Twin Falls Rift
 - North is the top of the map of the game. The direction was measured against the riftgate map
   of acts 1 to 4; in the later acts that map is drawn more freely and the direction is not
   checked.
-- The window also draws a sketch for each part of the story with a shrine above the ground
-  or the entrance to one below: riftgates as squares, restored shrines grey, open ones bright
-  with the legs of their way. The entrances that stand at one fixed place are rings with the
+- The window also draws a sketch for each part of the story with a shrine above the ground:
+  riftgates as squares, restored shrines grey, open ones bright with the legs of their way.
+  A way to an open shrine below the ground whose entrance lies apart from those has a sketch
+  of its own. The entrances that stand at one fixed place are rings with the
   area they lead to: bright on the way to an open shrine, faint otherwise.
 - An entrance of a sketch, by its ring or by its link under the sketch, opens the sketch of the
   area behind it: where the entrance lets out, the shrine, and the entrances to further areas,

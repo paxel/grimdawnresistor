@@ -277,7 +277,7 @@ fn the_shrines_have_their_ways_and_a_sketch() {
     harness.get_by_label("Ways to the open shrines, by riftgate");
     harness.get_by_label("Hill Rift");
     harness.get_by_label("Sketch of Act 1");
-    harness.get_by_label("Sketch of Act 2");
+    harness.get_by_label("Sketch of Act 2, to Old Town");
     assert_eq!(harness.state().sketches().len(), 2);
     // An entrance opens the sketch of the area behind it, and "Back"
     // returns to the sketches of the parts.

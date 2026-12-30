@@ -392,10 +392,11 @@ fn a_part_of_the_story_with_a_shrine_above_the_ground_has_a_sketch() {
     assert!(((from[0] - to[0]).hypot(from[1] - to[1]) - 300.0).abs() < 0.01);
     // The shrine lies north-west of the riftgate: left of it and above.
     assert!(to[0] < from[0] && to[1] < from[1]);
-    // The sketch of act 2 is drawn around the entrance to its shrine:
-    // the riftgate of the way and the leg to the entrance, 50 m long.
+    // Act 2 has no shrine above the ground: the way to its open shrine
+    // has a sketch of its own, with the riftgate of the way and the leg
+    // to the entrance, 50 m long.
     let sketch = &all[1];
-    assert_eq!(sketch.part, "Act 2");
+    assert_eq!(sketch.part, "Act 2, to Old Town");
     let dots: Vec<(DotKind, &str)> = sketch
         .dots
         .iter()
