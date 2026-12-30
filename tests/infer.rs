@@ -1,7 +1,11 @@
+mod common;
+
 use grimdawnresistor::form::FieldId;
 use grimdawnresistor::guide::Tables;
+use grimdawnresistor::infer::described;
 use grimdawnresistor::infer::{Evidence, Reading, readings};
 use grimdawnresistor::item::{ItemKind, Stats};
+use grimdawnresistor::paths::GamePaths;
 use grimdawnresistor::tree::{Mastery, SkillKind, SkillNode};
 use grimdawnresistor::wizard::Questions;
 
@@ -246,4 +250,43 @@ fn what_was_read_fills_the_answers_until_the_player_changes_a_field() {
     let written = toml::to_string(&questions).unwrap();
     let back: Questions = toml::from_str(&written).unwrap();
     assert_eq!(back, questions);
+}
+
+#[test]
+fn the_command_line_works_from_the_kept_description_and_saves_nothing() {
+    let (folders, env) = common::machine("infer-described");
+    let paths = GamePaths::locate(&folders, &env).unwrap();
+    let file = env.characters_file().unwrap();
+    // Nothing is kept: the character is read, and no file is written.
+    let build = described(Some(&file), &paths, "Hero", &[]).unwrap();
+    assert!(build.described);
+    assert_eq!(
+        build.reason(FieldId::BuildSecondWeapons),
+        Some("the other weapon set holds nothing")
+    );
+    assert!(!file.exists());
+
+    // What is kept is taken, whatever the case of the name.
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let kept = "[characters.Hero.build]\ndamage = \"fire,burn\"\nsurvive = \"life\"\ndescribed = true\n";
+    std::fs::write(&file, kept).unwrap();
+    let build = described(Some(&file), &paths, "hero", &[]).unwrap();
+    assert_eq!(build.damage, "fire,burn");
+    assert_eq!(build.survive, "life");
+    assert!(build.read.is_empty());
+
+    // The answers of the run come on top, for this run alone.
+    let given = [
+        (FieldId::BuildDamage, "cold".to_string()),
+        (FieldId::BuildStyle, "3".to_string()),
+    ];
+    let build = described(Some(&file), &paths, "Hero", &given).unwrap();
+    assert_eq!(build.damage, "cold");
+    assert_eq!(build.buttons, "3");
+    assert_eq!(build.survive, "life");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), kept);
+
+    // A character that is not there is said to be missing.
+    let error = described(Some(&file), &paths, "Nobody", &[]).unwrap_err();
+    assert!(error.to_string().contains("Nobody"), "{error}");
 }

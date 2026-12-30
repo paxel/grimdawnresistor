@@ -21,8 +21,9 @@ cargo install --git https://github.com/paxel/grimdawnresistor
 ```sh
 gdr                              # open the window
 gdr --tui                        # open the terminal front end
-gdr Hero --main-damage fire,burn                   # the best set for Hero: resistances first, fire damage second
-gdr Hero --main-damage fire --mode skills          # resistances first, Hero's own skills second
+gdr Hero                         # the best set for Hero: resistances first, the damage of its build second
+gdr Hero --mode skills           # resistances first, Hero's own skills second
+gdr Hero --main-damage fire,burn # the same search, for fire and burn damage this once
 ```
 
 Without a character `gdr` opens a front end; with one it prints its answer and ends. The
@@ -100,8 +101,13 @@ as part of it.
 | `--save-dir DIR`         | The savegame folder, the one with `main` and `transfer.gst`                  | found on its own            |
 
 What the build deals and what it holds in its hands is not an option of the search: it comes
-from the description of the build, the questions of the [build wizard](#the-build-wizard), such
-as `--main-damage fire`, `--build-weapons dual` and `--source pets`.
+from the description of the build, the questions of the [build wizard](#the-build-wizard).
+
+The command line works from the description that the front ends keep for the character. A
+character that has none gets what its skills, devotion and gear show, as on the main page.
+A question that is answered on the command line, such as `--main-damage fire`,
+`--build-weapons dual` or `--source pets`, counts for this run alone and before what is kept;
+nothing is saved.
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
@@ -299,8 +305,8 @@ build and plans the skill points and the devotion points from the answers. The p
 nothing is written into a savegame.
 
 ```sh
-gdr "My Character" --wizard                    # default answers
-gdr "My Character" --wizard --main-damage pierce --build-weapons dual
+gdr "My Character" --wizard                    # the description kept for the character
+gdr "My Character" --wizard --main-damage pierce --build-weapons dual   # with other answers, this once
 ```
 
 In the window and the terminal front end the questions are answered on the main page, and the

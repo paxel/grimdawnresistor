@@ -97,8 +97,20 @@ impl Questions {
             FieldId::BuildSecondDamage => &mut self.second_damage,
             FieldId::BuildSurvive => &mut self.survive,
             FieldId::BuildSecondSurvive => &mut self.second_survive,
+            FieldId::BuildStyle => &mut self.buttons,
+            FieldId::BuildFocus => &mut self.focus,
+            FieldId::BuildContent => &mut self.content,
+            FieldId::BuildKeep => &mut self.keep,
+            FieldId::BuildAround => &mut self.around,
             _ => return None,
         })
+    }
+
+    /// Answers one question of the description.
+    pub fn set(&mut self, id: FieldId, value: &str) {
+        if let Some(text) = self.question(id) {
+            *text = value.to_string();
+        }
     }
 
     /// Fills the questions with what was read, and keeps each reading
@@ -155,6 +167,38 @@ impl Questions {
             self.read.remove(name);
         }
     }
+}
+
+/// The description the command line works from for the character
+/// `name`: the one that is kept for it in `file`, whatever the case of
+/// the name; one that has none gets what the character shows. `given`
+/// are the answers of this run, which come on top. Nothing is saved.
+pub fn described(
+    file: Option<&std::path::Path>,
+    paths: &GamePaths,
+    name: &str,
+    given: &[(FieldId, String)],
+) -> Result<Questions> {
+    let settings = match file {
+        Some(file) => crate::settings::Settings::load(file)?,
+        None => Default::default(),
+    };
+    let kept = settings
+        .characters
+        .iter()
+        .find(|(character, _)| character.eq_ignore_ascii_case(name))
+        .map(|(_, form)| form.build.clone())
+        .unwrap_or_default();
+    let mut build = kept;
+    // As in the front ends: answers that were neither read nor planned
+    // from are those of a character that is seen for the first time.
+    if !build.described && !build.planned {
+        build.take(&read(paths, name)?);
+    }
+    for (id, value) in given {
+        build.set(*id, value);
+    }
+    Ok(build)
 }
 
 /// Reads the description of the build of the character `name`.

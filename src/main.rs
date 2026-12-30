@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use grimdawnresistor::form::FieldId;
 use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
 use grimdawnresistor::report;
@@ -191,47 +192,32 @@ fn run(cli: &Cli) -> Result<String> {
         save_dir: cli.save_dir.clone(),
     };
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
-    // The answers for the wizard: what is not given keeps its default.
-    let answer = |given: &Option<String>, default: String| given.clone().unwrap_or(default);
-    let defaults = Questions::default();
-    let answers = [
-        &cli.masteries,
-        &cli.source,
-        &cli.second_source,
-        &cli.build_weapons,
-        &cli.second_weapons,
-        &cli.main_damage,
-        &cli.second_damage,
-        &cli.survive,
-        &cli.second_survive,
-        &cli.buttons,
-        &cli.focus,
-        &cli.content,
-        &cli.keep,
-        &cli.build_around,
-    ];
-    let answered = answers.iter().any(|answer| answer.is_some());
-    let build = Questions {
-        masteries: answer(&cli.masteries, defaults.masteries),
-        source: answer(&cli.source, defaults.source),
-        second_source: answer(&cli.second_source, defaults.second_source),
-        weapons: answer(&cli.build_weapons, defaults.weapons),
-        second_weapons: answer(&cli.second_weapons, defaults.second_weapons),
-        damage: answer(&cli.main_damage, defaults.damage),
-        second_damage: answer(&cli.second_damage, defaults.second_damage),
-        survive: answer(&cli.survive, defaults.survive),
-        second_survive: answer(&cli.second_survive, defaults.second_survive),
-        buttons: answer(&cli.buttons, defaults.buttons),
-        focus: answer(&cli.focus, defaults.focus),
-        content: answer(&cli.content, defaults.content),
-        keep: answer(&cli.keep, defaults.keep),
-        around: answer(&cli.build_around, defaults.around),
-        // A gear search that is given answers is one for a character with a plan.
-        planned: answered && !cli.wizard,
-        described: false,
-        read: Default::default(),
-    };
-    let form = Form {
+    // The answers of this run: they come on top of the description that
+    // is kept for the character, and are not saved.
+    let given_answers: Vec<(FieldId, String)> = [
+        (FieldId::BuildMasteries, &cli.masteries),
+        (FieldId::BuildSource, &cli.source),
+        (FieldId::BuildSecondSource, &cli.second_source),
+        (FieldId::BuildWeapons, &cli.build_weapons),
+        (FieldId::BuildSecondWeapons, &cli.second_weapons),
+        (FieldId::BuildDamage, &cli.main_damage),
+        (FieldId::BuildSecondDamage, &cli.second_damage),
+        (FieldId::BuildSurvive, &cli.survive),
+        (FieldId::BuildSecondSurvive, &cli.second_survive),
+        (FieldId::BuildStyle, &cli.buttons),
+        (FieldId::BuildFocus, &cli.focus),
+        (FieldId::BuildContent, &cli.content),
+        (FieldId::BuildKeep, &cli.keep),
+        (FieldId::BuildAround, &cli.build_around),
+    ]
+    .into_iter()
+    .filter_map(|(id, value)| value.clone().map(|value| (id, value)))
+    .collect();
+    let mut build = Questions::default();
+    for (id, value) in &given_answers {
+        build.set(*id, value);
+    }
+    let mut form = Form {
         mode: cli.mode.clone(),
         difficulty: cli.difficulty.clone(),
         resist_goal: cli.resist_goal.clone(),
@@ -261,9 +247,15 @@ fn run(cli: &Cli) -> Result<String> {
         };
         GamePaths::locate(&settings, &env)
     };
+    // The description of the character: the kept one, or what the
+    // character shows, with the answers of this run on top.
+    let described = |paths: &GamePaths, name: &str| {
+        grimdawnresistor::infer::described(env.characters_file().as_deref(), paths, name, &given_answers)
+    };
     if cli.wizard {
         let name = cli.character.as_deref().unwrap_or_default();
-        let plan = guide::run(&locate()?, &form.build, name)?;
+        let paths = locate()?;
+        let plan = guide::run(&paths, &described(&paths, name)?, name)?;
         return Ok(match std::io::stdout().is_terminal() {
             true => plan.painted(),
             false => plan.text(),
@@ -316,6 +308,9 @@ fn run(cli: &Cli) -> Result<String> {
         return Ok(String::new());
     };
     let paths = locate()?;
+    form.build = described(&paths, &character)?;
+    // A gear search that is given answers is one for a character with a plan.
+    form.build.planned |= !given_answers.is_empty();
     let options = form.options(&character)?;
     // Colours only where somebody looks at them: a file or a pipe gets plain text.
     if std::io::stdout().is_terminal() {
