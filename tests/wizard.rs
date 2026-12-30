@@ -11,8 +11,8 @@ fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
     assert_eq!(answers.source, Source::Melee);
     assert_eq!(answers.second_source, None);
     assert_eq!(answers.weapons, WeaponSetup::TwoHand);
-    assert_eq!(answers.damage, DamageType::Physical);
-    assert_eq!(answers.second_damage, None);
+    assert_eq!(answers.damage, [DamageType::Physical]);
+    assert!(answers.second_damage.is_empty());
     assert_eq!(answers.survive, Survive::Armor);
     assert_eq!(answers.second_survive, None);
     assert_eq!(answers.buttons, 5);
@@ -26,7 +26,11 @@ fn every_choice_of_every_question_is_an_answer() {
         let Kind::Choice(values) = field.kind else {
             assert!(matches!(
                 field.id,
-                FieldId::BuildMasteries | FieldId::BuildKeep | FieldId::BuildAround
+                FieldId::BuildMasteries
+                    | FieldId::BuildDamage
+                    | FieldId::BuildSecondDamage
+                    | FieldId::BuildKeep
+                    | FieldId::BuildAround
             ));
             continue;
         };
@@ -68,8 +72,8 @@ fn the_answers_are_read_as_typed_and_a_second_answer_like_the_first_is_none() {
     assert_eq!(answers.second_source, None);
     assert_eq!(answers.weapons, WeaponSetup::OffHand);
     assert_eq!(answers.second_weapons, Some(WeaponSetup::TwoHand));
-    assert_eq!(answers.damage, DamageType::VitalityDecay);
-    assert_eq!(answers.second_damage, Some(DamageType::Chaos));
+    assert_eq!(answers.damage, [DamageType::VitalityDecay]);
+    assert_eq!(answers.second_damage, [DamageType::Chaos]);
     assert_eq!(answers.survive, Survive::Leech);
     assert_eq!(answers.second_survive, None);
     // An answer from before the buttons had a number still reads.
@@ -119,6 +123,49 @@ fn a_wrong_answer_names_the_question_and_what_is_known() {
     );
     // The pets are a source of damage, not a type of it.
     assert!(wrong(|q| q.damage = "pets".to_string()).starts_with("main damage type: unknown answer pets"));
+    assert_eq!(
+        wrong(|q| q.damage = " , ".to_string()),
+        "main damage type: name at least one damage type"
+    );
+}
+
+#[test]
+fn main_and_second_damage_hold_several_types_and_the_second_count_half() {
+    use grimdawnresistor::form::List;
+    use grimdawnresistor::item::Stats;
+    let mut form = Form::default();
+    // Every name the menu offers is a damage type of a build.
+    let names = List::BuildDamage.names();
+    assert_eq!(names[0], "elemental");
+    assert!(!names.contains(&"pets".to_string()));
+    for name in &names {
+        form.build.damage = name.clone();
+        form.build.answers().unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    form.build.damage.clear();
+    form.toggle(FieldId::BuildDamage, "fire");
+    form.toggle(FieldId::BuildDamage, "burn");
+    form.toggle(FieldId::BuildSecondDamage, "elemental");
+    form.toggle(FieldId::BuildSecondDamage, "chaos");
+    assert_eq!(form.build.damage, "fire,burn");
+    let answers = form.build.answers().unwrap();
+    assert_eq!(answers.damage, [DamageType::Fire, DamageType::Burn]);
+    // A type that is a main one is no second one.
+    assert_eq!(
+        answers.second_damage,
+        [DamageType::Cold, DamageType::Lightning, DamageType::Chaos]
+    );
+    assert_eq!(answers.damage_names(), "fire and burn");
+    // The gear search counts the main types full and the second half.
+    let goal = form.options("Hero").unwrap().damage;
+    let only = |field: &str| {
+        let mut stats = Stats::default();
+        stats.add(field, 10.0);
+        goal.score(&stats)
+    };
+    assert_eq!(only("offensiveFireModifier"), 10.0);
+    assert_eq!(only("offensiveChaosModifier"), 5.0);
+    assert_eq!(only("offensiveAetherModifier"), 0.0);
 }
 
 #[test]

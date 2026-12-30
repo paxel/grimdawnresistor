@@ -21,7 +21,7 @@ cargo install --git https://github.com/paxel/grimdawnresistor
 ```sh
 gdr                              # open the window
 gdr --tui                        # open the terminal front end
-gdr Hero --main-damage fire --second-damage burn   # the best set for Hero: resistances first, fire damage second
+gdr Hero --main-damage fire,burn                   # the best set for Hero: resistances first, fire damage second
 gdr Hero --main-damage fire --mode skills          # resistances first, Hero's own skills second
 ```
 
@@ -105,7 +105,8 @@ as `--main-damage fire`, `--build-weapons dual` and `--source pets`.
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
-`vitality-decay`.
+`vitality-decay`; `elemental` is short for fire, cold and lightning. A main damage type counts
+full, a second one half, for the skills, the devotion and the gear alike.
 
 Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
 `chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,
@@ -298,8 +299,8 @@ the game first.
 | Second damage source  | `--second-source`  | the same, or none                                  |
 | Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
 | Second weapons        | `--second-weapons` | the same for the second weapon set, or none        |
-| Main damage type      | `--main-damage`    | a damage type of the gear search, e.g. `physical`  |
-| Second damage type    | `--second-damage`  | the same, or none                                  |
+| Main damage types     | `--main-damage`    | one or more damage types, e.g. `fire,burn`         |
+| Second damage types   | `--second-damage`  | the same, or none                                  |
 | Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
 | Staying alive, second | `--second-survive` | the same, or none                                  |
 | Buttons               | `--buttons`        | how many skills the build presses, `2` to `8`      |

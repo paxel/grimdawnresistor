@@ -46,6 +46,14 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
     // A second damage type counts half.
     let both = weighting(|q| q.second_damage = "fire".to_string());
     assert_eq!(both.stats(&other), physical.stats(&bonus) / 2.0);
+    // Several main types count full each, several second ones half each.
+    let many = weighting(|q| {
+        q.damage = "physical,fire".to_string();
+        q.second_damage = "elemental".to_string();
+    });
+    assert_eq!(many.stats(&other), physical.stats(&bonus));
+    let cold = stats(&[("offensiveColdModifier", 50.0)]);
+    assert_eq!(many.stats(&cold), physical.stats(&bonus) / 2.0);
     // A bonus to all damage counts for every build.
     let all = stats(&[("offensiveTotalDamageModifier", 50.0)]);
     assert_eq!(physical.stats(&all), physical.stats(&bonus));

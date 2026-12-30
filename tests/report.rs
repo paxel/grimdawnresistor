@@ -29,6 +29,7 @@ fn options(character: &str) -> Options {
         },
         damage: DamageGoal {
             types: vec![DamageType::Fire],
+            second: Vec::new(),
             weights: Weights::default(),
         },
         toughness: grimdawnresistor::tough::Toughness::default(),

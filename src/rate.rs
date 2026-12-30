@@ -10,7 +10,7 @@ use crate::tree::{SkillKind, SkillNode};
 use crate::wizard::{Answers, Content, Focus, Source, Survive};
 
 /// What the second answer to a question counts against the first.
-const SECOND: f32 = 0.5;
+const SECOND: f32 = crate::damage::SECOND;
 /// What every way of staying alive counts that the answers did not name:
 /// a build needs all of them, the answers say which it leans on.
 const OTHER: f32 = 0.5;
@@ -285,15 +285,16 @@ impl Weighting {
             cast_speed: defaults.cast_speed * share(|source| source == Source::Spells),
             ..defaults
         };
-        let goal = |kind: DamageType| DamageGoal {
-            types: vec![kind],
+        let goal = |kinds: &[DamageType]| DamageGoal {
+            types: kinds.to_vec(),
+            second: Vec::new(),
             weights,
         };
         Self {
             answers: answers.clone(),
-            main: goal(answers.damage),
-            second: answers.second_damage.map(goal),
-            pets: goal(DamageType::Pets),
+            main: goal(&answers.damage),
+            second: (!answers.second_damage.is_empty()).then(|| goal(&answers.second_damage)),
+            pets: goal(&[DamageType::Pets]),
             gear: Gear::default(),
         }
     }
@@ -307,9 +308,9 @@ impl Weighting {
     /// What the damage types of the answers count: all for the first,
     /// half for the second.
     fn asked(&self, kind: DamageType) -> f32 {
-        if kind == self.answers.damage {
+        if self.answers.damage.contains(&kind) {
             1.0
-        } else if Some(kind) == self.answers.second_damage {
+        } else if self.answers.second_damage.contains(&kind) {
             SECOND
         } else {
             0.0
@@ -498,11 +499,9 @@ impl Weighting {
     /// What the enemy loses by these values: it helps every hit of the
     /// build, the pets' as well as the character's.
     fn weakened(&self, stats: &Stats) -> f32 {
-        let lost = self.answers.damage.resistance_reduction(stats)
-            + self
-                .answers
-                .second_damage
-                .map_or(0.0, |kind| SECOND * kind.resistance_reduction(stats));
+        let lost =
+            |kinds: &[DamageType]| -> f32 { kinds.iter().map(|kind| kind.resistance_reduction(stats)).sum() };
+        let lost = lost(&self.answers.damage) + SECOND * lost(&self.answers.second_damage);
         let enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
         let shred = stats.get("offensiveSlowDefensiveAbilityMin") + enemy("offensiveSlowDefensiveAbilityMin")
             - enemy("characterDefensiveAbility").min(0.0);
@@ -532,17 +531,13 @@ impl Weighting {
                 DamageType::Physical | DamageType::Pierce | DamageType::InternalTrauma | DamageType::Bleeding
             )
         };
+        // Several types share what one alone would count.
+        let part = |kinds: &[DamageType], wanted: bool| match kinds.len() {
+            0 => 0.0,
+            all => kinds.iter().filter(|kind| weapons(**kind) == wanted).count() as f32 / all as f32,
+        };
         let share = |wanted: bool| {
-            let main = if weapons(self.answers.damage) == wanted {
-                1.0
-            } else {
-                0.0
-            };
-            let second = self
-                .answers
-                .second_damage
-                .map_or(0.0, |kind| if weapons(kind) == wanted { SECOND } else { 0.0 });
-            main + second
+            part(&self.answers.damage, wanted) + SECOND * part(&self.answers.second_damage, wanted)
         };
         let cunning = stats.get("characterDexterity");
         let spirit = stats.get("characterIntelligence");
@@ -983,7 +978,13 @@ impl Weighting {
         }
         // The damage it deals itself, against the damage the build is about.
         if let Some(stats) = stats {
-            let asked = [Some(self.answers.damage), self.answers.second_damage];
+            let asked: Vec<DamageType> = self
+                .answers
+                .damage
+                .iter()
+                .chain(&self.answers.second_damage)
+                .copied()
+                .collect();
             let own = DamageType::ALL.iter().map(|kind| (kind.flat(stats), *kind)).fold(
                 None,
                 |best: Option<(f32, DamageType)>, (flat, kind)| match best {
@@ -992,14 +993,14 @@ impl Weighting {
                 },
             );
             if let Some((_, kind)) = own
-                && !asked.contains(&Some(kind))
+                && !asked.contains(&kind)
                 && self.flat_share(kind) <= 0.0
-                && asked.iter().flatten().all(|kind| kind.flat(stats) <= 0.0)
+                && asked.iter().all(|kind| kind.flat(stats) <= 0.0)
             {
                 odds.push(format!(
                     "it deals {} damage, the build is about {}",
                     kind.name(),
-                    self.answers.damage.name()
+                    self.answers.damage_names()
                 ));
             }
         }

@@ -132,11 +132,11 @@ struct Cli {
     #[arg(long, value_name = "SETUP")]
     second_weapons: Option<String>,
 
-    /// Wizard: main damage type, e.g. physical
+    /// Wizard: the main damage types, e.g. physical or fire,burn; elemental is fire, cold and lightning
     #[arg(long, value_name = "TYPE")]
     main_damage: Option<String>,
 
-    /// Wizard: second damage type
+    /// Wizard: the second damage types, which count half
     #[arg(long, value_name = "TYPE")]
     second_damage: Option<String>,
 

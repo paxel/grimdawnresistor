@@ -36,7 +36,8 @@ fn the_default_form_asks_for_what_the_command_line_does_by_default() {
     form.build.weapons = "dual".to_string();
     form.build.second_weapons = "shield".to_string();
     let options = form.options("Hero").unwrap();
-    assert_eq!(options.damage.types, [DamageType::Fire, DamageType::Burn]);
+    assert_eq!(options.damage.types, [DamageType::Fire]);
+    assert_eq!(options.damage.second, [DamageType::Burn]);
     assert_eq!(options.weapons, Some(WeaponSetup::Dual));
     assert_eq!(options.second_set, Some(Mode::Tank));
     assert_eq!(options.second_weapons, Some(WeaponSetup::Shield));

@@ -300,15 +300,21 @@ impl Profile {
         }
         Ok(DamageGoal {
             types,
+            second: Vec::new(),
             weights: self.weights,
         })
     }
 }
 
+/// What a second damage type counts beside the main one.
+pub const SECOND: f32 = 0.5;
+
 /// What "DPS" means for one run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DamageGoal {
     pub types: Vec<DamageType>,
+    /// The damage types that come along: they count half.
+    pub second: Vec<DamageType>,
     pub weights: Weights,
 }
 
@@ -325,12 +331,14 @@ impl DamageGoal {
         };
         let get = |field: &str| stats.get(&format!("{prefix}{field}"));
         let total_speed = get("characterTotalSpeedModifier");
-        let types: f32 = self
-            .types
-            .iter()
-            .map(|t| w.percent_damage * t.percent(stats) + w.flat_damage * t.flat(stats))
-            .sum();
-        types
+        let sum = |types: &[DamageType]| -> f32 {
+            types
+                .iter()
+                .map(|t| w.percent_damage * t.percent(stats) + w.flat_damage * t.flat(stats))
+                .sum()
+        };
+        sum(&self.types)
+            + SECOND * sum(&self.second)
             + w.attack_speed * (get("characterAttackSpeedModifier") + total_speed)
             + w.cast_speed * (get("characterSpellCastSpeedModifier") + total_speed)
             + w.offensive_ability * get("characterOffensiveAbility")

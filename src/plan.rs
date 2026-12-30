@@ -111,9 +111,12 @@ pub fn attribute_shares(answers: &Answers) -> [f32; 3] {
             spirit += share;
         }
     };
-    damage(answers.damage, 0.3);
-    if let Some(second) = answers.second_damage {
-        damage(second, 0.1);
+    // Several types share what one alone would give.
+    for kind in &answers.damage {
+        damage(*kind, 0.3 / answers.damage.len() as f32);
+    }
+    for kind in &answers.second_damage {
+        damage(*kind, 0.1 / answers.second_damage.len() as f32);
     }
     let all = physique + cunning + spirit;
     [physique / all, cunning / all, spirit / all]

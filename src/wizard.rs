@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::damage::DamageType;
+use crate::damage::{DamageGoal, DamageType, Weights};
 use crate::optimize::WeaponSetup;
 use crate::{Error, Result};
 
@@ -98,25 +98,6 @@ pub const DAMAGE: Choices = &[
     ("poison", "poison"),
     ("vitality-decay", "vitality decay"),
 ];
-pub const SECOND_DAMAGE: Choices = &[
-    ("", "none"),
-    ("physical", "physical"),
-    ("pierce", "pierce"),
-    ("fire", "fire"),
-    ("cold", "cold"),
-    ("lightning", "lightning"),
-    ("acid", "acid"),
-    ("vitality", "vitality"),
-    ("aether", "aether"),
-    ("chaos", "chaos"),
-    ("internal-trauma", "internal trauma"),
-    ("bleeding", "bleeding"),
-    ("burn", "burn"),
-    ("frostburn", "frostburn"),
-    ("electrocute", "electrocute"),
-    ("poison", "poison"),
-    ("vitality-decay", "vitality decay"),
-];
 pub const SURVIVE: Choices = &[
     ("armor", "armor and block"),
     ("life", "life"),
@@ -169,9 +150,11 @@ pub struct Questions {
     /// has none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub second_weapons: String,
-    /// A damage type the gear search knows, without the pets.
+    /// The damage types the build is about, with commas between them:
+    /// those the gear search knows, without the pets; `elemental` is
+    /// fire, cold and lightning.
     pub damage: String,
-    /// The same, or empty for none.
+    /// The damage types that come along, the same; empty for none.
     pub second_damage: String,
     /// `armor`, `life`, `regeneration`, `leech` or `dodge`.
     pub survive: String,
@@ -230,8 +213,10 @@ pub struct Answers {
     pub weapons: WeaponSetup,
     /// The weapons of the second set, when the build has one.
     pub second_weapons: Option<WeaponSetup>,
-    pub damage: DamageType,
-    pub second_damage: Option<DamageType>,
+    /// The damage types the build is about: each counts full.
+    pub damage: Vec<DamageType>,
+    /// The damage types that come along: each counts half.
+    pub second_damage: Vec<DamageType>,
     pub survive: Survive,
     pub second_survive: Option<Survive>,
     /// How many skills the player wants to press.
@@ -281,25 +266,43 @@ fn survive(name: &str) -> Survive {
     }
 }
 
-fn damage(what: &str, name: &str) -> Result<DamageType> {
-    match DamageType::parse(name)?.as_slice() {
-        [one] => Ok(*one),
-        _ => Err(Error::Input(format!(
-            "{what}: {name} is more than one damage type"
-        ))),
+/// The damage types a list names, each once.
+fn damage(what: &str, list: &str) -> Result<Vec<DamageType>> {
+    let mut types = Vec::new();
+    for name in list.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        let named = match name.eq_ignore_ascii_case("elemental") {
+            true => DamageType::parse("elemental")?,
+            false => DamageType::parse(known(what, name, DAMAGE)?)?,
+        };
+        for kind in named {
+            if !types.contains(&kind) {
+                types.push(kind);
+            }
+        }
     }
+    Ok(types)
 }
 
 impl Answers {
-    /// The damage types the gear search is to rate: the pets alone when
-    /// they are the main source, the build's own types otherwise.
-    pub fn gear_damage(&self) -> Vec<&'static str> {
-        if self.source == Source::Pets {
-            return vec![DamageType::Pets.name()];
+    /// The damage the gear search is to rate: the pets alone when they
+    /// are the main source, the build's own types otherwise, the second
+    /// ones for half.
+    pub fn gear_damage(&self) -> DamageGoal {
+        let (types, second) = match self.source {
+            Source::Pets => (vec![DamageType::Pets], Vec::new()),
+            _ => (self.damage.clone(), self.second_damage.clone()),
+        };
+        DamageGoal {
+            types,
+            second,
+            weights: Weights::default(),
         }
-        let mut types = vec![self.damage.name()];
-        types.extend(self.second_damage.map(DamageType::name));
-        types
+    }
+
+    /// The main damage types by name, for a sentence.
+    pub fn damage_names(&self) -> String {
+        let names: Vec<&str> = self.damage.iter().map(|kind| kind.name()).collect();
+        names.join(" and ")
     }
 }
 
@@ -323,15 +326,14 @@ impl Questions {
         let second_source = (!second.is_empty())
             .then(|| source(second))
             .filter(|s| *s != first);
-        let main = damage(
-            "main damage type",
-            known("main damage type", &self.damage, DAMAGE)?,
-        )?;
-        let other = known("second damage type", &self.second_damage, SECOND_DAMAGE)?;
-        let second_damage = match other {
-            "" => None,
-            name => Some(damage("second damage type", name)?).filter(|kind| *kind != main),
-        };
+        let main = damage("main damage type", &self.damage)?;
+        if main.is_empty() {
+            return Err(Error::Input(
+                "main damage type: name at least one damage type".to_string(),
+            ));
+        }
+        let mut second_damage = damage("second damage type", &self.second_damage)?;
+        second_damage.retain(|kind| !main.contains(kind));
         let alive = survive(known("first way of staying alive", &self.survive, SURVIVE)?);
         let also = known(
             "second way of staying alive",

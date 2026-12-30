@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::damage::{DamageType, Profile};
 use crate::item::Slot;
 use crate::optimize::{Mode, parse_slots};
 use crate::pool::Mules;
@@ -319,15 +318,15 @@ pub const WIZARD_FIELDS: [Field; 14] = [
     },
     Field {
         id: FieldId::BuildDamage,
-        label: "Main damage type",
-        hint: "the damage type the build is about",
-        kind: Kind::Choice(wizard::DAMAGE),
+        label: "Main damage types",
+        hint: "the damage types the build is about; each counts full",
+        kind: Kind::Pick(List::BuildDamage),
     },
     Field {
         id: FieldId::BuildSecondDamage,
-        label: "Second damage type",
-        hint: "a damage type that comes along, if any",
-        kind: Kind::Choice(wizard::SECOND_DAMAGE),
+        label: "Second damage types",
+        hint: "damage types that come along, if any; each counts half",
+        kind: Kind::Pick(List::BuildDamage),
     },
     Field {
         id: FieldId::BuildSurvive,
@@ -379,10 +378,6 @@ impl Form {
         // The description of the build says what the damage is and what
         // the hands hold.
         let answers = self.build.answers()?;
-        let profile = Profile {
-            damage_types: answers.gear_damage().into_iter().map(str::to_string).collect(),
-            ..Profile::default()
-        };
         let overcap: f32 = match given(&self.overcap) {
             Some(text) => number("overcap", text)?,
             None => 0.0,
@@ -439,8 +434,8 @@ impl Form {
             character: character.to_string(),
             mode,
             resist,
-            damage: profile.goal()?,
-            toughness: profile.toughness,
+            damage: answers.gear_damage(),
+            toughness: Default::default(),
             weapons: Some(answers.weapons),
             locked: given(&self.lock)
                 .map(parse_slots)
@@ -525,7 +520,8 @@ pub enum Kind {
 /// A list of names a field picks from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
-    DamageTypes,
+    /// The damage types a build can be about: no pets, they are a source.
+    BuildDamage,
     Resistances,
     Slots,
     /// The other characters; only the session knows them.
@@ -544,9 +540,9 @@ impl List {
     /// The names of the list, as far as they are the same for everybody.
     pub fn names(self) -> Vec<String> {
         match self {
-            Self::DamageTypes => ["elemental"]
+            Self::BuildDamage => ["elemental"]
                 .into_iter()
-                .chain(DamageType::ALL.iter().map(|kind| kind.name()))
+                .chain(wizard::DAMAGE.iter().map(|(value, _)| *value))
                 .map(str::to_string)
                 .collect(),
             Self::Resistances => Resistance::ALL.iter().map(|r| r.name().to_string()).collect(),
