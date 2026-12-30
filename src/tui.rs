@@ -951,6 +951,8 @@ impl Tui {
             " Duplicates "
         } else if self.session.quests {
             " Quests "
+        } else if self.session.locked {
+            " Locked places "
         } else if self.session.shrines {
             " Shrines "
         } else if self.session.wizard {

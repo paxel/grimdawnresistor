@@ -225,7 +225,8 @@ the penalty of the difficulty.
 The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
 gdr does as large entries: the gear search, the [build wizard](#the-build-wizard), the
 [shrines](#the-shrines), the [duplicates](#the-duplicates), the
-[item database](#the-item-database) and the [quests](#the-quests). An
+[item database](#the-item-database), the [quests](#the-quests) and the
+[locked places](#the-locked-places). An
 entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
 
 In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
@@ -537,6 +538,25 @@ $ gdr Hero --quests elite --all-quests
 - gdr shows only what the savegame and the quest files of the game tell. They do not tell the
   level of a quest or where on the map it is. The journal text is read for the first step of
   a quest only; a quest at a later step is listed with the number of the step.
+
+### The locked places
+
+`gdr --locked` lists the doors of the game that ask for an item, such as the gates that take a
+Skeleton Key. In the window and the terminal front end it is the seventh entry of the start
+screen.
+
+```console
+$ gdr --locked
+```
+
+- For each door: its name, what the game writes on it while it is locked, each item it takes
+  or needs, where you hold that item (which character and bag, which stash tab), and what the
+  game tells you when you use the door, which often says what to expect behind it.
+- The doors of the base game come first, then those of each expansion; within these by name.
+  The game data does not tell the order of the story for them.
+- The list comes from the scripts of the game: a door is listed when its script asks the
+  player for an item. A door that opens by a quest alone is not listed, and what waits behind
+  a door beyond the words of the game is not told.
 
 ### Where the game is
 

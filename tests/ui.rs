@@ -285,3 +285,16 @@ fn the_window_lists_the_quests_of_the_character() {
     // No sketch of shrines under the quests.
     assert!(harness.state().sketches().is_empty());
 }
+
+#[test]
+fn the_window_lists_the_locked_places() {
+    let mut harness = window("ui-locked");
+    harness.state_mut().start_screen = true;
+    harness.run_steps(3);
+    click(&mut harness, "Locked places", 0);
+    assert!(harness.state().locked);
+    harness.get_by_label("Locked places: the doors that ask for an item");
+    harness.get_by_label("     takes Vault Key - owned: Hero, bag 1");
+    harness.get_by_label("     needs Old Bone - not owned");
+    assert!(harness.state().sketches().is_empty());
+}

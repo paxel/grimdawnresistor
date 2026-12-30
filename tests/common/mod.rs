@@ -1095,6 +1095,79 @@ impl TestGame {
         write_arc_bytes(&self.game_dir().join("resources/Quests.arc"), &files, true);
     }
 
+    /// Adds the doors of a made-up game: a vault of the base game that
+    /// takes a key, in two looks and once more among the leftovers of
+    /// its makers; a cellar of the first expansion that needs a bone and
+    /// has no name; a door that asks for nothing; and a lever.
+    pub fn locked_records(&mut self) {
+        let vault = [
+            ("Class", text("FixedDoor")),
+            ("description", text("tagVaultDoor")),
+            ("lockedTag", text("tagVaultLocked")),
+            ("onInteract", text("gd.quests.areaBVault.doorOnInteract")),
+        ];
+        for name in ["doors/vault", "doors/vault_b", "sandbox/vault"] {
+            self.arz.record(&format!("records/{name}.dbr"), &vault);
+        }
+        self.arz.record(
+            "records/doors/cellar.dbr",
+            &[
+                ("Class", text("DungeonEntrance")),
+                ("description", text("tagCellarHatch")),
+                ("FileDescription", text("Cellar hatch")),
+                ("onAddToWorld", text("gd.quests.areaECellar.hatchOnAddToWorld")),
+            ],
+        );
+        self.arz.record(
+            "records/doors/plain.dbr",
+            &[
+                ("Class", text("FixedDoor")),
+                ("description", text("tagVaultDoor")),
+                ("onInteract", text("gd.quests.areaBVault.plainOnInteract")),
+            ],
+        );
+        self.arz.record(
+            "records/doors/lever.dbr",
+            &[
+                ("Class", text("FixedLever")),
+                ("onInteract", text("gd.quests.areaBVault.doorOnInteract")),
+            ],
+        );
+        self.arz.record(
+            "records/items/vaultkey.dbr",
+            &[("description", text("tagVaultKey"))],
+        );
+        self.arz
+            .record("records/items/bone.dbr", &[("description", text("tagBone"))]);
+        self.texts.push_str(
+            "tagVaultDoor=Vault Door\ntagVaultLocked=~ Sealed (Needs a Vault Key)\ntagVaultKey=Vault Key\ntagBone=Old Bone\ntagVaultOpen=The vault is {^n}open.\n",
+        );
+        let vault = "-- The vault.\n\
+            function gd.quests.areaBVault.plainOnInteract(objectId, userId)\n\
+            \tdoor:Open()\n\
+            end\n\
+            \n\
+            function gd.quests.areaBVault.doorOnInteract(objectId, userId)\n\
+            \tif player:HasItem(\"Records/Items/VaultKey.dbr\", 1, false) then\n\
+            \t\tplayer:TakeItem(\"Records/Items/VaultKey.dbr\", 1, false)\n\
+            \t\tUI.Notify(\"tagVaultOpen\")\n\
+            \t\tUI.Notify(\"tagNoSuchText\")\n\
+            \tend\n\
+            end\n";
+        let cellar = "function gd.quests.areaECellar.hatchOnAddToWorld(objectId)\n\
+            \tif player:HasItem(\"records/items/bone.dbr\", 1, false) then\n\
+            \tend\n\
+            end\n";
+        write_arc(
+            &self.game_dir().join("resources/Scripts.arc"),
+            &[
+                ("game/quests/areabvault.lua", vault),
+                ("game/questsgdx1/areaecellar.lua", cellar),
+            ],
+            true,
+        );
+    }
+
     pub fn write(&self) {
         self.arz.write(&self.game_dir().join("database/database.arz"));
         write_arc(
@@ -1160,8 +1233,10 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
     g.wizard_records();
     g.shrine_records();
     g.quest_records();
+    g.locked_records();
     g.write();
     let mut hero = character("Hero");
+    hero.bags = vec![vec![item("records/items/vaultkey.dbr")]];
     hero.shrines = [vec![1, 4], vec![1], Vec::new()];
     hero.level = 30;
     hero.gear[0] = item(&old);

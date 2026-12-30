@@ -129,6 +129,11 @@ struct Cli {
     #[arg(long, value_name = "DIFFICULTY", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["tui", "wizard", "shrines", "duplicates", "items"])]
     quests: Option<String>,
 
+    /// Print the doors of the game that ask for an item, with where you
+    /// hold that item, in place of the gear search
+    #[arg(long, conflicts_with_all = ["tui", "wizard", "shrines", "duplicates", "items", "quests"])]
+    locked: bool,
+
     /// With --quests: every quest with its state, the bounties too
     #[arg(long, requires = "quests")]
     all_quests: bool,
@@ -298,6 +303,9 @@ fn run(cli: &Cli) -> Result<String> {
     }
     if let Some(query) = &cli.items {
         return grimdawnresistor::itemdb::run(&locate()?, query);
+    }
+    if cli.locked {
+        return grimdawnresistor::locked::run(&locate()?);
     }
     if let Some(difficulty) = &cli.quests {
         let Some(name) = &cli.character else {

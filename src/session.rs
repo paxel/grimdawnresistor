@@ -16,6 +16,7 @@ use crate::form::{
 use crate::guide::{self, Guide, Line, LineKind};
 use crate::item::Slot;
 use crate::itemdb;
+use crate::locked;
 use crate::optimize::Score;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::quests;
@@ -39,7 +40,7 @@ struct Job {
 /// What gdr does, as the start screen offers it: the name, and what it
 /// is in two halves of a sentence. [`Session::open_entry`] opens one by
 /// its number.
-pub const START: [(&str, &str, &str); 6] = [
+pub const START: [(&str, &str, &str); 7] = [
     (
         "Gear search",
         "Propose the best equipment for a character",
@@ -69,6 +70,11 @@ pub const START: [(&str, &str, &str); 6] = [
         "Quests",
         "List the quests of a character that are open,",
         "with what the journal says about the step it is at.",
+    ),
+    (
+        "Locked places",
+        "List the doors of the game that ask for an item,",
+        "such as a Skeleton Key, and where you hold it.",
     ),
 ];
 
@@ -112,6 +118,9 @@ pub struct Session {
     /// True while the list shown in that place is the one of the quests
     /// of the chosen character, so `shrines` is true as well.
     pub quests: bool,
+    /// True while the list shown in that place is the one of the locked
+    /// places, so `shrines` is true as well.
+    pub locked: bool,
     /// True while the item database is shown; `wizard` is false then.
     pub items: bool,
     /// The item database, once read.
@@ -209,6 +218,7 @@ impl Session {
             shrines: false,
             duplicates: false,
             quests: false,
+            locked: false,
             items: false,
             catalog: None,
             found: Vec::new(),
@@ -360,7 +370,7 @@ impl Session {
             entries.push(Entry::SaveDir);
             return entries;
         }
-        if self.duplicates {
+        if self.duplicates || self.locked {
             return vec![Entry::GameDir, Entry::SaveDir];
         }
         if self.quests {
@@ -394,23 +404,57 @@ impl Session {
         self.shrines = false;
         self.duplicates = false;
         self.quests = false;
+        self.locked = false;
         self.items = false;
         self.start_screen = false;
     }
 
     /// Leaves the start screen for one of the lists that take the place
     /// of the wizard's plan; the list is made at once.
-    fn open_list(&mut self, duplicates: bool, quests: bool) {
+    fn open_list(&mut self, duplicates: bool, quests: bool, locked: bool) {
         self.open(true);
         self.shrines = true;
         self.duplicates = duplicates;
         self.quests = quests;
+        self.locked = locked;
         self.plan();
+    }
+
+    /// Leaves the start screen for the doors that ask for an item.
+    pub fn open_locked(&mut self) {
+        self.open_list(false, false, true);
+    }
+
+    /// The doors that ask for an item, as the lines of a plan: an item
+    /// that nobody holds stands out.
+    fn list_locked(&mut self, paths: &GamePaths) {
+        self.shrine_list = None;
+        match locked::run(paths) {
+            Ok(text) => {
+                let lines = text
+                    .lines()
+                    .enumerate()
+                    .map(|(n, line)| Line {
+                        kind: match line {
+                            _ if n == 0 => LineKind::Title,
+                            row if row.ends_with(" - not owned") => LineKind::Turn,
+                            row if row.starts_with("     ") => LineKind::Note,
+                            row if row.starts_with("  ") => LineKind::Step,
+                            row if !row.is_empty() && !row.ends_with('.') => LineKind::Title,
+                            _ => LineKind::Note,
+                        },
+                        text: line.to_string(),
+                    })
+                    .collect();
+                self.shrine_list = Some(Guide { lines });
+            }
+            Err(error) => self.message = Some(error.to_string()),
+        }
     }
 
     /// Leaves the start screen for the quests of the chosen character.
     pub fn open_quests(&mut self) {
-        self.open_list(false, true);
+        self.open_list(false, true, false);
     }
 
     /// The name of the list that is shown in place of a plan, and what
@@ -425,6 +469,11 @@ impl Session {
             ))
         } else if self.quests {
             Some(("Quests", "The quests of the chosen character on one difficulty."))
+        } else if self.locked {
+            Some((
+                "Locked places",
+                "The doors that ask for an item, and where you hold it.",
+            ))
         } else {
             Some((
                 "Shrines",
@@ -440,6 +489,7 @@ impl Session {
             3 => self.open_duplicates(),
             4 => self.open_items(),
             5 => self.open_quests(),
+            6 => self.open_locked(),
             entry => self.open(entry == 1),
         }
     }
@@ -546,13 +596,13 @@ impl Session {
     /// Leaves the start screen for the list of shrines of the chosen
     /// character, which is made at once.
     pub fn open_shrines(&mut self) {
-        self.open_list(false, false);
+        self.open_list(false, false, false);
     }
 
     /// Leaves the start screen for the list of the blue items that are
     /// there more than once, which is made at once.
     pub fn open_duplicates(&mut self) {
-        self.open_list(true, false);
+        self.open_list(true, false, false);
     }
 
     /// The quests of the chosen character, as the lines of a plan: a
@@ -661,7 +711,9 @@ impl Session {
     /// the story with a shrine above the ground.
     pub fn sketches(&self) -> Vec<shrines::Sketch> {
         match &self.shrine_map {
-            Some(listing) if self.shrines && !self.duplicates && !self.quests => shrines::sketches(listing),
+            Some(listing) if self.shrines && !self.duplicates && !self.quests && !self.locked => {
+                shrines::sketches(listing)
+            }
             _ => Vec::new(),
         }
     }
@@ -830,6 +882,10 @@ impl Session {
         }
         if self.quests {
             self.list_quests(&paths);
+            return;
+        }
+        if self.locked {
+            self.list_locked(&paths);
             return;
         }
         if self.shrines {

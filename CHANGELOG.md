@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - "Copy tasks" and "Copy all" above a proposal put what the player has to do, or all of it, on the clipboard, in the window and the terminal front end ([gdr-1099](https://github.com/paxel/grimdawnresistor/issues/101)).
 - `--items QUERY`, and a fifth entry of the start screen, search every epic and legendary item and set of the game by name, kind, level and what it gives, mark what you own, and show an item with all its values; an item remembered there for a character is what "Build around" of that character offers ([gdr-1101](https://github.com/paxel/grimdawnresistor/issues/103)).
 - `--quests`, and a sixth entry of the start screen, list the quests of a character that are under way with what the journal says about the step, and the ones not started yet; `--all-quests` shows every quest with its state ([gdr-1103](https://github.com/paxel/grimdawnresistor/issues/105)).
+- `--locked`, and a seventh entry of the start screen, list the doors of the game that ask for an item, such as a Skeleton Key, with where you hold it and what the game says at the door ([gdr-1104](https://github.com/paxel/grimdawnresistor/issues/106)).
 
 ### Changed
 

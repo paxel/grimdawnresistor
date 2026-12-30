@@ -435,7 +435,7 @@ pub fn card(entry: &Entry) -> Vec<String> {
 }
 
 /// Where the savegames hold each base item: by its record, the places.
-fn places(characters: &[Character], stashes: &[SharedStash]) -> BTreeMap<String, Vec<String>> {
+pub(crate) fn places(characters: &[Character], stashes: &[SharedStash]) -> BTreeMap<String, Vec<String>> {
     let mut held: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut hold = |item: &SavedItem, place: String| {
         if !item.base.is_empty() {

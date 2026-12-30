@@ -21,6 +21,7 @@ pub mod idle;
 pub mod item;
 pub mod itemdb;
 pub mod launcher;
+pub mod locked;
 pub mod optimize;
 pub mod paths;
 pub mod plan;

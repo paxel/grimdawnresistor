@@ -821,3 +821,30 @@ fn the_quests_of_the_character_are_listed() {
     assert!(text.contains("Quests of Hero, elite"), "{text}");
     assert!(text.contains("Under way: 0"), "{text}");
 }
+
+#[test]
+fn the_locked_places_are_listed() {
+    let (folders, env) = machine("tui-locked");
+    let mut tui = Tui::new(Session::start(env, folders));
+    // The seventh entry of the start screen.
+    for _ in 0..6 {
+        press(&mut tui, KeyCode::Right);
+    }
+    let text = screen(&mut tui);
+    assert!(text.contains("> LOCKED PLACES <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.locked);
+    let text = screen(&mut tui);
+    for part in [
+        " Locked places ",
+        "Base game",
+        "Vault Door - on the door: Sealed (Needs a Vault Key)",
+        "takes Vault Key - owned: Hero, bag 1",
+        "needs Old Bone - not owned",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    // Back on the start screen another entry opens as before.
+    press(&mut tui, KeyCode::Esc);
+    assert!(tui.session.start_screen);
+}
