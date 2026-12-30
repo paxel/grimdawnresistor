@@ -256,6 +256,20 @@ fn a_settings_file_that_cannot_be_read_is_left_as_it_is() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
 }
 
+#[test]
+fn an_option_of_an_earlier_version_is_passed_over() {
+    let (_, env) = machine("session-retired");
+    let file = env.characters_file().unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "[characters.Hero]\nprofile = \"fire.toml\"\nlock = \"relic\"\n",
+    )
+    .unwrap();
+    let stored = Settings::load(&file).unwrap();
+    assert_eq!(stored.form("Hero").lock, "relic");
+}
+
 /// Makes the savegames look written `seconds` from now.
 fn touch_saves(save_dir: &std::path::Path, seconds: u64) {
     let file: PathBuf = grimdawnresistor::paths::GamePaths {
@@ -560,33 +574,13 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
         .unwrap();
     assert_eq!(session.choices(keep), ["Swing", "Thick Skin"]);
 
-    // A new character: the masteries are proposed, the plan starts at level 2.
-    session.new_character = true;
-    session.plan();
-    assert_eq!(session.message, None);
-    let text = session.guide.as_ref().expect("a plan").text();
-    assert!(text.starts_with("Build plan for a new character\n"), "{text}");
-    assert!(
-        text.contains("Masteries: Rogue (proposed) + Soldier (proposed)"),
-        "{text}"
-    );
-    assert!(
-        text.contains("\nLevel 2: Rogue +1 (1), Thick Skin +2 (2); physique +1\n"),
-        "{text}"
-    );
-    assert!(text.contains("; bind Twin Fangs to Swing"), "{text}");
-    // A plan for a new character is not the chosen character's plan.
-    assert!(!session.form.build.planned);
-
     // A changed answer wants a new plan.
-    session.form.build.damage = "fire".to_string();
-    assert!(session.plan_changed());
     session.plan();
     assert!(!session.plan_changed());
+    session.form.build.damage = "fire".to_string();
+    assert!(session.plan_changed());
 
     // The chosen character: its level, and the answers set the gear search.
-    session.new_character = false;
-    assert!(session.plan_changed());
     session.plan();
     assert_eq!(session.message, None);
     let text = session.guide.as_ref().expect("a plan").text();
@@ -596,18 +590,6 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     assert!(session.form.build.planned);
     assert_eq!(session.form.damage, "fire");
     assert_eq!(session.form.weapons, "two-hand");
-
-    // A skill to keep is in the plan from the first point it can have.
-    session.new_character = true;
-    session.form.build.keep = "Swing".to_string();
-    session.plan();
-    assert_eq!(session.message, None);
-    let text = session.guide.as_ref().expect("a plan").text();
-    assert!(
-        text.contains("\nLevel 2: Soldier +1 (1), Swing +2 (2);"),
-        "{text}"
-    );
-    session.new_character = false;
 
     // An answer that is none is said, and the plan stays.
     session.form.build.source = "luck".to_string();

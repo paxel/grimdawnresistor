@@ -149,7 +149,7 @@ pub const PROPOSE: &str = "propose";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Questions {
-    /// For a new character: the two masteries, e.g. `soldier,occultist`,
+    /// For a character without both masteries: the two masteries, e.g. `soldier,occultist`,
     /// one of them, or `propose`. A character that has masteries keeps them.
     pub masteries: String,
     /// `melee`, `ranged`, `spells` or `pets`.

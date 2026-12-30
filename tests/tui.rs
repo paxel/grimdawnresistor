@@ -571,7 +571,6 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         " Build wizard ",
         " Build plan ",
         "Character",
-        "New character",
         "Masteries",
         "Main damage source",
         "Second damage source",
@@ -594,15 +593,11 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     }
     assert!(!text.contains("Resistance goal"), "{text}");
 
-    // A choice steps, the switch for a new character switches.
+    // A choice steps.
     go_to(&mut tui, "Main damage source");
     press(&mut tui, KeyCode::Right);
     assert_eq!(tui.session.form.build.source, "ranged");
     press(&mut tui, KeyCode::Left);
-    go_to(&mut tui, "New character");
-    assert!(chosen_line(&mut tui).contains("no"));
-    press(&mut tui, KeyCode::Enter);
-    assert!(chosen_line(&mut tui).contains("yes"));
 
     // The skills to keep are ticked in a menu of the skills by name.
     tick(&mut tui, "Skills to keep", "Swing");
@@ -612,12 +607,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     press(&mut tui, KeyCode::Char('s'));
     assert_eq!(tui.session.message, None);
     let text = screen(&mut tui);
-    assert!(text.contains("Build plan for a new character"), "{text}");
-    // The mastery of the skill to keep comes first.
-    assert!(
-        text.contains("Masteries: Soldier (proposed) + Rogue (proposed)"),
-        "{text}"
-    );
+    assert!(text.contains("Build plan for Hero, level 30"), "{text}");
     assert!(
         text.contains("The plan is shown, nothing is written into a savegame."),
         "{text}"
@@ -627,7 +617,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     press(&mut tui, KeyCode::Tab);
     press(&mut tui, KeyCode::PageDown);
     let text = screen(&mut tui);
-    assert!(!text.contains("Build plan for a new character"), "{text}");
+    assert!(!text.contains("Build plan for Hero, level 30"), "{text}");
     assert!(text.contains("Level "), "{text}");
 
     // A changed answer is said; `w` goes back to the gear search.
@@ -651,7 +641,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     screen(&mut tui);
     click(&mut tui, "BUILD WIZARD", 2);
     let text = screen(&mut tui);
-    assert!(text.contains("Build plan for a new character"), "{text}");
+    assert!(text.contains("Build plan for Hero, level 30"), "{text}");
 }
 
 #[test]

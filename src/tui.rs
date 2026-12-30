@@ -481,11 +481,6 @@ impl Tui {
                             self.session.restore(index);
                         }
                     }
-                    Entry::NewCharacter => {
-                        if code != KeyCode::Delete {
-                            self.session.new_character = !self.session.new_character;
-                        }
-                    }
                     Entry::GameDir | Entry::SaveDir => self.editing = matches!(code, KeyCode::Enter),
                 }
             }
@@ -766,10 +761,6 @@ impl Tui {
                 Entry::RuledOut(index) => (
                     "Ruled out".to_string(),
                     session.form.ruled_out[index].name.clone(),
-                ),
-                Entry::NewCharacter => (
-                    "New character".to_string(),
-                    if session.new_character { "yes" } else { "no" }.to_string(),
                 ),
                 Entry::GameDir => ("Game folder".to_string(), session.game_dir.clone()),
                 Entry::SaveDir => ("Save folder".to_string(), session.save_dir.clone()),

@@ -294,12 +294,6 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
                         ui.label(name);
                     });
                 }
-                Entry::NewCharacter => {
-                    let label = ui
-                        .label("New character")
-                        .on_hover_text("plan for a new character, not for the chosen one");
-                    ui.checkbox(&mut session.new_character, "").labelled_by(label.id);
-                }
                 Entry::GameDir => {
                     let label = ui
                         .label("Game folder")

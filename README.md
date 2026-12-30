@@ -282,18 +282,18 @@ build and plans the skill points and the devotion points from the answers. The p
 nothing is written into a savegame.
 
 ```sh
-gdr --wizard                                   # a new character, default answers
-gdr --wizard --source spells --main-damage fire --survive life --build-weapons offhand
+gdr "My Character" --wizard                    # default answers
 gdr "My Character" --wizard --main-damage pierce --build-weapons dual
 ```
 
 In the window and the terminal front end the wizard is the second entry of the start screen.
 Its questions take the place of the options of the gear search; "Plan" (`s`) makes the
-plan for the chosen character, or for a new one with "New character" on.
+plan for the chosen character. The wizard plans for a character that exists: create it in
+the game first.
 
 | Question              | Option             | Answers                                            |
 |-----------------------|--------------------|----------------------------------------------------|
-| Masteries             | `--masteries`      | one or two names, or `propose`; new character only |
+| Masteries             | `--masteries`      | one or two names, or `propose`; no mastery yet     |
 | Main damage source    | `--source`         | `melee`, `ranged`, `spells`, `pets`                |
 | Second damage source  | `--second-source`  | the same, or none                                  |
 | Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
@@ -336,11 +336,12 @@ that fires when the health is low counts most.
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the
 build is about when the wizard would spend their points elsewhere. In the front ends the names
-are ticked in a menu. For a new character the mastery of these skills is taken first.
+are ticked in a menu. For a character without a mastery the mastery of these skills is taken
+first.
 
 The plan has these parts:
 
-- **Masteries**: a character keeps the ones it has. For a new character the wizard proposes
+- **Masteries**: a character keeps the ones it has. For one it has not taken yet the wizard proposes
   the pair that serves the answers best, or the second one to a mastery that is named.
 - **Skills at level 100**: where the points end. The list shows the points spent; the levels
   the gear adds are counted in the rating, not shown.

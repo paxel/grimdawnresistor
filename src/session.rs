@@ -135,8 +135,6 @@ pub struct Session {
     levels: Vec<(String, u32)>,
     /// The name of the item or set whose card is open.
     pub card: Option<String>,
-    /// True when the wizard plans for a new character, not the chosen one.
-    pub new_character: bool,
     /// The plan the wizard made last.
     pub guide: Option<Guide>,
     /// The list of shrines of the chosen character.
@@ -188,8 +186,6 @@ pub enum Entry {
     Field(&'static Field),
     /// The ruled-out item with that number.
     RuledOut(usize),
-    /// Whether the wizard plans for a new character.
-    NewCharacter,
     /// The game installation.
     GameDir,
     /// The savegame folder.
@@ -226,7 +222,6 @@ impl Session {
             filter_failed: false,
             levels: Vec::new(),
             card: None,
-            new_character: false,
             guide: None,
             shrine_list: None,
             shrine_map: None,
@@ -384,7 +379,7 @@ impl Session {
             return vec![Entry::Character, Entry::GameDir, Entry::SaveDir];
         }
         if self.wizard {
-            let mut entries = vec![Entry::Character, Entry::NewCharacter];
+            let mut entries = vec![Entry::Character];
             entries.extend(WIZARD_FIELDS.iter().map(Entry::Field));
             entries.push(Entry::GameDir);
             entries.push(Entry::SaveDir);
@@ -729,7 +724,7 @@ impl Session {
     /// nothing is shown. The front end that copies it calls
     /// [`Self::note_copied`].
     pub fn copy_text(&self, all: bool) -> Option<String> {
-        let name = self.character().unwrap_or("New character");
+        let name = self.character().unwrap_or_default();
         if self.items {
             return None;
         }
@@ -854,18 +849,14 @@ impl Session {
         }
     }
 
-    /// For whom the wizard plans: the chosen character, or nobody for a
-    /// new one.
+    /// For whom the wizard plans: the chosen character.
     fn planned_for(&self) -> Option<String> {
-        match self.new_character {
-            true => None,
-            false => self.character().map(str::to_string),
-        }
+        self.character().map(str::to_string)
     }
 
     /// Makes the plan of the build from the answers of the form: for the
-    /// chosen character, or for a new one. For a character the answers
-    /// then set the gear search too, and are kept.
+    /// chosen character. The answers then set the gear search too, and
+    /// are kept.
     pub fn plan(&mut self) {
         self.message = None;
         self.copied = None;
@@ -889,18 +880,19 @@ impl Session {
             self.list_shrines(&paths);
             return;
         }
-        let name = self.planned_for();
-        match guide::run(&paths, &self.form.build, name.as_deref()) {
+        let Some(name) = self.planned_for() else {
+            self.message = Some("no character to plan for; create one in the game first".to_string());
+            return;
+        };
+        match guide::run(&paths, &self.form.build, &name) {
             Ok(guide) => {
                 self.guide = Some(guide);
-                if name.is_some() {
-                    self.form.build.planned = true;
-                    if let Err(error) = self.form.take_build() {
-                        self.message = Some(error.to_string());
-                    }
-                    self.remember();
+                self.form.build.planned = true;
+                if let Err(error) = self.form.take_build() {
+                    self.message = Some(error.to_string());
                 }
-                self.planned = Some((self.form.build.clone(), name));
+                self.remember();
+                self.planned = Some((self.form.build.clone(), Some(name)));
             }
             Err(error) => self.message = Some(error.to_string()),
         }

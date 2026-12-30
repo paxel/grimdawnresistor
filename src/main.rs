@@ -95,8 +95,8 @@ struct Cli {
     respec: bool,
 
     /// Print the build plan for skills and devotions in place of the gear
-    /// search: for the character, or without one for a new character
-    #[arg(long, conflicts_with = "tui")]
+    /// search, for the character
+    #[arg(long, conflicts_with = "tui", requires = "character")]
     wizard: bool,
 
     /// Print the shrines the character has restored and the open ones, in
@@ -129,7 +129,7 @@ struct Cli {
     #[arg(long, requires = "quests")]
     all_quests: bool,
 
-    /// Wizard: one or two masteries of a new character, e.g. soldier,occultist; default: proposed
+    /// Wizard: the masteries a character without both of them is to take, e.g. soldier,occultist; default: proposed
     #[arg(long, value_name = "NAMES")]
     masteries: Option<String>,
 
@@ -275,7 +275,8 @@ fn run(cli: &Cli) -> Result<String> {
         GamePaths::locate(&settings, &env)
     };
     if cli.wizard {
-        let plan = guide::run(&locate()?, &form.build, cli.character.as_deref())?;
+        let name = cli.character.as_deref().unwrap_or_default();
+        let plan = guide::run(&locate()?, &form.build, name)?;
         return Ok(match std::io::stdout().is_terminal() {
             true => plan.painted(),
             false => plan.text(),

@@ -630,12 +630,13 @@ fn star_reasons(sky: &Sky, own: &Taken, before: &Taken, wanted: &Taken, step: &D
 
 /// Reads the game and makes the plan from the answers: for the character
 /// of that name, or for a new one. Nothing is written into a save.
-pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) -> Result<Guide> {
+pub fn run(paths: &GamePaths, questions: &Questions, character: &str) -> Result<Guide> {
     let mut answers = questions.answers()?;
     let game = GameData::open(paths)?;
     let tables = Tables::read(&game)?;
-    let (title, standing) = match character {
-        Some(name) => {
+    let (title, standing) = {
+        let name = character;
+        {
             let mut characters = Vec::new();
             for file in paths.character_files() {
                 characters.push(Character::open(&file)?);
@@ -653,11 +654,6 @@ pub fn run(paths: &GamePaths, questions: &Questions, character: Option<&str>) ->
                 format!("Build plan for {}, level {}", hero.name, hero.level),
                 standing,
             )
-        }
-        None => {
-            let mut standing = Standing::default();
-            standing.wear(&game, None, &mut answers)?;
-            ("Build plan for a new character".to_string(), standing)
         }
     };
     let mut plan = guide(&tables, &answers, &standing)?;

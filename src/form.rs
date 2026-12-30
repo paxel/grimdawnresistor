@@ -28,10 +28,8 @@ pub struct RuledOut {
 /// Percent of the second goal that may be given up for resistance.
 pub const DEFAULT_SACRIFICE: f32 = 5.0;
 
-// A file of an earlier version may hold options that are gone: they are
-// passed over, not refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Form {
     /// `damage`, `skills` or `tank`.
     pub mode: String,
@@ -304,7 +302,7 @@ pub const WIZARD_FIELDS: [Field; 13] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
-        hint: "new character only: one or two masteries, e.g. soldier,occultist, or propose",
+        hint: "for a character without both masteries: one or two, e.g. soldier,occultist, or propose",
         kind: Kind::Text,
     },
     Field {
