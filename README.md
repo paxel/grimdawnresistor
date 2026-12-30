@@ -361,7 +361,9 @@ The plan has these parts:
   B`. A helper skill or a constellation taken for its affinity comes out when its points do
   more elsewhere.
 - **Celestial powers**: the line that brings a power names the skill to bind it to, and a later
-  line says when it moves to a better skill.
+  line says when it moves to a better skill. A power that fires on hits goes to the attack
+  that is held down, or to the form that gives it. A power the savegame has bound stays on its
+  skill, without a line, unless another skill carries it clearly better.
 - **Reasons**: under a step, a line for every skill or constellation that loses points and for
   every one that gets its first point. Words first, then the numbers the plan went by:
 

@@ -229,18 +229,16 @@ fn guide_of(questions: &Questions) -> Guide {
 }
 
 #[test]
-fn every_power_is_bound_to_a_skill_and_moves_when_a_better_one_arrives() {
+fn every_power_is_bound_to_a_skill_and_stays_on_the_attack_that_is_held_down() {
     let guide = guide_of(&Questions::default());
     // The power comes early, when the swing is the only attack.
     let first = lines(&guide, "bind Twin Fangs to Swing");
     assert_eq!(first.len(), 1);
     assert!(first[0].starts_with("Point "), "{}", first[0]);
     assert!(first[0].contains("Bat 2 (Twin Fangs)"), "{}", first[0]);
-    // The whirl hits many: the power moves to it with its first point.
-    let moved = lines(&guide, "bind Twin Fangs to Whirl");
-    assert_eq!(moved.len(), 1);
-    assert!(moved[0].starts_with("Level "), "{}", moved[0]);
-    assert!(moved[0].contains("Whirl +"), "{}", moved[0]);
+    // The swing is held down and hits all the time: the power stays on
+    // it when the whirl, which waits between two uses, gets its points.
+    assert!(lines(&guide, "bind Twin Fangs to Whirl").is_empty());
     // What fires when the character is hit goes to the aura, which has
     // its point before the star comes.
     let hit = lines(&guide, "bind Thorns to ");
@@ -268,18 +266,22 @@ fn a_character_gets_the_steps_from_where_it_stands() {
             Skill {
                 record: "Records/Skills/Rogue/_ClassTraining.dbr".to_string(),
                 level: 10,
+                power: String::new(),
             },
             Skill {
                 record: "records/skills/soldier/_classtraining.dbr".to_string(),
                 level: 20,
+                power: String::new(),
             },
             Skill {
                 record: "records/skills/swing.dbr".to_string(),
                 level: 6,
+                power: String::new(),
             },
             Skill {
                 record: "records/skills/devotion/bat_0.dbr".to_string(),
                 level: 1,
+                power: String::new(),
             },
         ]),
         ..Character::default()
@@ -558,4 +560,48 @@ fn a_named_item_counts_from_the_level_it_can_be_worn() {
     let turn = lines(&scarce, "Level 30: respec now: take out Sparks ");
     assert_eq!(turn.len(), 1);
     assert!(turn[0].contains("put in Swing +"), "{}", turn[0]);
+}
+
+#[test]
+fn a_power_the_savegame_has_bound_is_not_bound_again() {
+    let questions = Questions::default();
+    let mut standing = Standing {
+        level: 100,
+        skills: vec![
+            ("records/skills/soldier/_classtraining.dbr".to_string(), 50),
+            ("records/skills/swing.dbr".to_string(), 10),
+            ("records/skills/whirl.dbr".to_string(), 12),
+            ("records/skills/devotion/bat_0.dbr".to_string(), 1),
+            ("records/skills/devotion/bat_1.dbr".to_string(), 1),
+        ],
+        ..Standing::default()
+    };
+    // Nothing bound yet: the plan says where the power goes.
+    let unbound = guide(&tables(), &questions.answers().unwrap(), &standing).unwrap();
+    assert_eq!(
+        lines(&unbound, "bind Twin Fangs to Swing").len(),
+        1,
+        "{}",
+        unbound.text()
+    );
+    // Bound to the swing in the savegame: nothing to say.
+    standing.bound = vec![(
+        "records/skills/swing.dbr".to_string(),
+        "records/skills/devotion/bat_1.dbr".to_string(),
+    )];
+    let bound = guide(&tables(), &questions.answers().unwrap(), &standing).unwrap();
+    assert!(lines(&bound, "bind Twin Fangs").is_empty(), "{}", bound.text());
+    // Bound to the whirl, which hits many and nearly as often: it stays.
+    standing.bound[0].0 = "records/skills/whirl.dbr".to_string();
+    let stays = guide(&tables(), &questions.answers().unwrap(), &standing).unwrap();
+    assert!(lines(&stays, "bind Twin Fangs").is_empty(), "{}", stays.text());
+    // Bound to the aura, which carries it clearly worse: it moves.
+    standing.bound[0].0 = "records/skills/guard.dbr".to_string();
+    let moved = guide(&tables(), &questions.answers().unwrap(), &standing).unwrap();
+    assert_eq!(
+        lines(&moved, "bind Twin Fangs to Swing").len(),
+        1,
+        "{}",
+        moved.text()
+    );
 }

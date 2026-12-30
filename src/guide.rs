@@ -9,7 +9,7 @@ use crate::devotion::{Constellation, Trigger};
 use crate::game::GameData;
 use crate::paths::GamePaths;
 use crate::plan::{Allocation, Build, LevelStep, MAX_LEVEL, Place, Spend, choose, points_by};
-use crate::rate::Weighting;
+use crate::rate::{Job, Weighting};
 use crate::tree::{Mastery, SkillKind};
 use crate::wizard::{Answers, Questions};
 use crate::{Error, Result};
@@ -117,6 +117,9 @@ pub struct Standing {
     pub devotion_points: u32,
     /// Masteries, skills and stars with points: database record and points.
     pub skills: Vec<(String, u32)>,
+    /// The celestial powers that are bound: the record of the skill and
+    /// the record of the power.
+    pub bound: Vec<(String, String)>,
     /// The gear the plan counts: what the character wears.
     pub gear: crate::gear::Gear,
     /// The gear from a later level on, when an item the player named
@@ -131,6 +134,7 @@ impl Default for Standing {
             skill_points: 0,
             devotion_points: 0,
             skills: Vec::new(),
+            bound: Vec::new(),
             gear: crate::gear::Gear::default(),
             later: Vec::new(),
         }
@@ -178,6 +182,16 @@ impl Standing {
                 .iter()
                 .map(|skill| (crate::arz::normalize(&skill.record), skill.level))
                 .collect(),
+            bound: skills
+                .iter()
+                .filter(|skill| !skill.power.is_empty())
+                .map(|skill| {
+                    (
+                        crate::arz::normalize(&skill.record),
+                        crate::arz::normalize(&skill.power),
+                    )
+                })
+                .collect(),
             gear: crate::gear::Gear::default(),
             later: Vec::new(),
         })
@@ -199,28 +213,47 @@ fn level_of(point: u32, have: u32, level: u32, most: u32) -> u32 {
     (level + ((point - have) * levels).div_ceil(most - have)).min(MAX_LEVEL)
 }
 
+/// How much better another skill must carry a power before the power
+/// is moved off the skill it is bound to.
+const REBIND_EDGE: f32 = 1.25;
+
 /// How well a skill carries a power with this trigger; 0 when it cannot.
-fn carries(trigger: Trigger, kind: SkillKind, radius: f32, cooldown: f32) -> f32 {
+/// `job` is what the skill is pressed for; a form counts as the attacks
+/// it gives.
+fn carries(trigger: Trigger, kind: SkillKind, job: Option<Job>, radius: f32, cooldown: f32) -> f32 {
     let hits = matches!(
         trigger,
         Trigger::Attack | Trigger::Crit | Trigger::Kill | Trigger::Other
     );
-    match (kind, hits) {
-        // What hits often and many fires most.
-        (SkillKind::Attack, true) => (1.0 + radius.min(8.0) / 4.0) / (1.0 + cooldown),
-        (SkillKind::Pet, true) => 0.4,
-        (SkillKind::Aura | SkillKind::Buff, true) => 0.05,
+    // What reaches around its target hits more than one.
+    let reach = 1.0 + radius.min(8.0) / 8.0;
+    match (kind, job, hits) {
+        // The attack that is held down hits all the time.
+        (_, Some(Job::Main), true) => 2.0,
+        (_, Some(Job::Second), true) => reach / (1.0 + cooldown),
+        // What is cast now and then for its effect hits now and then.
+        (SkillKind::Attack, _, true) => 0.5 * reach / (1.0 + cooldown),
+        (SkillKind::Pet, _, true) => 0.4,
+        (SkillKind::Aura | SkillKind::Buff, _, true) => 0.05,
         // What is always on fires whenever the character is hit.
-        (SkillKind::Aura, false) => 1.0,
-        (SkillKind::Buff, false) => 0.5 / (1.0 + cooldown / 10.0),
-        (SkillKind::Attack, false) => 0.2,
+        (SkillKind::Aura, _, false) => 1.0,
+        (SkillKind::Buff, _, false) => 0.5 / (1.0 + cooldown / 10.0),
+        (SkillKind::Attack, _, false) => 0.2,
         _ => 0.0,
     }
 }
 
 /// The skill each held power is bound to: the power worth most chooses
-/// first, and a skill carries one power only.
-fn bindings(build: &Build, now: &Allocation, sky: &Sky, taken: &Taken) -> Vec<(StarRef, Option<Place>)> {
+/// first, and a skill carries one power only. A power stays on the skill
+/// it is bound to in `before` unless another carries it clearly better.
+fn bindings(
+    build: &Build,
+    weights: &Weighting,
+    now: &Allocation,
+    sky: &Sky,
+    taken: &Taken,
+    before: &[(StarRef, Option<Place>)],
+) -> Vec<(StarRef, Option<Place>)> {
     let mut powers: Vec<(StarRef, Trigger)> = Vec::new();
     for (c, stars) in taken.iter().enumerate() {
         for (s, held) in stars.iter().enumerate() {
@@ -236,21 +269,66 @@ fn bindings(build: &Build, now: &Allocation, sky: &Sky, taken: &Taken) -> Vec<(S
         }
     }
     powers.sort_by(|a, b| sky.star_worth(b.0).total_cmp(&sky.star_worth(a.0)));
-    let mut used: Vec<Place> = Vec::new();
-    let mut bound = Vec::new();
-    for (star, trigger) in powers {
-        let mut best: Option<(f32, Place)> = None;
+    // How well each skill with a point carries a power with this trigger.
+    let fits = |trigger: Trigger| -> Vec<(f32, Place)> {
+        let mut fits = Vec::new();
         for place in build.places() {
             let Some(skill) = place.skill else {
                 continue;
             };
-            let points = now.skills[place.mastery][skill];
             let node = &build.masteries[place.mastery].skills[skill];
-            let fit = carries(trigger, node.kind, node.radius, node.cooldown);
-            if points == 0 || fit <= 0.0 || used.contains(&place) {
-                continue;
+            // A form is pressed for the attacks it gives, and is on all
+            // the time for what fires when the character is hit.
+            let fit = node
+                .gives
+                .iter()
+                .map(|given| {
+                    carries(
+                        trigger,
+                        SkillKind::Attack,
+                        weights.job(given),
+                        given.radius,
+                        given.cooldown,
+                    )
+                })
+                .fold(
+                    carries(trigger, node.kind, weights.job(node), node.radius, node.cooldown),
+                    f32::max,
+                );
+            if now.skills[place.mastery][skill] > 0 && fit > 0.0 {
+                fits.push((fit, place));
             }
-            if best.is_none_or(|(most, _)| fit > most) {
+        }
+        fits
+    };
+    // First what stays: a power whose skill no other beats clearly.
+    let mut used: Vec<Place> = Vec::new();
+    let mut stays: Vec<(StarRef, Place)> = Vec::new();
+    for (star, trigger) in &powers {
+        let held = before
+            .iter()
+            .find(|(old, _)| old == star)
+            .and_then(|(_, place)| *place);
+        let fits = fits(*trigger);
+        let most = fits.iter().map(|(fit, _)| *fit).fold(0.0, f32::max);
+        if let Some(place) = held
+            && let Some((fit, _)) = fits.iter().find(|(_, at)| *at == place)
+            && most <= REBIND_EDGE * fit
+            && !used.contains(&place)
+        {
+            used.push(place);
+            stays.push((*star, place));
+        }
+    }
+    let mut bound = Vec::new();
+    for (star, trigger) in powers {
+        if let Some((_, place)) = stays.iter().find(|(old, _)| *old == star) {
+            bound.push((star, Some(*place)));
+            continue;
+        }
+        let mut best: Option<(f32, Place)> = None;
+        for (fit, place) in fits(trigger) {
+            if !used.contains(&place) && best.is_none_or(|(most, _)| fit > most) {
                 best = Some((fit, place));
             }
         }
@@ -880,7 +958,31 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     // Both plans along the levels, for the skill each power is bound to.
     let mut now = start.clone();
     let own = taken.clone();
+    // What the savegame has bound stays where it is until a skill that
+    // carries it clearly better has a point.
     let mut bound: Vec<(StarRef, Option<Place>)> = Vec::new();
+    for (c, constellation) in tables.constellations.iter().enumerate() {
+        for (s, star) in constellation.stars.iter().enumerate() {
+            let record = crate::arz::normalize(&star.record);
+            let Some((skill, _)) = standing.bound.iter().find(|(_, power)| *power == record) else {
+                continue;
+            };
+            let place = build.places().into_iter().find(|place| {
+                place
+                    .skill
+                    .is_some_and(|at| build.masteries[place.mastery].skills[at].record == *skill)
+            });
+            if taken[c][s] && place.is_some() {
+                bound.push((
+                    StarRef {
+                        constellation: c,
+                        star: s,
+                    },
+                    place,
+                ));
+            }
+        }
+    }
     let mut level_lines: Vec<Line> = Vec::new();
     let mut point_lines: Vec<Line> = Vec::new();
     let mut next_point = 0;
@@ -927,7 +1029,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             for star in &point.put_in {
                 taken[star.constellation][star.star] = true;
             }
-            let after = bindings(build, &now, &sky, &taken);
+            let after = bindings(build, &weights, &now, &sky, &taken, &bound);
             let binds: Vec<String> = point
                 .put_in
                 .iter()
@@ -948,7 +1050,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
             next_point += 1;
         }
         // The powers whose skill changes with this level.
-        let after = bindings(build, &now, &sky, &taken);
+        let after = bindings(build, &weights, &now, &sky, &taken, &bound);
         let moved: Vec<String> = after
             .iter()
             .filter(|(power, _)| !fresh.contains(power))

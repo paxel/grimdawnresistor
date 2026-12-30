@@ -70,6 +70,8 @@ pub struct Skill {
     /// The database record of the skill.
     pub record: String,
     pub level: u32,
+    /// The record of the celestial power bound to the skill; empty for none.
+    pub power: String,
 }
 
 impl Character {
@@ -204,10 +206,10 @@ fn read_skills(reader: &mut SaveReader, extended: bool, end: usize) -> Result<Ve
         let _sublevel = reader.u32()?;
         let _active = reader.bool()?;
         let _transition = reader.bool()?;
-        let _autocast = reader.string()?;
+        let power = reader.string()?;
         let _controller = reader.string()?;
         if enabled && level > 0 {
-            skills.push(Skill { record, level });
+            skills.push(Skill { record, level, power });
         }
     }
     // Three counters follow the list; anything before the end of the block is fine.
