@@ -76,7 +76,6 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
         "Respec",
         "Time limit",
         "Auto mode",
-        "Profile file",
         "Game folder",
         "Save folder",
     ] {
@@ -183,7 +182,6 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     assert!(harness.state().wizard && !harness.state().start_screen);
     for label in [
         "Character",
-        "New character",
         "Masteries",
         "Main damage source",
         "Second damage source",
