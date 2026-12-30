@@ -243,6 +243,22 @@ fn carries(trigger: Trigger, kind: SkillKind, job: Option<Job>, radius: f32, coo
     }
 }
 
+/// What a celestial power is bound to: a skill of the build, or one of
+/// the attacks a form gives, by its number among them. The game binds a
+/// power to the form and one to each of its attacks.
+type Slot = (Place, Option<usize>);
+
+/// The name of the skill or the given attack a power is bound to.
+fn slot_name<'a>(build: &'a Build, (place, given): Slot) -> &'a str {
+    match (place.skill, given) {
+        (Some(skill), Some(given)) => build.masteries[place.mastery].skills[skill]
+            .gives
+            .get(given)
+            .map_or_else(|| build.name(place), |given| given.name.as_str()),
+        _ => build.name(place),
+    }
+}
+
 /// The skill each held power is bound to: the power worth most chooses
 /// first, and a skill carries one power only. A power stays on the skill
 /// it is bound to in `before` unless another carries it clearly better.
@@ -252,8 +268,8 @@ fn bindings(
     now: &Allocation,
     sky: &Sky,
     taken: &Taken,
-    before: &[(StarRef, Option<Place>)],
-) -> Vec<(StarRef, Option<Place>)> {
+    before: &[(StarRef, Option<Slot>)],
+) -> Vec<(StarRef, Option<Slot>)> {
     let mut powers: Vec<(StarRef, Trigger)> = Vec::new();
     for (c, stars) in taken.iter().enumerate() {
         for (s, held) in stars.iter().enumerate() {
@@ -270,40 +286,45 @@ fn bindings(
     }
     powers.sort_by(|a, b| sky.star_worth(b.0).total_cmp(&sky.star_worth(a.0)));
     // How well each skill with a point carries a power with this trigger.
-    let fits = |trigger: Trigger| -> Vec<(f32, Place)> {
+    let fits = |trigger: Trigger| -> Vec<(f32, Slot)> {
         let mut fits = Vec::new();
         for place in build.places() {
             let Some(skill) = place.skill else {
                 continue;
             };
-            let node = &build.masteries[place.mastery].skills[skill];
-            // A form is pressed for the attacks it gives, and is on all
-            // the time for what fires when the character is hit.
-            let fit = node
-                .gives
-                .iter()
-                .map(|given| {
-                    carries(
-                        trigger,
-                        SkillKind::Attack,
-                        weights.job(given),
-                        given.radius,
-                        given.cooldown,
-                    )
-                })
-                .fold(
-                    carries(trigger, node.kind, weights.job(node), node.radius, node.cooldown),
-                    f32::max,
-                );
-            if now.skills[place.mastery][skill] > 0 && fit > 0.0 {
-                fits.push((fit, place));
+            if now.skills[place.mastery][skill] == 0 {
+                continue;
             }
+            let node = &build.masteries[place.mastery].skills[skill];
+            // A form is on all the time for what fires when the character
+            // is hit; each attack it gives is pressed and carries a power
+            // of its own.
+            let kind = match node.gives.is_empty() {
+                true => node.kind,
+                false => SkillKind::Aura,
+            };
+            let own = carries(trigger, kind, weights.job(node), node.radius, node.cooldown);
+            let given = node.gives.iter().enumerate().map(|(n, given)| {
+                let fit = carries(
+                    trigger,
+                    SkillKind::Attack,
+                    weights.job(given),
+                    given.radius,
+                    given.cooldown,
+                );
+                (fit, (place, Some(n)))
+            });
+            fits.extend(
+                std::iter::once((own, (place, None)))
+                    .chain(given)
+                    .filter(|(fit, _)| *fit > 0.0),
+            );
         }
         fits
     };
     // First what stays: a power whose skill no other beats clearly.
-    let mut used: Vec<Place> = Vec::new();
-    let mut stays: Vec<(StarRef, Place)> = Vec::new();
+    let mut used: Vec<Slot> = Vec::new();
+    let mut stays: Vec<(StarRef, Slot)> = Vec::new();
     for (star, trigger) in &powers {
         let held = before
             .iter()
@@ -326,7 +347,7 @@ fn bindings(
             bound.push((star, Some(*place)));
             continue;
         }
-        let mut best: Option<(f32, Place)> = None;
+        let mut best: Option<(f32, Slot)> = None;
         for (fit, place) in fits(trigger) {
             if !used.contains(&place) && best.is_none_or(|(most, _)| fit > most) {
                 best = Some((fit, place));
@@ -956,17 +977,18 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     let own = taken.clone();
     // What the savegame has bound stays where it is until a skill that
     // carries it clearly better has a point.
-    let mut bound: Vec<(StarRef, Option<Place>)> = Vec::new();
+    let mut bound: Vec<(StarRef, Option<Slot>)> = Vec::new();
     for (c, constellation) in tables.constellations.iter().enumerate() {
         for (s, star) in constellation.stars.iter().enumerate() {
             let record = crate::arz::normalize(&star.record);
             let Some((skill, _)) = standing.bound.iter().find(|(_, power)| *power == record) else {
                 continue;
             };
-            let place = build.places().into_iter().find(|place| {
-                place
-                    .skill
-                    .is_some_and(|at| build.masteries[place.mastery].skills[at].record == *skill)
+            // The skill itself, or an attack a form gives.
+            let place = build.places().into_iter().find_map(|place| {
+                let node = &build.masteries[place.mastery].skills[place.skill?];
+                let given = node.gives.iter().position(|given| given.record == *skill);
+                (node.record == *skill || given.is_some()).then_some((place, given))
             });
             if taken[c][s] && place.is_some() {
                 bound.push((
@@ -1033,7 +1055,11 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
                 .map(|(power, place)| {
                     fresh.push(*power);
                     match place {
-                        Some(place) => format!("bind {} to {}", power_name(&sky, *power), build.name(*place)),
+                        Some(place) => format!(
+                            "bind {} to {}",
+                            power_name(&sky, *power),
+                            slot_name(build, *place)
+                        ),
                         None => format!("{} waits for a skill to bind it to", power_name(&sky, *power)),
                     }
                 })
@@ -1058,7 +1084,7 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
                 Some(format!(
                     "bind {} to {}",
                     power_name(&sky, *power),
-                    build.name(place)
+                    slot_name(build, place)
                 ))
             })
             .collect();

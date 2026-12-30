@@ -605,3 +605,51 @@ fn a_power_the_savegame_has_bound_is_not_bound_again() {
         moved.text()
     );
 }
+
+#[test]
+fn a_form_and_the_attack_it_gives_each_carry_a_power() {
+    // A form with claws, beside the swing.
+    let mut tables = tables();
+    let mut claws = skill("Claws", SkillKind::Attack, 1, 10, "offensivePhysicalMin", 10.0);
+    claws.weapon_damage = vec![300.0; 10];
+    let mut wolf = skill("Wolf", SkillKind::Buff, 1, 10, "characterLife", 1.0);
+    wolf.gives = vec![claws];
+    tables.masteries[0].skills.push(wolf);
+    let mut standing = Standing {
+        level: 100,
+        skills: vec![
+            ("records/skills/soldier/_classtraining.dbr".to_string(), 50),
+            ("records/skills/wolf.dbr".to_string(), 10),
+            ("records/skills/whirl.dbr".to_string(), 12),
+            ("records/skills/devotion/bat_0.dbr".to_string(), 1),
+            ("records/skills/devotion/bat_1.dbr".to_string(), 1),
+            ("records/skills/devotion/turtle_0.dbr".to_string(), 1),
+            ("records/skills/devotion/turtle_1.dbr".to_string(), 1),
+        ],
+        ..Standing::default()
+    };
+    let answers = Questions::default().answers().unwrap();
+    // Nothing bound: the attack power goes to the claws, by their name.
+    let unbound = guide(&tables, &answers, &standing).unwrap();
+    assert_eq!(
+        lines(&unbound, "bind Twin Fangs to Claws").len(),
+        1,
+        "{}",
+        unbound.text()
+    );
+    // Bound to the claws in the savegame, and what fires when the
+    // character is hit to the form, which is on all the time like an
+    // aura: nothing to say.
+    standing.bound = vec![
+        (
+            "records/skills/claws.dbr".to_string(),
+            "records/skills/devotion/bat_1.dbr".to_string(),
+        ),
+        (
+            "records/skills/wolf.dbr".to_string(),
+            "records/skills/devotion/turtle_1.dbr".to_string(),
+        ),
+    ];
+    let bound = guide(&tables, &answers, &standing).unwrap();
+    assert!(lines(&bound, "bind ").is_empty(), "{}", bound.text());
+}
