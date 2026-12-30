@@ -73,7 +73,7 @@ pub const START: [(&str, &str, &str); 7] = [
     ),
     (
         "Locked places",
-        "List the doors of the game that ask for an item,",
+        "List the doors and spots that ask for an item,",
         "such as a Skeleton Key, and where you hold it.",
     ),
 ];
@@ -356,7 +356,7 @@ impl Session {
         self.saves_changed = false;
         self.searched_at = None;
         self.opened_at = self.paths.as_ref().and_then(GamePaths::saves_changed_at);
-        if self.shrines && !self.duplicates && !self.start_screen {
+        if self.shrines && !self.duplicates && !self.locked && !self.start_screen {
             self.plan();
         }
     }
@@ -440,7 +440,9 @@ impl Session {
                             row if row.ends_with(" - not owned") => LineKind::Turn,
                             row if row.starts_with("     ") => LineKind::Note,
                             row if row.starts_with("  ") => LineKind::Step,
-                            row if !row.is_empty() && !row.ends_with('.') => LineKind::Title,
+                            row if row.starts_with("Base game") || row.starts_with("Expansion ") => {
+                                LineKind::Title
+                            }
                             _ => LineKind::Note,
                         },
                         text: line.to_string(),
@@ -470,10 +472,7 @@ impl Session {
         } else if self.quests {
             Some(("Quests", "The quests of the chosen character on one difficulty."))
         } else if self.locked {
-            Some((
-                "Locked places",
-                "The doors that ask for an item, and where you hold it.",
-            ))
+            Some(("Locked places", "What asks for an item, and where you hold it."))
         } else {
             Some((
                 "Shrines",

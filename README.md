@@ -541,22 +541,24 @@ $ gdr Hero --quests elite --all-quests
 
 ### The locked places
 
-`gdr --locked` lists the doors of the game that ask for an item, such as the gates that take a
-Skeleton Key. In the window and the terminal front end it is the seventh entry of the start
+`gdr --locked` lists the doors and spots of the game that ask for an item, such as the gates
+that take a Skeleton Key. In the window and the terminal front end it is the seventh entry of the start
 screen.
 
 ```console
 $ gdr --locked
 ```
 
-- For each door: its name, what the game writes on it while it is locked, each item it takes
+- For each: its name, what the game writes on it while it is locked, each item it takes
   or needs, where you hold that item (which character and bag, which stash tab), and what the
   game tells you when you use the door, which often says what to expect behind it.
 - The doors of the base game come first, then those of each expansion; within these by name.
   The game data does not tell the order of the story for them.
-- The list comes from the scripts of the game: a door is listed when its script asks the
-  player for an item. A door that opens by a quest alone is not listed, and what waits behind
-  a door beyond the words of the game is not told.
+- The list comes from the scripts of the game: a door, a lever or a spot to walk into is
+  listed when its script asks the player for an item. A spot that the game gives no name is
+  shown with the name of its file.
+- What a conversation or a quest asks for, and a door that opens by a quest alone, is not
+  listed. What waits behind a door beyond the words of the game is not told.
 
 ### Where the game is
 

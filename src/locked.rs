@@ -1,7 +1,8 @@
-//! The places of the game behind a door that asks for an item. The
-//! database names the doors and the script each one runs when it is
-//! used; the scripts of the game name the item that script asks the
-//! player for. The savegames tell where such an item lies.
+//! The places of the game that ask for an item: a door, a lever, or a
+//! spot the player walks into. The database names these things and the
+//! script each one runs when it is used or entered; the scripts of the
+//! game name the item that script asks the player for. The savegames
+//! tell where such an item lies.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,7 +16,13 @@ use crate::stash::SharedStash;
 use crate::{Error, Result};
 
 /// The fields of a record that name a function of the scripts.
-const HOOKS: [&str; 3] = ["onInteract", "onAddToWorld", "onInitialUpdate"];
+const HOOKS: [&str; 5] = [
+    "onInteract",
+    "onAddToWorld",
+    "onInitialUpdate",
+    "onEnter",
+    "onInside",
+];
 /// The records the makers of the game left over from trying things out.
 const SANDBOX: &str = "records/sandbox/";
 /// An item a door asks for.
@@ -147,10 +154,6 @@ pub fn doors(
         let Some(record) = game.db.record(&name)? else {
             continue;
         };
-        let class = record.text("Class").unwrap_or_default();
-        if !class.contains("Door") && class != "DungeonEntrance" {
-            continue;
-        }
         // What the scripts of the door ask for; an item that is taken is
         // also asked for, and is named once.
         let mut items: Vec<(String, bool)> = Vec::new();
@@ -187,21 +190,23 @@ pub fn doors(
         let sign = shown(game, record.text("lockedTag").or(record.text("lockedTextTag")));
         let mut title = shown(game, record.text("description"));
         if title.is_empty() {
-            // A door without a name in the texts: what the makers of the
-            // game wrote about the record, or the name of its file.
-            title = record
-                .text("FileDescription")
-                .map(str::to_string)
-                .or_else(|| {
-                    let file = name.rsplit('/').next()?;
-                    Some(file.trim_end_matches(".dbr").to_string())
-                })
-                .unwrap_or_default();
+            // Without a name in the texts: what the makers of the game
+            // wrote about the record, or the name of its file.
+            title = match record.text("FileDescription") {
+                Some(note) => note.to_string(),
+                None => {
+                    let file = name.rsplit('/').next().unwrap_or_default();
+                    format!("Spot without a name ({})", file.trim_end_matches(".dbr"))
+                }
+            };
         }
         let mut wants = Vec::new();
         for (item, taken) in items {
             let label = match game.db.record(&item)? {
-                Some(fields) => shown(game, fields.text("description")),
+                // Gear has its name in another field.
+                Some(fields) => Some(shown(game, fields.text("description")))
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| shown(game, fields.text("itemNameTag"))),
                 None => String::new(),
             };
             wants.push(Want {
@@ -249,7 +254,7 @@ pub fn listing(paths: &GamePaths) -> Result<Vec<Place>> {
 
 /// The list as text: the doors of the base game, then of each expansion.
 pub fn report(doors: &[Place]) -> String {
-    let mut out = "Locked places: the doors that ask for an item\n".to_string();
+    let mut out = "Locked places: what asks for an item\n".to_string();
     let mut part = 0;
     for (n, door) in doors.iter().enumerate() {
         if n == 0 || part != door.pack {
@@ -277,9 +282,10 @@ pub fn report(doors: &[Place]) -> String {
         }
     }
     if doors.is_empty() {
-        out += "\nThe game data names no door that asks for an item.\n";
+        out += "\nThe game data names nothing that asks for an item.\n";
     } else {
-        out += "\nA door that opens by a quest alone, without an item, is not listed.\n";
+        out += "\nListed is what asks for an item when it is used or walked into. What a conversation\n\
+                or a quest asks for, and a door that opens by a quest alone, is not listed.\n";
     }
     out
 }

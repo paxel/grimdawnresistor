@@ -293,8 +293,8 @@ fn the_window_lists_the_locked_places() {
     harness.run_steps(3);
     click(&mut harness, "Locked places", 0);
     assert!(harness.state().locked);
-    harness.get_by_label("Locked places: the doors that ask for an item");
-    harness.get_by_label("     takes Vault Key - owned: Hero, bag 1");
+    harness.get_by_label("Locked places: what asks for an item");
+    harness.get_by_label("  Vault Door - on the door: Sealed (Needs a Vault Key)");
     harness.get_by_label("     needs Old Bone - not owned");
     assert!(harness.state().sketches().is_empty());
 }

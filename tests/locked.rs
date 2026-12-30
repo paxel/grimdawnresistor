@@ -37,16 +37,19 @@ fn the_doors_that_ask_for_an_item_are_listed_with_where_it_lies() {
         save_dir: g.save_dir(),
     };
     let doors = listing(&paths).unwrap();
-    // The two looks of the vault are one door; the leftover, the lever
-    // and the door that asks for nothing are not there.
-    assert_eq!(doors.len(), 2);
+    // The two looks of the vault are one door; the leftover and the door
+    // that asks for nothing are not there. The lever has no name.
+    assert_eq!(doors.len(), 3);
     assert!(doors[0].wants[0].taken);
-    assert!(!doors[1].wants[0].taken);
+    assert!(!doors[2].wants[0].taken);
     assert_eq!(
         report(&doors),
-        "Locked places: the doors that ask for an item\n\
+        "Locked places: what asks for an item\n\
          \n\
          Base game\n  \
+         Spot without a name (lever)\n     \
+         takes Vault Key - owned: Hero, bag 1\n     \
+         the game says: The vault is open.\n  \
          Vault Door - on the door: Sealed (Needs a Vault Key)\n     \
          takes Vault Key - owned: Hero, bag 1\n     \
          the game says: The vault is open.\n\
@@ -55,7 +58,8 @@ fn the_doors_that_ask_for_an_item_are_listed_with_where_it_lies() {
          Cellar hatch\n     \
          needs Old Bone - not owned\n\
          \n\
-         A door that opens by a quest alone, without an item, is not listed.\n"
+         Listed is what asks for an item when it is used or walked into. What a conversation\n\
+         or a quest asks for, and a door that opens by a quest alone, is not listed.\n"
     );
     assert_eq!(run(&paths).unwrap(), report(&doors));
 }
@@ -70,5 +74,5 @@ fn a_game_without_scripts_says_so() {
     };
     let error = run(&paths).unwrap_err().to_string();
     assert!(error.contains("no script archive"), "{error}");
-    assert!(report(&[]).contains("names no door"));
+    assert!(report(&[]).contains("names nothing"));
 }
