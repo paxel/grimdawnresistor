@@ -421,5 +421,5 @@ pub fn difficulty(name: &str) -> Result<Option<usize>> {
         .iter()
         .position(|have| have.eq_ignore_ascii_case(name))
         .map(Some)
-        .ok_or_else(|| Error::Input(format!("{name} is no difficulty: normal, elite or ultimate")))
+        .ok_or_else(|| Error::Input(format!("{name} is no difficulty: normal, elite or ultimate; the character goes first: gdr NAME --quests")))
 }

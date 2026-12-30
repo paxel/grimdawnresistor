@@ -129,8 +129,8 @@ struct Cli {
     #[arg(long, value_name = "DIFFICULTY", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["tui", "wizard", "shrines", "duplicates", "items"])]
     quests: Option<String>,
 
-    /// Print the doors of the game that ask for an item, with where you
-    /// hold that item, in place of the gear search
+    /// Print the doors and spots of the game that ask for an item, with
+    /// where you hold that item, in place of the gear search
     #[arg(long, conflicts_with_all = ["tui", "wizard", "shrines", "duplicates", "items", "quests"])]
     locked: bool,
 
@@ -308,12 +308,13 @@ fn run(cli: &Cli) -> Result<String> {
         return grimdawnresistor::locked::run(&locate()?);
     }
     if let Some(difficulty) = &cli.quests {
+        // First, so that a name behind --quests is told to be no difficulty.
+        let difficulty = grimdawnresistor::quests::difficulty(difficulty)?;
         let Some(name) = &cli.character else {
             return Err(Error::Input(
-                "--quests needs the character whose quests to list".to_string(),
+                "--quests needs the character whose quests to list: gdr NAME --quests".to_string(),
             ));
         };
-        let difficulty = grimdawnresistor::quests::difficulty(difficulty)?;
         return grimdawnresistor::quests::run(&locate()?, name, difficulty, cli.all_quests);
     }
     if cli.shrines {
