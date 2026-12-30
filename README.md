@@ -82,9 +82,7 @@ as part of it.
 | `--mode damage`          | Resistances first, then damage, then the levels of the character's skills    | yes                         |
 | `--mode skills`          | Resistances first, then the levels of the character's skills, then damage    |                             |
 | `--mode tank`            | Resistances first, then toughness, then damage; skills are not rated         |                             |
-| `--damage fire,burn`     | The damage types of the build; `elemental` is fire, cold and lightning       | from the profile            |
-| `--profile FILE`         | A profile file with damage types and the weights of damage and toughness     | built-in weights            |
-| `--print-profile`        | Print the built-in profile as a starting point for a profile file            |                             |
+| `--damage fire,burn`     | The damage types of the build; `elemental` is fire, cold and lightning       |                             |
 | `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                  |
 | `--resist-goal NAME`     | `capped`: as many resistances at the cap as possible; `balanced`: see below  | `capped`                    |
 | `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                        |
@@ -119,12 +117,7 @@ Slots: `head`, `amulet`, `chest`, `legs`, `feet`, `hands`, `ring1`, `ring2`, `wa
 ### The damage score
 
 "Damage" is a weighted sum of what the items give for the build's damage types: % damage, flat
-damage, attack and cast speed, offensive ability. The weights live in a profile file:
-
-```sh
-gdr --print-profile > fire.toml   # then edit damage_types and the weights
-gdr Hero --profile fire.toml
-```
+damage, attack and cast speed, offensive ability. The weights are built in.
 
 ### Capped or balanced
 
@@ -179,7 +172,7 @@ gdr Hero --damage pets --mode skills
 
 `--mode tank` puts toughness second, after the resistances, and damage third; skills are not
 rated. Toughness is a weighted sum of what the items give to health, armor, defensive ability
-and shield block. The weights live in the `[toughness]` section of the profile file. Built in,
+and shield block. Built in,
 a point of health counts 0.05 and 1 % health 3, a point of armor 0.02 and 1 % armor 1, a point
 of defensive ability 0.2 and 1 % of it 3, a point of blocked damage 0.01 and 1 % chance to
 block 1.
@@ -259,7 +252,7 @@ set in the form are written to the configuration file.
 | `Up`, `Down`           | move to another line or row                         |
 | `Enter`                | edit a text, `Enter` again ends it; open a menu     |
 | space                  | tick a name in a menu; `Esc` closes the menu        |
-| `Tab` while typing     | complete a path: profile file, game or save folder  |
+| `Tab` while typing     | complete a path: game or save folder                |
 | `Left`, `Right`, space | change a choice or a switch, or the character       |
 | `s`                    | search; in the build wizard: plan                   |
 | `Esc`                  | back to the start screen                            |

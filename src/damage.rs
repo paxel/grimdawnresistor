@@ -4,7 +4,6 @@
 //! every matching bonus of the items is multiplied by a weight and added up.
 
 use std::fmt;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -266,7 +265,7 @@ impl Default for Weights {
     }
 }
 
-/// A build profile: its damage types and weights. Kept as a TOML file.
+/// What the damage score is made of: the damage types and the weights.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
@@ -278,17 +277,6 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Reads a profile file.
-    pub fn load(path: &Path) -> Result<Self> {
-        let content = std::fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
-        toml::from_str(&content).map_err(|e| Error::format(path.display().to_string(), e.to_string()))
-    }
-
-    /// The profile as the text of a profile file.
-    pub fn to_toml(&self) -> Result<String> {
-        toml::to_string(self).map_err(|e| Error::Input(format!("cannot write the profile: {e}")))
-    }
-
     /// The damage goal this profile describes.
     pub fn goal(&self) -> Result<DamageGoal> {
         let mut types = Vec::new();

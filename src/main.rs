@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use grimdawnresistor::damage::Profile;
 use grimdawnresistor::form::Form;
 use grimdawnresistor::paths::{Environment, GamePaths, PathSettings};
 use grimdawnresistor::report;
@@ -29,17 +28,9 @@ struct Cli {
     #[arg(long, default_value = "damage")]
     mode: String,
 
-    /// The damage types of the build, e.g. fire,burn or elemental, or pets for a pet build; overrides the profile
+    /// The damage types of the build, e.g. fire,burn or elemental, or pets for a pet build
     #[arg(long)]
     damage: Option<String>,
-
-    /// A profile file with damage types and the weights of the damage and toughness sums
-    #[arg(long)]
-    profile: Option<PathBuf>,
-
-    /// Print the built-in profile as a starting point for a profile file
-    #[arg(long)]
-    print_profile: bool,
 
     /// normal, elite or ultimate
     #[arg(long, default_value = "ultimate")]
@@ -208,9 +199,6 @@ struct Cli {
 }
 
 fn run(cli: &Cli) -> Result<String> {
-    if cli.print_profile {
-        return Profile::default().to_toml();
-    }
     let given = PathSettings {
         game_dir: cli.game_dir.clone(),
         save_dir: cli.save_dir.clone(),
@@ -255,11 +243,6 @@ fn run(cli: &Cli) -> Result<String> {
     let mut form = Form {
         mode: cli.mode.clone(),
         damage: text(&cli.damage),
-        profile: cli
-            .profile
-            .as_ref()
-            .map(|file| file.display().to_string())
-            .unwrap_or_default(),
         difficulty: cli.difficulty.clone(),
         resist_goal: cli.resist_goal.clone(),
         base_resist: text(&cli.base_resist),

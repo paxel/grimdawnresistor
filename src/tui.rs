@@ -15,7 +15,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
-use crate::form::{Field, FieldId, Kind};
+use crate::form::{Field, Kind};
 use crate::guide::LineKind;
 use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
@@ -386,7 +386,6 @@ impl Tui {
     fn path_line(&self) -> Option<bool> {
         match self.session.entries().get(self.line).copied()? {
             Entry::GameDir | Entry::SaveDir => Some(true),
-            Entry::Field(field) if field.id == FieldId::Profile => Some(false),
             _ => None,
         }
     }

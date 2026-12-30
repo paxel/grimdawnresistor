@@ -2,7 +2,6 @@
 //! line and in the forms of the window and the terminal front end. One
 //! place turns them into what the search is asked to do.
 
-use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -29,15 +28,15 @@ pub struct RuledOut {
 /// Percent of the second goal that may be given up for resistance.
 pub const DEFAULT_SACRIFICE: f32 = 5.0;
 
+// A file of an earlier version may hold options that are gone: they are
+// passed over, not refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Form {
     /// `damage`, `skills` or `tank`.
     pub mode: String,
     /// The damage types, e.g. `fire,burn`; empty takes those of the profile.
     pub damage: String,
-    /// A profile file; empty takes the built-in profile.
-    pub profile: String,
     /// `normal`, `elite` or `ultimate`.
     pub difficulty: String,
     /// `capped` or `balanced`: what comes first among the resistances.
@@ -161,7 +160,6 @@ impl Default for Form {
         Self {
             mode: "damage".to_string(),
             damage: String::new(),
-            profile: String::new(),
             difficulty: "ultimate".to_string(),
             resist_goal: Prefer::default().name().to_string(),
             base_resist: String::new(),
@@ -395,10 +393,7 @@ impl Form {
 
     /// What a run for `character` is asked to do with these options.
     pub fn options(&self, character: &str) -> Result<Options> {
-        let mut profile = match given(&self.profile) {
-            Some(file) => Profile::load(Path::new(file))?,
-            None => Profile::default(),
-        };
+        let mut profile = Profile::default();
         if let Some(types) = given(&self.damage) {
             profile.damage_types = parse_types(types)?;
         }
@@ -491,7 +486,6 @@ impl Form {
 pub enum FieldId {
     Mode,
     Damage,
-    Profile,
     Difficulty,
     BaseResist,
     Overcap,
@@ -615,7 +609,7 @@ const SECOND_MODES: &[(&str, &str)] = &[
 /// Every field, in the order the front ends show them.
 const RESIST_GOALS: &[(&str, &str)] = &[("capped", "prefer more capped"), ("balanced", "balanced")];
 
-pub const FIELDS: [Field; 21] = [
+pub const FIELDS: [Field; 20] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
@@ -736,12 +730,6 @@ pub const FIELDS: [Field; 21] = [
         hint: "search when the savegames change, and beep at a better outfit",
         kind: Kind::Flag,
     },
-    Field {
-        id: FieldId::Profile,
-        label: "Profile file",
-        hint: "a file with damage types and weights; empty: built in",
-        kind: Kind::Text,
-    },
 ];
 
 impl Form {
@@ -750,7 +738,6 @@ impl Form {
         match id {
             FieldId::Mode => &self.mode,
             FieldId::Damage => &self.damage,
-            FieldId::Profile => &self.profile,
             FieldId::Difficulty => &self.difficulty,
             FieldId::ResistGoal => &self.resist_goal,
             FieldId::BaseResist => &self.base_resist,
@@ -799,7 +786,6 @@ impl Form {
         Some(match id {
             FieldId::Mode => &mut self.mode,
             FieldId::Damage => &mut self.damage,
-            FieldId::Profile => &mut self.profile,
             FieldId::Difficulty => &mut self.difficulty,
             FieldId::ResistGoal => &mut self.resist_goal,
             FieldId::BaseResist => &mut self.base_resist,

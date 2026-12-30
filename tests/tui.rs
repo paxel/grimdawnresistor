@@ -140,7 +140,6 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
         "Respec",
         "Time limit",
         "Auto mode",
-        "Profile file",
         "Game folder",
         "Save folder",
     ] {
@@ -311,19 +310,10 @@ fn tab_completes_a_path_that_is_typed() {
     for sub in ["Grim Dawn", "Grim Dusk"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    std::fs::write(dir.join("fire.toml"), "").unwrap();
     let dir = dir.display().to_string();
     let mut tui = tui("tui-complete-game");
 
-    go_to(&mut tui, "Profile file");
-    press(&mut tui, KeyCode::Enter);
-    type_text(&mut tui, &format!("{dir}/f"));
-    press(&mut tui, KeyCode::Tab);
-    assert!(tui.editing);
-    assert_eq!(tui.session.form.profile, format!("{dir}/fire.toml"));
-    press(&mut tui, KeyCode::Enter);
-
-    // A folder field takes folders only, and says what it found.
+    // A folder field takes folders, and says what it found.
     go_to(&mut tui, "Game folder");
     press(&mut tui, KeyCode::Enter);
     tui.session.game_dir = format!("{dir}/");

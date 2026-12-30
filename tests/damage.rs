@@ -97,32 +97,6 @@ fn elemental_is_short_for_fire_cold_and_lightning() {
 }
 
 #[test]
-fn a_profile_file_round_trips_and_missing_weights_keep_their_default() {
-    let dir = common::temp_dir("damage-profile");
-    let path = dir.join("fire.toml");
-    let mut p = Profile {
-        damage_types: vec!["fire".to_string(), "burn".to_string()],
-        ..Profile::default()
-    };
-    p.weights.attack_speed = 7.5;
-    std::fs::write(&path, p.to_toml().unwrap()).unwrap();
-    assert_eq!(Profile::load(&path).unwrap(), p);
-
-    std::fs::write(
-        &path,
-        "damage_types = [\"aether\"]\n[weights]\nflat_damage = 0.25\n",
-    )
-    .unwrap();
-    let loaded = Profile::load(&path).unwrap();
-    assert_eq!(loaded.weights.flat_damage, 0.25);
-    assert_eq!(loaded.weights.percent_damage, Weights::default().percent_damage);
-
-    std::fs::write(&path, "[weights]\ncrit = 1.0\n").unwrap();
-    assert!(Profile::load(&path).is_err());
-    assert!(Profile::load(&dir.join("missing.toml")).is_err());
-}
-
-#[test]
 fn pets_rate_the_bonuses_to_pets_and_nothing_of_the_character() {
     let set = stats(&[
         ("offensiveTotalDamageModifier", 99.0),
@@ -145,33 +119,4 @@ fn pets_rate_the_bonuses_to_pets_and_nothing_of_the_character() {
 fn pets_cannot_be_mixed_with_a_damage_type() {
     let error = profile(&["pets", "fire"]).goal().unwrap_err().to_string();
     assert!(error.contains("pets cannot be combined"), "{error}");
-}
-
-#[test]
-fn a_profile_without_toughness_weights_loads_and_given_ones_are_read() {
-    let dir = common::temp_dir("damage-profile-toughness");
-    let path = dir.join("old.toml");
-    std::fs::write(
-        &path,
-        "damage_types = [\"fire\"]\n[weights]\nflat_damage = 0.25\n",
-    )
-    .unwrap();
-    let loaded = Profile::load(&path).unwrap();
-    assert_eq!(loaded.toughness, Default::default());
-
-    std::fs::write(
-        &path,
-        "damage_types = [\"fire\"]\n[toughness]\nhealth = 1.0\narmor = 0.0\n",
-    )
-    .unwrap();
-    let loaded = Profile::load(&path).unwrap();
-    assert_eq!(loaded.toughness.health, 1.0);
-    assert_eq!(loaded.toughness.armor, 0.0);
-    // The weights that are not named keep their default.
-    assert_eq!(loaded.toughness.block_chance, 1.0);
-    let mut stats = Stats::default();
-    stats.add("characterLife", 30.0);
-    stats.add("defensiveProtection", 500.0);
-    stats.add("defensiveBlockChance", 20.0);
-    assert_eq!(loaded.toughness.score(&stats), 50.0);
 }
