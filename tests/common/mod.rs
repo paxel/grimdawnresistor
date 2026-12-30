@@ -922,6 +922,27 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
         "Great Helm",
         &[("defensiveFire", num(60.0))],
     );
+    // What the item database lists: a ring to wear now and one for later, in nobody's hands.
+    g.gear(
+        "emberband",
+        "ArmorJewelry_Ring",
+        "Ember Band",
+        &[
+            ("itemClassification", text("Legendary")),
+            ("levelRequirement", int(20)),
+            ("defensiveFire", num(20.0)),
+        ],
+    );
+    g.gear(
+        "stormband",
+        "ArmorJewelry_Ring",
+        "Storm Band",
+        &[
+            ("itemClassification", text("Legendary")),
+            ("levelRequirement", int(60)),
+            ("defensiveLightning", num(30.0)),
+        ],
+    );
     g.wizard_records();
     g.shrine_records();
     g.write();

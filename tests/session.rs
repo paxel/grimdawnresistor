@@ -672,3 +672,59 @@ fn the_tasks_of_a_proposal_are_its_rows_to_move_and_its_lines_to_do() {
          feet: craft Adept Boots\n"
     );
 }
+
+#[test]
+fn the_item_database_takes_the_level_of_the_character_and_remembers_per_character() {
+    let (folders, env) = machine("session-items");
+    let mut session = Session::start(env.clone(), folders.clone());
+    session.open_items();
+    assert!(session.items && !session.wizard && !session.start_screen);
+    let names = |session: &mut Session| -> Vec<String> {
+        session.found().iter().map(|entry| entry.name.clone()).collect()
+    };
+    // The hero is level 30; 0 lets every level in, and so does a level in the words.
+    assert_eq!(session.level(), Some(30));
+    assert_eq!(names(&mut session), ["Ember Band"]);
+    session.form.shop.level = "0".to_string();
+    assert_eq!(names(&mut session), ["Ember Band", "Storm Band"]);
+    session.form.shop.level.clear();
+    session.form.shop.query = "level<=60".to_string();
+    assert_eq!(names(&mut session), ["Ember Band", "Storm Band"]);
+    session.form.shop.features = "lightning-resistance".to_string();
+    assert_eq!(names(&mut session), ["Storm Band"]);
+    session.form.shop.features.clear();
+    session.form.shop.owned = true;
+    assert!(names(&mut session).is_empty());
+    // No copy buttons here.
+    assert_eq!(session.copy_text(true), None);
+
+    // "Build around" offers every item, until one is remembered.
+    let around = WIZARD_FIELDS
+        .iter()
+        .find(|field| field.label == "Build around")
+        .unwrap();
+    let plain = |session: &Session| -> Vec<String> {
+        session
+            .choices(around)
+            .iter()
+            .map(|name| name.trim_start_matches("* ").to_string())
+            .collect()
+    };
+    assert_eq!(plain(&session), ["Ember Band", "Storm Band"]);
+    session.card = Some("Storm Band".to_string());
+    assert_eq!(session.open_card().map(|entry| entry.level), Some(60));
+    session.toggle_remembered("Storm Band");
+    assert!(session.is_remembered("storm band"));
+    assert_eq!(plain(&session), ["Storm Band"]);
+
+    // The other character has remembered nothing; the hero's list is kept
+    // for the next start.
+    session.select(1);
+    assert!(session.form.shop.remembered.is_empty());
+    assert_eq!(plain(&session), ["Ember Band", "Storm Band"]);
+    let again = Session::start(env, folders);
+    assert_eq!(again.form.shop.remembered, ["Storm Band"]);
+    let mut again = again;
+    again.toggle_remembered("Storm Band");
+    assert!(again.form.shop.remembered.is_empty());
+}

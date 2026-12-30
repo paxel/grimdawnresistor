@@ -20,7 +20,7 @@ use crate::guide::LineKind;
 use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
 use crate::report::{Paint, Part, Row};
-use crate::session::{Entry, Session};
+use crate::session::{Entry, START, Session};
 
 /// The longest wait for a key: a finished search shows at least this often.
 const FRAME: Duration = Duration::from_millis(100);
@@ -59,8 +59,8 @@ struct Areas {
     rows: Vec<u16>,
     /// The two copy buttons in the top border: the tasks, then all.
     copy: [Rect; 2],
-    /// The two entries of the start screen.
-    start: [Rect; 4],
+    /// The entries of the start screen.
+    start: Vec<Rect>,
     /// The bottom line, with the columns of its buttons.
     keys: u16,
     buttons: Vec<(u16, u16, Button)>,
@@ -195,7 +195,10 @@ impl Tui {
     /// a better outfit: time to beep.
     pub fn tick(&mut self) -> bool {
         self.session.poll();
-        let rows = self.rows().len();
+        let rows = match self.session.items {
+            true => self.session.found().len(),
+            false => self.rows().len(),
+        };
         self.row = self.row.min(rows.saturating_sub(1));
         self.line = self.line.min(self.session.entries().len().saturating_sub(1));
         self.session.take_beep()
@@ -283,6 +286,16 @@ impl Tui {
                 self.pane = Pane::Form;
                 self.line = line;
             }
+        } else if self.areas.proposal.contains(at) && self.session.items {
+            // A click chooses a row, a click on the chosen one opens its
+            // card; a click on a card closes it.
+            self.pane = Pane::Proposal;
+            let line = usize::from(self.scroll + (at.y - self.areas.proposal.y));
+            if self.session.card.is_some() || line == self.row {
+                self.items_key(KeyCode::Enter);
+            } else if line < self.session.found().len() {
+                self.row = line;
+            }
         } else if self.areas.proposal.contains(at) {
             self.pane = Pane::Proposal;
             let line = self.scroll + (at.y - self.areas.proposal.y);
@@ -310,9 +323,12 @@ impl Tui {
         if self.session.start_screen {
             match key.code {
                 KeyCode::Char('q') => self.quit = true,
-                KeyCode::Up | KeyCode::Left | KeyCode::BackTab => self.entry = self.entry.saturating_sub(1),
-                KeyCode::Down | KeyCode::Right => self.entry = (self.entry + 1).min(3),
-                KeyCode::Tab => self.entry = (self.entry + 1) % 4,
+                KeyCode::Left | KeyCode::BackTab => self.entry = self.entry.saturating_sub(1),
+                KeyCode::Right => self.entry = (self.entry + 1).min(START.len() - 1),
+                // Two columns: a row up or down is two entries away.
+                KeyCode::Up if self.entry >= 2 => self.entry -= 2,
+                KeyCode::Down if self.entry + 2 < START.len() => self.entry += 2,
+                KeyCode::Tab => self.entry = (self.entry + 1) % START.len(),
                 KeyCode::Enter | KeyCode::Char(' ') => self.open(),
                 _ => {}
             }
@@ -346,7 +362,10 @@ impl Tui {
 
     /// What `s` does: the search, or in the wizard the plan.
     fn act(&mut self) {
-        if self.session.wizard {
+        if self.session.items {
+            self.session.read_items();
+            self.scroll = 0;
+        } else if self.session.wizard {
             self.session.plan();
             self.scroll = 0;
         } else {
@@ -356,11 +375,8 @@ impl Tui {
 
     /// Opens the chosen entry of the start screen.
     fn open(&mut self) {
-        match self.entry {
-            2 => self.session.open_shrines(),
-            3 => self.session.open_duplicates(),
-            entry => self.session.open(entry == 1),
-        }
+        self.session.open_entry(self.entry);
+        self.row = 0;
         self.pane = Pane::Form;
         self.line = 0;
         self.scroll = 0;
@@ -498,6 +514,9 @@ impl Tui {
             KeyCode::Char('C') => return self.copy(true),
             _ => {}
         }
+        if self.session.items {
+            return self.items_key(code);
+        }
         let rows = self.rows();
         let chosen = rows.get(self.row).map(|(second, row)| (*second, (*row).clone()));
         let last = rows.len().saturating_sub(1);
@@ -528,6 +547,53 @@ impl Tui {
         }
         if matches!(code, KeyCode::Up | KeyCode::Down) && !self.session.wizard {
             self.follow_row();
+        }
+    }
+
+    /// The keys of the item database: the rows of the list, the card of
+    /// the chosen one, and remembering it.
+    fn items_key(&mut self, code: KeyCode) {
+        let names: Vec<String> = self
+            .session
+            .found()
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        let last = names.len().saturating_sub(1);
+        let page = usize::from(self.height.max(2) - 1);
+        let open = self.session.card.is_some();
+        match code {
+            // An open card scrolls; the list moves its chosen row.
+            KeyCode::Up if open => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::Down if open => self.scroll = self.scroll.saturating_add(1),
+            KeyCode::Up => self.row = self.row.saturating_sub(1),
+            KeyCode::Down => self.row = (self.row + 1).min(last),
+            KeyCode::PageUp if !open => self.row = self.row.saturating_sub(page),
+            KeyCode::PageDown if !open => self.row = (self.row + page).min(last),
+            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Backspace if open => {
+                self.session.card = None;
+                self.scroll = 0;
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                self.session.card = names.get(self.row).cloned();
+                self.scroll = 0;
+            }
+            KeyCode::Char('r') => {
+                let name = self.session.card.clone().or_else(|| names.get(self.row).cloned());
+                if let Some(name) = name {
+                    self.session.toggle_remembered(&name);
+                }
+            }
+            _ => {}
+        }
+        if self.session.card.is_none() {
+            // The chosen row stays on screen.
+            let line = self.row as u16;
+            if line < self.scroll {
+                self.scroll = line;
+            } else if self.height > 0 && line >= self.scroll + self.height {
+                self.scroll = line + 1 - self.height;
+            }
         }
     }
 
@@ -576,45 +642,22 @@ impl Tui {
         frame.render_widget(Paragraph::new(line).dim(), keys);
     }
 
-    /// The start screen: what gdr does, as two large entries.
+    /// The start screen: what gdr does, as large entries in two columns.
     fn draw_start(&mut self, frame: &mut Frame) {
-        const ENTRIES: [(&str, &str, &str); 4] = [
-            (
-                "GEAR SEARCH",
-                "Propose the best equipment for a character",
-                "from everything it owns, in bags, stash and on mules.",
-            ),
-            (
-                "BUILD WIZARD",
-                "Plan skills and devotion for a character or a new one",
-                "from a few questions, level by level and point by point.",
-            ),
-            (
-                "SHRINES",
-                "List the devotion shrines a character has restored",
-                "and the open ones, in the order of the story.",
-            ),
-            (
-                "DUPLICATES",
-                "List the blue items you own more than once,",
-                "with where each copy lies.",
-            ),
-        ];
+        const HEIGHT: u16 = 5;
         let area = frame.area();
-        let width = area.width.min(70);
+        let width = area.width.min(120);
         let [_, middle, _] = Layout::horizontal([
             Constraint::Fill(1),
             Constraint::Length(width),
             Constraint::Fill(1),
         ])
         .areas(area);
-        let [_, title, first, second, third, fourth, keys, _] = Layout::vertical([
+        let rows = START.len().div_ceil(2) as u16;
+        let [_, title, body, keys, _] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(2),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
+            Constraint::Length(rows * HEIGHT),
             Constraint::Length(2),
             Constraint::Fill(1),
         ])
@@ -623,28 +666,52 @@ impl Tui {
             Paragraph::new("gdr: what do you want to do?").bold().centered(),
             title,
         );
-        self.areas.start = [first, second, third, fourth];
-        for (n, (name, what, more)) in ENTRIES.into_iter().enumerate() {
+        let half = body.width / 2;
+        self.areas.start = (0..START.len() as u16)
+            .map(|n| Rect::new(body.x + (n % 2) * half, body.y + (n / 2) * HEIGHT, half, HEIGHT))
+            .map(|entry| entry.intersection(area))
+            .collect();
+        for (n, (name, what, more)) in START.into_iter().enumerate() {
             let chosen = self.entry == n;
+            let name = name.to_uppercase();
             let mut block = Block::bordered();
-            let mut head = Line::from(name).bold();
+            let mut head = Line::from(name.clone()).bold();
             if chosen {
                 block = block.border_style(Style::new().fg(Color::Yellow).bold());
                 head = Line::from(format!("> {name} <")).bold().fg(Color::Yellow);
             }
-            let text = vec![head, Line::from(""), Line::from(what), Line::from(more).dim()];
+            let text = vec![head, Line::from(what), Line::from(more).dim()];
             frame.render_widget(Paragraph::new(text).centered().block(block), self.areas.start[n]);
         }
         let [_, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(keys);
         frame.render_widget(
-            Paragraph::new("Up/Down choose   Enter open   q quit   (or click)")
+            Paragraph::new("Arrows choose   Enter open   q quit   (or click)")
                 .dim()
                 .centered(),
             keys,
         );
     }
 
-    fn draw_status(&self, frame: &mut Frame, area: Rect) {
+    fn draw_status(&mut self, frame: &mut Frame, area: Rect) {
+        if self.session.items {
+            let found = self.session.found().len();
+            let session = &self.session;
+            let first = match &session.message {
+                Some(message) => Line::from(message.clone()).fg(Color::Red),
+                None => Line::from(format!("{found} items and sets found.")),
+            };
+            let remembered = &session.form.shop.remembered;
+            let second = match remembered.is_empty() {
+                true => Line::from(""),
+                false => Line::from(format!(
+                    "Remembered for {}: {}",
+                    session.character().unwrap_or("nobody"),
+                    remembered.join(", ")
+                )),
+            };
+            frame.render_widget(Paragraph::new(vec![first, second]), area);
+            return;
+        }
         let session = &self.session;
         if session.wizard {
             let first = if let Some(message) = &session.message {
@@ -717,7 +784,9 @@ impl Tui {
         }
         let inner = area.height.saturating_sub(2) as usize;
         let skip = (self.line + 1).saturating_sub(inner);
-        let block = Block::bordered().title(if self.session.duplicates {
+        let block = Block::bordered().title(if self.session.items {
+            " Filters "
+        } else if self.session.duplicates {
             " Duplicates "
         } else if self.session.shrines {
             " Shrines "
@@ -770,7 +839,40 @@ impl Tui {
         self.height = area.height.saturating_sub(2);
         let mut lines: Vec<Line> = Vec::new();
         let mut drawn = Vec::new();
-        if self.session.wizard {
+        if self.session.items {
+            let card = self.session.open_card().map(crate::itemdb::card);
+            match card {
+                Some(card) => {
+                    for (n, line) in card.into_iter().enumerate() {
+                        lines.push(match n {
+                            0 => Line::from(line).bold(),
+                            _ => Line::from(line),
+                        });
+                    }
+                }
+                None => {
+                    let chosen = self.row;
+                    let active = self.pane == Pane::Proposal;
+                    let rows: Vec<(String, String)> = self
+                        .session
+                        .found()
+                        .iter()
+                        .map(|entry| (entry.name.clone(), crate::itemdb::row(entry)))
+                        .collect();
+                    for (n, (name, row)) in rows.into_iter().enumerate() {
+                        let mark = match self.session.is_remembered(&name) {
+                            true => "[r] ",
+                            false => "    ",
+                        };
+                        let line = Line::from(format!("{mark}{row}"));
+                        lines.push(match n == chosen && active {
+                            true => line.reversed(),
+                            false => line,
+                        });
+                    }
+                }
+            }
+        } else if self.session.wizard {
             for line in self.session.shown().into_iter().flat_map(|guide| &guide.lines) {
                 let text = Line::from(line.text.clone());
                 match line.kind {
@@ -844,7 +946,12 @@ impl Tui {
         }
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
-        let block = Block::bordered().title(if self.session.duplicates {
+        let block = Block::bordered().title(if self.session.items {
+            match self.session.card.is_some() {
+                true => " Item ",
+                false => " Item database ",
+            }
+        } else if self.session.duplicates {
             " Duplicates "
         } else if self.session.shrines {
             " Shrines "
@@ -885,7 +992,7 @@ impl Tui {
     /// The keys that do something right now. The first three can be
     /// clicked, and where they are drawn is noted for the mouse.
     fn keys(&mut self, area: Rect) -> Line<'static> {
-        let search = if self.session.shrines {
+        let search = if self.session.shrines || self.session.items {
             "s read again"
         } else if self.session.wizard {
             "s plan"
@@ -905,6 +1012,12 @@ impl Tui {
             match self.pane {
                 Pane::Form => {
                     "Up/Down line  Enter edit or switch  Left/Right change  Del restore".to_string()
+                }
+                Pane::Proposal if self.session.items && self.session.card.is_some() => {
+                    "Enter back to the list  r remember or forget  Up/Down scroll".to_string()
+                }
+                Pane::Proposal if self.session.items => {
+                    "Up/Down row  Enter card  r remember or forget".to_string()
                 }
                 Pane::Proposal if self.session.wizard => "Up/Down, PgUp/PgDn scroll".to_string(),
                 Pane::Proposal => "Up/Down row  l lock  o rule out  PgUp/PgDn scroll".to_string(),

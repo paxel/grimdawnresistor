@@ -511,7 +511,8 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         "Propose the best equipment for a character",
         "BUILD WIZARD",
         "Plan skills and devotion for a character or a new one",
-        "Up/Down choose   Enter open   q quit",
+        "ITEM DATABASE",
+        "Arrows choose   Enter open   q quit",
     ] {
         assert!(text.contains(words), "no {words} on the start screen:\n{text}");
     }
@@ -530,8 +531,8 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
 
     // The third entry lists the shrines of the chosen character at once.
     press(&mut tui, KeyCode::Esc);
-    press(&mut tui, KeyCode::Down);
-    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Right);
+    press(&mut tui, KeyCode::Right);
     let text = screen(&mut tui);
     assert!(text.contains("> SHRINES <"), "{text}");
     press(&mut tui, KeyCode::Enter);
@@ -545,7 +546,7 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
     // The fourth entry lists the duplicates of blue items; it asks for no
     // character.
     press(&mut tui, KeyCode::Esc);
-    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Right);
     let text = screen(&mut tui);
     assert!(text.contains("> DUPLICATES <"), "{text}");
     press(&mut tui, KeyCode::Enter);
@@ -555,16 +556,21 @@ fn the_wizard_is_a_second_mode_with_its_questions_and_its_plan() {
         assert!(text.contains(part), "{part} is missing in\n{text}");
     }
     assert!(!text.contains("Character"), "{text}");
+    // The entries stand in two columns: Down and Up go a row further,
+    // and stop at the last and the first row.
     press(&mut tui, KeyCode::Esc);
+    press(&mut tui, KeyCode::Down);
     press(&mut tui, KeyCode::Up);
     press(&mut tui, KeyCode::Up);
-    press(&mut tui, KeyCode::Up);
+    let text = screen(&mut tui);
+    assert!(text.contains("> BUILD WIZARD <"), "{text}");
+    press(&mut tui, KeyCode::Left);
 
-    // Esc goes back; Down chooses the wizard, Enter opens it: its
+    // Esc goes back; Right chooses the wizard, Enter opens it: its
     // questions take the place of the options of the gear search.
     press(&mut tui, KeyCode::Esc);
     assert!(tui.session.start_screen);
-    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Right);
     let text = screen(&mut tui);
     assert!(text.contains("> BUILD WIZARD <"), "{text}");
     press(&mut tui, KeyCode::Enter);
@@ -689,4 +695,76 @@ fn the_clipboard_sequence_carries_the_text_in_base64() {
     assert_eq!(clipboard_sequence("a"), "\x1b]52;c;YQ==\x07");
     assert_eq!(clipboard_sequence("ab"), "\x1b]52;c;YWI=\x07");
     assert_eq!(clipboard_sequence(""), "\x1b]52;c;\x07");
+}
+
+#[test]
+fn the_item_database_is_searched_and_an_item_is_remembered() {
+    let (folders, env) = machine("tui-items");
+    let mut tui = Tui::new(Session::start(env, folders));
+    // The fifth entry of the start screen.
+    for _ in 0..4 {
+        press(&mut tui, KeyCode::Right);
+    }
+    let text = screen(&mut tui);
+    assert!(text.contains("> ITEM DATABASE <"), "{text}");
+    press(&mut tui, KeyCode::Enter);
+    assert!(tui.session.items);
+    // The hero is level 30: the ring for level 60 is not shown.
+    let text = screen(&mut tui);
+    for part in [
+        " Filters ",
+        " Item database ",
+        "1 items and sets found.",
+        "Ember Band  (legendary ring, level 20)",
+        "Wearable up to level",
+        "s read again",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("Storm Band"), "{text}");
+    // Words in the search line: a level there counts in place of the hero's.
+    go_to(&mut tui, "Search");
+    press(&mut tui, KeyCode::Enter);
+    type_text(&mut tui, "band level<=60 sort:level");
+    press(&mut tui, KeyCode::Enter);
+    let text = screen(&mut tui);
+    assert!(text.contains("2 items and sets found."), "{text}");
+    assert!(
+        text.find("Ember Band").unwrap() < text.find("Storm Band").unwrap(),
+        "{text}"
+    );
+    // In the list, Down chooses the second row and Enter opens its card.
+    press(&mut tui, KeyCode::Tab);
+    press(&mut tui, KeyCode::Down);
+    press(&mut tui, KeyCode::Enter);
+    let text = screen(&mut tui);
+    for part in [
+        " Item ",
+        "Requires level 60",
+        "Not owned.",
+        "r remember or forget",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("Ember Band"), "{text}");
+    // r remembers it for the hero; Enter goes back to the list.
+    press(&mut tui, KeyCode::Char('r'));
+    assert_eq!(tui.session.form.shop.remembered, ["Storm Band"]);
+    press(&mut tui, KeyCode::Enter);
+    let text = screen(&mut tui);
+    assert!(text.contains("Remembered for Hero: Storm Band"), "{text}");
+    assert!(text.contains("[r] Storm Band"), "{text}");
+    // A click on a row chooses it, a click on the chosen row opens its card.
+    click(&mut tui, "Ember Band", 0);
+    click(&mut tui, "Ember Band", 0);
+    assert_eq!(tui.session.card.as_deref(), Some("Ember Band"));
+    // A word that is no filter is told.
+    press(&mut tui, KeyCode::Enter);
+    press(&mut tui, KeyCode::Tab);
+    go_to(&mut tui, "Search");
+    press(&mut tui, KeyCode::Enter);
+    type_text(&mut tui, " level<x");
+    press(&mut tui, KeyCode::Enter);
+    let text = screen(&mut tui);
+    assert!(text.contains("level<x: no level after the <"), "{text}");
 }

@@ -266,6 +266,7 @@ fn run(cli: &Cli) -> Result<String> {
         auto: false,
         ruled_out: Vec::new(),
         build,
+        shop: Default::default(),
     };
     let env = Environment::current();
     let locate = || {

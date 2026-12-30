@@ -11,7 +11,7 @@ use crate::guide::LineKind;
 use crate::item::Rarity;
 use crate::paths::{Environment, PathSettings};
 use crate::report::{Paint, Part, Proposal};
-use crate::session::{Entry, Session};
+use crate::session::{Entry, START, Session};
 
 /// What a row of the proposal was asked to do.
 enum Act {
@@ -104,6 +104,10 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
         status(session, ui);
         copy_buttons(session, ui);
         ui.separator();
+        if session.items {
+            items(session, ui);
+            return;
+        }
         egui::ScrollArea::both().show(ui, |ui| match session.wizard {
             true => plan(session, ui),
             false => proposal(session, ui),
@@ -111,49 +115,111 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
     });
 }
 
-/// The start screen: what gdr does, as two large buttons.
+/// The start screen: what gdr does, as large buttons in two columns.
 fn start(session: &mut Session, ui: &mut egui::Ui) {
-    const ENTRIES: [(&str, &str, usize); 4] = [
-        (
-            "Gear search",
-            "Propose the best equipment for a character from everything it owns.",
-            0,
-        ),
-        (
-            "Build wizard",
-            "Plan skills and devotion for a character or a new one from a few questions.",
-            1,
-        ),
-        (
-            "Shrines",
-            "List the devotion shrines a character has restored and the open ones.",
-            2,
-        ),
-        (
-            "Duplicates",
-            "List the blue items you own more than once, with where each copy lies.",
-            3,
-        ),
-    ];
+    let rows = START.len().div_ceil(2) as f32;
     ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() - 720.0).max(0.0) / 2.0);
+        ui.add_space((ui.available_height() - 60.0 - rows * 150.0).max(0.0) / 2.0);
         ui.heading("What do you want to do?");
         ui.add_space(24.0);
-        for (name, what, entry) in ENTRIES {
-            let button =
-                egui::Button::new(RichText::new(name).size(30.0).strong()).min_size(egui::vec2(520.0, 90.0));
-            if ui.add(button).clicked() {
-                match entry {
-                    2 => session.open_shrines(),
-                    3 => session.open_duplicates(),
-                    entry => session.open(entry == 1),
+    });
+    let mut open = None;
+    ui.columns(2, |columns| {
+        for (entry, (name, what, more)) in START.into_iter().enumerate() {
+            columns[entry % 2].vertical_centered(|ui| {
+                let button = egui::Button::new(RichText::new(name).size(26.0).strong())
+                    .min_size(egui::vec2(420.0, 70.0));
+                if ui.add(button).clicked() {
+                    open = Some(entry);
                 }
-            }
-            ui.add_space(6.0);
-            ui.label(what);
-            ui.add_space(20.0);
+                ui.add_space(4.0);
+                ui.label(format!("{what} {more}"));
+                ui.add_space(22.0);
+            });
         }
     });
+    if let Some(entry) = open {
+        session.open_entry(entry);
+    }
+}
+
+/// The most rows the list of the item database draws; a search that
+/// finds more is to be narrowed.
+const ITEM_ROWS: usize = 300;
+
+/// The item database: what the filters find on the left, the card of the
+/// chosen item or set on the right.
+fn items(session: &mut Session, ui: &mut egui::Ui) {
+    let found = session.found();
+    let total = found.len();
+    let rows: Vec<(String, String)> = found
+        .iter()
+        .take(ITEM_ROWS)
+        .map(|entry| (entry.name.clone(), crate::itemdb::row(entry)))
+        .collect();
+    let card = session
+        .open_card()
+        .map(|entry| (entry.name.clone(), crate::itemdb::card(entry)));
+    let remembered = session.form.shop.remembered.clone();
+    ui.label(match total > ITEM_ROWS {
+        true => format!("{total} items and sets found, the first {ITEM_ROWS} shown: narrow the search."),
+        false => format!("{total} items and sets found."),
+    });
+    if !remembered.is_empty() {
+        ui.label(format!(
+            "Remembered for {}: {}",
+            session.character().unwrap_or("nobody"),
+            remembered.join(", ")
+        ));
+    }
+    let mut chosen = None;
+    let mut toggled = None;
+    ui.columns(2, |columns| {
+        egui::ScrollArea::vertical()
+            .id_salt("found")
+            .show(&mut columns[0], |ui| {
+                for (name, row) in &rows {
+                    let mark = match remembered.iter().any(|have| have.eq_ignore_ascii_case(name)) {
+                        true => "[r] ",
+                        false => "",
+                    };
+                    let open = card.as_ref().is_some_and(|(open, _)| open == name);
+                    if ui.selectable_label(open, format!("{mark}{row}")).clicked() {
+                        chosen = Some(name.clone());
+                    }
+                }
+            });
+        egui::ScrollArea::vertical()
+            .id_salt("card")
+            .show(&mut columns[1], |ui| match &card {
+                Some((name, lines)) => {
+                    let kept = remembered.iter().any(|have| have.eq_ignore_ascii_case(name));
+                    let label = if kept { "Forget" } else { "Remember" };
+                    if ui
+                        .button(label)
+                        .on_hover_text("\"Build around\" of this character offers only what is remembered")
+                        .clicked()
+                    {
+                        toggled = Some(name.clone());
+                    }
+                    for (n, line) in lines.iter().enumerate() {
+                        match n {
+                            0 => ui.label(RichText::new(line).strong()),
+                            _ => ui.label(RichText::new(line).monospace()),
+                        };
+                    }
+                }
+                None => {
+                    ui.label("Choose an item or a set on the left to see what it gives.");
+                }
+            });
+    });
+    if let Some(name) = chosen {
+        session.card = Some(name);
+    }
+    if let Some(name) = toggled {
+        session.toggle_remembered(&name);
+    }
 }
 
 fn form(session: &mut Session, ui: &mut egui::Ui) {
@@ -161,14 +227,14 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         if ui
             .button("Start screen")
-            .on_hover_text(
-                "back to the choice between gear search, build wizard, shrines and duplicates (Esc)",
-            )
+            .on_hover_text("back to the choice of what to do (Esc)")
             .clicked()
         {
             session.start_screen = true;
         }
-        ui.strong(if session.duplicates {
+        ui.strong(if session.items {
+            "Item database"
+        } else if session.duplicates {
             "Duplicates"
         } else if session.shrines {
             "Shrines"
@@ -179,7 +245,15 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
         });
     });
     ui.horizontal(|ui| {
-        if session.wizard {
+        if session.items {
+            if ui
+                .button("Read again")
+                .on_hover_text("read the game and the savegames again")
+                .clicked()
+            {
+                session.read_items();
+            }
+        } else if session.wizard {
             if ui
                 .button(if session.shrines { "Read again" } else { "Plan" })
                 .on_hover_text("shown only, nothing is written into a savegame")
@@ -340,6 +414,9 @@ fn input(session: &mut Session, field: &'static Field, ui: &mut egui::Ui, label:
 fn status(session: &Session, ui: &mut egui::Ui) {
     if let Some(message) = &session.message {
         ui.colored_label(Color32::from_rgb(0xE0, 0x60, 0x50), message);
+    }
+    if session.items {
+        return;
     }
     if session.wizard {
         if session.shrines {

@@ -10,9 +10,10 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::copies;
-use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut, WIZARD_FIELDS};
+use crate::form::{FIELDS, Field, Form, Kind, List, RuledOut, SHOP_FIELDS, Shop, WIZARD_FIELDS};
 use crate::guide::{self, Guide, Line, LineKind};
 use crate::item::Slot;
+use crate::itemdb;
 use crate::optimize::Score;
 use crate::paths::{Environment, GamePaths, PathSettings};
 use crate::report::{self, Proposal};
@@ -31,6 +32,37 @@ struct Job {
     stop: Arc<AtomicBool>,
     started: Instant,
 }
+
+/// What gdr does, as the start screen offers it: the name, and what it
+/// is in two halves of a sentence. [`Session::open_entry`] opens one by
+/// its number.
+pub const START: [(&str, &str, &str); 5] = [
+    (
+        "Gear search",
+        "Propose the best equipment for a character",
+        "from everything it owns, in bags, stash and on mules.",
+    ),
+    (
+        "Build wizard",
+        "Plan skills and devotion for a character or a new one",
+        "from a few questions, level by level and point by point.",
+    ),
+    (
+        "Shrines",
+        "List the devotion shrines a character has restored",
+        "and the open ones, in the order of the story.",
+    ),
+    (
+        "Duplicates",
+        "List the blue items you own more than once,",
+        "with where each copy lies.",
+    ),
+    (
+        "Item database",
+        "Search the epic and legendary items and sets of the game",
+        "by what they give, and remember some to build around.",
+    ),
+];
 
 /// The most names the menu of items shows beside the ticked ones.
 const MENU_ITEMS: usize = 200;
@@ -69,6 +101,18 @@ pub struct Session {
     /// duplicates of blue items, so `shrines` is true as well; it needs
     /// no character.
     pub duplicates: bool,
+    /// True while the item database is shown; `wizard` is false then.
+    pub items: bool,
+    /// The item database, once read.
+    catalog: Option<Vec<itemdb::Entry>>,
+    /// The entries the filters of the form take, by their number in the
+    /// database, and the filters they were found with.
+    found: Vec<usize>,
+    found_for: Option<(Shop, Option<u32>)>,
+    /// The level of every character, read with the item database.
+    levels: Vec<(String, u32)>,
+    /// The name of the item or set whose card is open.
+    pub card: Option<String>,
     /// True when the wizard plans for a new character, not the chosen one.
     pub new_character: bool,
     /// The plan the wizard made last.
@@ -149,6 +193,12 @@ impl Session {
             copied: None,
             shrines: false,
             duplicates: false,
+            items: false,
+            catalog: None,
+            found: Vec::new(),
+            found_for: None,
+            levels: Vec::new(),
+            card: None,
             new_character: false,
             guide: None,
             shrine_list: None,
@@ -285,6 +335,13 @@ impl Session {
 
     /// The lines of the form, in the order both front ends show them.
     pub fn entries(&self) -> Vec<Entry> {
+        if self.items {
+            let mut entries = vec![Entry::Character];
+            entries.extend(SHOP_FIELDS.iter().map(Entry::Field));
+            entries.push(Entry::GameDir);
+            entries.push(Entry::SaveDir);
+            return entries;
+        }
         if self.duplicates {
             return vec![Entry::GameDir, Entry::SaveDir];
         }
@@ -311,12 +368,117 @@ impl Session {
         self.wizard = wizard;
         self.shrines = false;
         self.duplicates = false;
+        self.items = false;
         self.start_screen = false;
+    }
+
+    /// Leaves the start screen for the entry with that number in [`START`].
+    pub fn open_entry(&mut self, entry: usize) {
+        match entry {
+            2 => self.open_shrines(),
+            3 => self.open_duplicates(),
+            4 => self.open_items(),
+            entry => self.open(entry == 1),
+        }
+    }
+
+    /// Leaves the start screen for the item database, which is read when
+    /// it was not read before.
+    pub fn open_items(&mut self) {
+        self.open(false);
+        self.items = true;
+        self.card = None;
+        if self.catalog.is_none() {
+            self.read_items();
+        }
+    }
+
+    /// Reads the item database with what the savegames hold now.
+    pub fn read_items(&mut self) {
+        self.message = None;
+        self.copied = None;
+        self.found_for = None;
+        self.found.clear();
+        let Some(paths) = self.paths.clone() else {
+            self.message = Some("no game to read the items from".to_string());
+            return;
+        };
+        self.levels = itemdb::levels(&paths);
+        match itemdb::load(&paths) {
+            Ok(entries) => self.catalog = Some(entries),
+            Err(error) => self.message = Some(error.to_string()),
+        }
+    }
+
+    /// The items and sets the filters of the form take, in their order.
+    /// The front ends call this before they draw: the list is made again
+    /// only when a filter changed.
+    pub fn found(&mut self) -> Vec<&itemdb::Entry> {
+        let level = self.level();
+        if self.found_for.as_ref() != Some(&(self.form.shop.clone(), level)) {
+            self.found_for = Some((self.form.shop.clone(), level));
+            self.found.clear();
+            let all = self.catalog.as_deref().unwrap_or_default();
+            match self.form.shop.filter(level) {
+                Ok(filter) => {
+                    self.found = filter.positions(all);
+                    self.message = None;
+                }
+                Err(error) => self.message = Some(error.to_string()),
+            }
+        }
+        let all = self.catalog.as_deref().unwrap_or_default();
+        self.found.iter().filter_map(|index| all.get(*index)).collect()
+    }
+
+    /// The level of the chosen character, once the item database is read.
+    pub fn level(&self) -> Option<u32> {
+        let name = self.character()?;
+        self.levels
+            .iter()
+            .find(|(have, _)| have == name)
+            .map(|(_, level)| *level)
+    }
+
+    /// The item or set whose card is open.
+    pub fn open_card(&self) -> Option<&itemdb::Entry> {
+        let name = self.card.as_ref()?;
+        self.catalog.as_ref()?.iter().find(|entry| &entry.name == name)
+    }
+
+    /// True when the item or set is remembered for the chosen character.
+    pub fn is_remembered(&self, name: &str) -> bool {
+        self.form
+            .shop
+            .remembered
+            .iter()
+            .any(|have| have.eq_ignore_ascii_case(name))
+    }
+
+    /// Remembers an item or set for the chosen character, or forgets it
+    /// when it is remembered; "Build around" then offers the remembered
+    /// ones only.
+    pub fn toggle_remembered(&mut self, name: &str) {
+        if self.character().is_none() {
+            self.message = Some("choose the character to remember it for".to_string());
+            return;
+        }
+        let remembered = &mut self.form.shop.remembered;
+        match remembered.iter().position(|have| have.eq_ignore_ascii_case(name)) {
+            Some(at) => {
+                remembered.remove(at);
+            }
+            None => remembered.push(name.to_string()),
+        }
+        // The filters are the same: the list stays as it is.
+        self.found_for = Some((self.form.shop.clone(), self.level()));
+        self.remember();
     }
 
     /// Leaves the start screen for the list of shrines of the chosen
     /// character, which is made at once.
     pub fn open_shrines(&mut self) {
+        self.items = false;
         self.wizard = true;
         self.shrines = true;
         self.duplicates = false;
@@ -327,6 +489,7 @@ impl Session {
     /// Leaves the start screen for the list of the blue items that are
     /// there more than once, which is made at once.
     pub fn open_duplicates(&mut self) {
+        self.items = false;
         self.wizard = true;
         self.shrines = true;
         self.duplicates = true;
@@ -404,6 +567,9 @@ impl Session {
     /// [`Self::note_copied`].
     pub fn copy_text(&self, all: bool) -> Option<String> {
         let name = self.character().unwrap_or("New character");
+        if self.items {
+            return None;
+        }
         let text = if self.wizard {
             let guide = self.shown()?;
             let lines = guide
@@ -464,7 +630,22 @@ impl Session {
                 let picked = self.form.picked(field.id);
                 let ticked = |name: &String| picked.iter().any(|have| have.eq_ignore_ascii_case(name));
                 let wanted = self.menu_filter.to_lowercase();
-                let all = known.as_deref().unwrap_or_default();
+                // With items remembered in the item database, only those.
+                let plain = |name: &str| name.trim_start_matches(crate::wizard::OWNED).to_lowercase();
+                let remembered: Vec<String> = self
+                    .form
+                    .shop
+                    .remembered
+                    .iter()
+                    .map(|name| name.replace(',', "").to_lowercase())
+                    .collect();
+                let all: Vec<String> = known
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|name| remembered.is_empty() || remembered.contains(&plain(name)))
+                    .cloned()
+                    .collect();
                 let mut names: Vec<String> = all.iter().filter(|name| ticked(name)).cloned().collect();
                 names.extend(
                     all.iter()

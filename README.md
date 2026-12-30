@@ -223,8 +223,9 @@ the penalty of the difficulty.
 ### The front ends
 
 The window (`gdr`) and the terminal front end (`gdr --tui`) start with a screen that offers what
-gdr does as four large entries: the gear search, the [build wizard](#the-build-wizard), the
-[shrines](#the-shrines) and the [duplicates](#the-duplicates). An
+gdr does as large entries: the gear search, the [build wizard](#the-build-wizard), the
+[shrines](#the-shrines), the [duplicates](#the-duplicates) and the
+[item database](#the-item-database). An
 entry is opened with a click, or with the arrow keys and `Enter`; `Esc` goes back to that screen.
 
 In the gear search both do the same, one character at a time: choose the character, set the options in the form, search. The form has a field for every
@@ -446,6 +447,45 @@ Dreadmaker Footpads: 3 copies
   the smith has no computed values; it shows `?` and comes last.
 - The list says nothing about which copy to keep, and nothing is written into a savegame: you
   drop what is too much in the game.
+
+### The item database
+
+`gdr --items QUERY` searches every Epic and Legendary item and every set of the game, whether
+you own it or not. In the window and the terminal front end it is the fifth entry of the start
+screen.
+
+```
+$ gdr --items "ring fire level<50"
+Items and sets: 2 found
+Ember Band  (epic ring, level 30)  * owned
+Pack Band  (legendary ring, level 50)
+```
+
+The query is a line of words, and an item has to fit every one of them:
+
+| Word                                       | Finds                                                    |
+|--------------------------------------------|----------------------------------------------------------|
+| `ring`, `amulet`, `head`, `two-hand`, …    | items of that kind; `set` finds sets                     |
+| `epic`, `legendary`                        | items of that rarity                                     |
+| `level<50`, `level<=50`                    | what a character below, or up to, that level can wear    |
+| `owned`                                    | what a character or the shared stash holds               |
+| `fire`, `cold`, `vitality`, …              | resistance to that damage type, or damage of it          |
+| `fire-resistance`, `fire-res`              | resistance to that damage type only                      |
+| `fire-damage`, `fire-dmg`                  | damage of that type only                                 |
+| `pets`, `life`, `armor`, `speed`, `skills` | bonuses to pets, life, armor, attack speed, or skills    |
+| `sort:level`, `sort:feature`               | the lowest level first, or the most of the first feature |
+| anything else                              | a part of the name                                       |
+
+- A query that finds one item or set shows its card: what it asks for, every value by the name
+  of the game's database, the skills it adds to, the pieces and bonuses of a set, and where the
+  copies you own lie.
+- A set counts with all its pieces and its whole bonus, and is owned when every piece is.
+- In the front ends the same filters stand side by side in the form, beside a line for the
+  words: kind, rarity, the highest level to wear it, only owned, the features to tick, and the
+  order. An empty level means the level of the chosen character; `0` lets every level in.
+- Choosing a name opens its card. "Remember" on the card (`r` in the terminal) keeps the item
+  for the chosen character. "Build around" of the [build wizard](#the-build-wizard) then
+  offers only the remembered items of that character; with nothing remembered it offers all.
 
 ### Where the game is
 

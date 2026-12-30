@@ -320,15 +320,25 @@ impl Filter {
 
     /// The entries the filter takes, in its order.
     pub fn find<'a>(&self, entries: &'a [Entry]) -> Vec<&'a Entry> {
-        let mut found: Vec<&Entry> = entries.iter().filter(|entry| self.takes(entry)).collect();
-        let name = |entry: &&Entry| entry.name.to_lowercase();
+        self.positions(entries)
+            .into_iter()
+            .map(|at| &entries[at])
+            .collect()
+    }
+
+    /// The entries the filter takes, in its order, by their places in `entries`.
+    pub fn positions(&self, entries: &[Entry]) -> Vec<usize> {
+        let mut found: Vec<usize> = (0..entries.len())
+            .filter(|at| self.takes(&entries[*at]))
+            .collect();
+        let name = |at: &usize| entries[*at].name.to_lowercase();
         match (self.sort, self.first_feature()) {
-            (Sort::Level, _) => found.sort_by_key(|entry| (entry.level, name(entry))),
+            (Sort::Level, _) => found.sort_by_key(|at| (entries[*at].level, name(at))),
             (Sort::Feature, Some(features)) => {
-                let amount = |entry: &&Entry| {
+                let amount = |at: &usize| {
                     features
                         .iter()
-                        .map(|feature| feature.amount(&entry.stats))
+                        .map(|feature| feature.amount(&entries[*at].stats))
                         .fold(0.0, f32::max)
                 };
                 found.sort_by(|a, b| amount(b).total_cmp(&amount(a)).then(name(a).cmp(&name(b))));
@@ -643,6 +653,16 @@ pub fn load(paths: &GamePaths) -> Result<Vec<Entry>> {
         }
     }
     entries(&data, &characters, &stashes)
+}
+
+/// The level of every character of the save folder, by its name.
+pub fn levels(paths: &GamePaths) -> Vec<(String, u32)> {
+    paths
+        .character_files()
+        .iter()
+        .filter_map(|file| Character::open(file).ok())
+        .map(|hero| (hero.name, hero.level))
+        .collect()
 }
 
 /// The answer to a query on the command line: the list of what it finds,

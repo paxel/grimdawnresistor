@@ -172,10 +172,12 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     harness.run_steps(3);
     harness.get_by_label("What do you want to do?");
     harness.get_by_label("Gear search");
-    harness.get_by_label("Propose the best equipment for a character from everything it owns.");
-    harness.get_by_label("Plan skills and devotion for a character or a new one from a few questions.");
+    harness.get_by_label(
+        "Propose the best equipment for a character from everything it owns, in bags, stash and on mules.",
+    );
     harness.get_by_label("Duplicates");
     harness.get_by_label("List the blue items you own more than once, with where each copy lies.");
+    harness.get_by_label("Item database");
     assert_eq!(harness.query_all_by_label("Character").count(), 0);
     click(&mut harness, "Build wizard", 0);
     assert!(harness.state().wizard && !harness.state().start_screen);
@@ -228,4 +230,27 @@ fn the_window_has_the_build_wizard_as_a_second_mode() {
     assert!(harness.get_all_by_label("Resistance goal").count() > 0);
     assert_eq!(harness.state().form.damage, "physical");
     assert_eq!(harness.state().form.weapons, "two-hand");
+}
+
+#[test]
+fn the_item_database_lists_what_the_filters_find_and_remembers_an_item() {
+    let mut harness = window("ui-items");
+    harness.state_mut().start_screen = true;
+    harness.run_steps(3);
+    click(&mut harness, "Item database", 0);
+    assert!(harness.state().items);
+    // The hero is level 30: the ring for level 60 is not shown.
+    harness.get_by_label("1 items and sets found.");
+    assert_eq!(harness.query_all_by_label_contains("Storm Band").count(), 0);
+    harness.get_by_label("Choose an item or a set on the left to see what it gives.");
+    // A click on the name opens its card, with a button to remember it.
+    click(&mut harness, "Ember Band  (legendary ring, level 20)", 0);
+    harness.get_by_label("Requires level 20");
+    harness.get_by_label("Not owned.");
+    click(&mut harness, "Remember", 0);
+    assert_eq!(harness.state().form.shop.remembered, ["Ember Band"]);
+    harness.get_by_label("Remembered for Hero: Ember Band");
+    harness.get_by_label("[r] Ember Band  (legendary ring, level 20)");
+    click(&mut harness, "Forget", 0);
+    assert!(harness.state().form.shop.remembered.is_empty());
 }

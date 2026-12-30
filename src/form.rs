@@ -78,6 +78,69 @@ pub struct Form {
     pub ruled_out: Vec<RuledOut>,
     /// The answers to the build wizard's questions.
     pub build: Questions,
+    /// The filters of the item database and what was remembered there.
+    pub shop: Shop,
+}
+
+/// What the item database is asked for, as it is typed, and the items
+/// and sets remembered for the character.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shop {
+    /// A line of words, see [`crate::itemdb::Filter::parse`].
+    pub query: String,
+    /// The kind of item, or `set`; empty: any.
+    pub kind: String,
+    /// `epic` or `legendary`; empty: both.
+    pub rarity: String,
+    /// The highest level to wear it; empty: the level of the character,
+    /// `0`: the level does not count.
+    pub level: String,
+    /// Only what the savegames hold.
+    pub owned: bool,
+    /// The features an item must have, with commas between them.
+    pub features: String,
+    /// `name`, `level` or `feature`.
+    pub sort: String,
+    /// The names of the remembered items and sets.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remembered: Vec<String>,
+}
+
+impl Shop {
+    /// What the fixed filters and the line of words ask for together.
+    /// `level` is the level of the character: it counts when neither the
+    /// field nor the line of words names one.
+    pub fn filter(&self, level: Option<u32>) -> Result<crate::itemdb::Filter> {
+        use crate::itemdb::{Feature, Filter, Sort};
+        let words = Filter::parse(&self.query)?;
+        let level = match given(&self.level) {
+            Some(text) => Some(number::<u32>("level", text)?).filter(|level| *level > 0),
+            None if words.level.is_none() => level,
+            None => None,
+        };
+        let fixed = Filter {
+            kinds: given(&self.kind).map(str::to_string).into_iter().collect(),
+            rarity: match given(&self.rarity) {
+                Some("epic") => Some(crate::item::Rarity::Epic),
+                Some("legendary") => Some(crate::item::Rarity::Legendary),
+                _ => None,
+            },
+            level,
+            owned: self.owned,
+            features: self
+                .features
+                .split(',')
+                .filter_map(|name| given(name))
+                .map(|name| {
+                    Feature::parse(name).ok_or_else(|| Error::Input(format!("unknown feature {name}")))
+                })
+                .collect::<Result<_>>()?,
+            sort: Sort::parse(&self.sort)?,
+            ..Filter::default()
+        };
+        Ok(fixed.and(words))
+    }
 }
 
 impl Default for Form {
@@ -106,6 +169,7 @@ impl Default for Form {
             auto: false,
             ruled_out: Vec::new(),
             build: Questions::default(),
+            shop: Shop::default(),
         }
     }
 }
@@ -121,6 +185,84 @@ fn number<T: std::str::FromStr>(what: &str, text: &str) -> Result<T> {
         .parse()
         .map_err(|_| Error::Input(format!("{what}: {text} is not a number")))
 }
+
+const ITEM_KINDS: &[(&str, &str)] = &[
+    ("", "any"),
+    ("head", "head"),
+    ("shoulders", "shoulders"),
+    ("chest", "chest"),
+    ("hands", "hands"),
+    ("waist", "waist"),
+    ("legs", "legs"),
+    ("feet", "feet"),
+    ("amulet", "amulet"),
+    ("ring", "ring"),
+    ("medal", "medal"),
+    ("relic", "relic"),
+    ("one-hand", "one-handed weapon"),
+    ("two-hand", "two-handed weapon"),
+    ("ranged-one-hand", "one-handed ranged weapon"),
+    ("ranged-two-hand", "two-handed ranged weapon"),
+    ("shield", "shield"),
+    ("off-hand", "caster off-hand"),
+    ("set", "set"),
+];
+const RARITIES: &[(&str, &str)] = &[
+    ("", "epic and legendary"),
+    ("epic", "epic"),
+    ("legendary", "legendary"),
+];
+const ORDERS: &[(&str, &str)] = &[
+    ("", "by name"),
+    ("level", "by level"),
+    ("feature", "by the first feature"),
+];
+
+/// The filters of the item database, in the order they are shown.
+pub const SHOP_FIELDS: [Field; 7] = [
+    Field {
+        id: FieldId::ShopQuery,
+        label: "Search",
+        hint: "words: a part of the name, ring, fire, pets, level<50, owned, set, sort:level",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::ShopKind,
+        label: "Kind",
+        hint: "the kind of item, or a set",
+        kind: Kind::Choice(ITEM_KINDS),
+    },
+    Field {
+        id: FieldId::ShopRarity,
+        label: "Rarity",
+        hint: "epic, legendary or both",
+        kind: Kind::Choice(RARITIES),
+    },
+    Field {
+        id: FieldId::ShopLevel,
+        label: "Wearable up to level",
+        hint: "the highest level an item may ask for; empty: the character's level, 0: any",
+        kind: Kind::Text,
+    },
+    Field {
+        id: FieldId::ShopOwned,
+        label: "Only owned",
+        hint: "only what a character or the shared stash holds",
+        kind: Kind::Flag,
+    },
+    Field {
+        id: FieldId::ShopFeatures,
+        label: "Features",
+        hint: "what the item must give, every one of them",
+        kind: Kind::Pick(List::Features),
+    },
+    Field {
+        id: FieldId::ShopSort,
+        label: "Order",
+        hint: "by name, by level, or the most of the first feature first",
+        kind: Kind::Choice(ORDERS),
+    },
+];
 
 /// The questions of the build wizard, in the order they are asked.
 pub const WIZARD_FIELDS: [Field; 13] = [
@@ -344,6 +486,13 @@ pub enum FieldId {
     BuildContent,
     BuildKeep,
     BuildAround,
+    ShopQuery,
+    ShopKind,
+    ShopRarity,
+    ShopLevel,
+    ShopOwned,
+    ShopFeatures,
+    ShopSort,
 }
 
 /// How a field is filled in.
@@ -374,6 +523,8 @@ pub enum List {
     /// The items and sets a build can be made around; only the session
     /// knows them.
     Items,
+    /// What an item of the item database can give.
+    Features,
 }
 
 impl List {
@@ -387,6 +538,10 @@ impl List {
                 .collect(),
             Self::Resistances => Resistance::ALL.iter().map(|r| r.name().to_string()).collect(),
             Self::Slots => Slot::ALL.iter().map(|slot| slot.name().to_string()).collect(),
+            Self::Features => crate::itemdb::Feature::all()
+                .into_iter()
+                .map(|feature| feature.name())
+                .collect(),
             Self::Mules | Self::Skills | Self::Items => Vec::new(),
         }
     }
@@ -575,6 +730,12 @@ impl Form {
             FieldId::BuildContent => &self.build.content,
             FieldId::BuildKeep => &self.build.keep,
             FieldId::BuildAround => &self.build.around,
+            FieldId::ShopQuery => &self.shop.query,
+            FieldId::ShopKind => &self.shop.kind,
+            FieldId::ShopRarity => &self.shop.rarity,
+            FieldId::ShopLevel => &self.shop.level,
+            FieldId::ShopFeatures => &self.shop.features,
+            FieldId::ShopSort => &self.shop.sort,
             FieldId::Target => &self.target,
             FieldId::Resistances => &self.resistances,
             FieldId::Weapons => &self.weapons,
@@ -584,7 +745,11 @@ impl Form {
             FieldId::Lock => &self.lock,
             FieldId::TimeLimit => &self.time_limit,
             FieldId::Threads => &self.threads,
-            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec | FieldId::Auto => "",
+            FieldId::MulesAll
+            | FieldId::ReplaceComponents
+            | FieldId::Respec
+            | FieldId::Auto
+            | FieldId::ShopOwned => "",
         }
     }
 
@@ -612,6 +777,12 @@ impl Form {
             FieldId::BuildContent => &mut self.build.content,
             FieldId::BuildKeep => &mut self.build.keep,
             FieldId::BuildAround => &mut self.build.around,
+            FieldId::ShopQuery => &mut self.shop.query,
+            FieldId::ShopKind => &mut self.shop.kind,
+            FieldId::ShopRarity => &mut self.shop.rarity,
+            FieldId::ShopLevel => &mut self.shop.level,
+            FieldId::ShopFeatures => &mut self.shop.features,
+            FieldId::ShopSort => &mut self.shop.sort,
             FieldId::Target => &mut self.target,
             FieldId::Resistances => &mut self.resistances,
             FieldId::Weapons => &mut self.weapons,
@@ -621,7 +792,11 @@ impl Form {
             FieldId::Lock => &mut self.lock,
             FieldId::TimeLimit => &mut self.time_limit,
             FieldId::Threads => &mut self.threads,
-            FieldId::MulesAll | FieldId::ReplaceComponents | FieldId::Respec | FieldId::Auto => return None,
+            FieldId::MulesAll
+            | FieldId::ReplaceComponents
+            | FieldId::Respec
+            | FieldId::Auto
+            | FieldId::ShopOwned => return None,
         })
     }
 
@@ -632,6 +807,7 @@ impl Form {
             FieldId::ReplaceComponents => Some(&mut self.replace_components),
             FieldId::Respec => Some(&mut self.respec),
             FieldId::Auto => Some(&mut self.auto),
+            FieldId::ShopOwned => Some(&mut self.shop.owned),
             _ => None,
         }
     }
@@ -643,6 +819,7 @@ impl Form {
             FieldId::ReplaceComponents => self.replace_components,
             FieldId::Respec => self.respec,
             FieldId::Auto => self.auto,
+            FieldId::ShopOwned => self.shop.owned,
             _ => false,
         }
     }
