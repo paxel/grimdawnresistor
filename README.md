@@ -549,11 +549,14 @@ screen.
 $ gdr --locked
 ```
 
-- For each: its name, what the game writes on it while it is locked, each item it takes
+- For each: its name, where it stands (above or below the ground, and the riftgate whose
+  area it is in), what the game writes on it while it is locked, each item it takes
   or needs, where you hold that item (which character and bag, which stash tab), and what the
   game tells you when you use the door, which often says what to expect behind it.
-- The doors of the base game come first, then those of each expansion; within these by name.
-  The game data does not tell the order of the story for them.
+- The list follows the story: the acts are the pages of the riftgate map of the game, in
+  their order; within an act the list goes by the area. A place whose piece of the world has
+  no area on that map comes last.
+- Finding the places reads the whole map of the game, which takes some seconds.
 - The list comes from the scripts of the game: a door, a lever or a spot to walk into is
   listed when its script asks the player for an item. A spot that the game gives no name is
   shown with the name of its file.

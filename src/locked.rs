@@ -13,6 +13,7 @@ use crate::itemdb::places;
 use crate::paths::GamePaths;
 use crate::quests::plain;
 use crate::stash::SharedStash;
+use crate::world::{Spot, World};
 use crate::{Error, Result};
 
 /// The fields of a record that name a function of the scripts.
@@ -23,6 +24,8 @@ const HOOKS: [&str; 5] = [
     "onEnter",
     "onInside",
 ];
+/// The areas of the riftgate map: the letter of the page follows.
+const AREAS: &str = "records/ui/riftgatemap/locations/riftgatemap1";
 /// The records the makers of the game left over from trying things out.
 const SANDBOX: &str = "records/sandbox/";
 /// An item a door asks for.
@@ -41,6 +44,16 @@ pub struct Place {
     /// Which part of the game the script of the door came with: 0 is the
     /// base game, 1 the first expansion.
     pub pack: u32,
+    /// The part of the story the door stands in, counted from 1: the
+    /// page of the riftgate map with its area. `None` for a door whose
+    /// piece of the world was not found or has no area on that map.
+    pub act: Option<u32>,
+    /// Where the door stands, in words; empty when its piece of the
+    /// world was not found.
+    pub place: String,
+    /// The records of the database that are this door, one for each
+    /// look of it.
+    pub records: Vec<String>,
     /// The name of the door.
     pub name: String,
     /// What the game writes on the door while it is locked.
@@ -137,8 +150,8 @@ fn shown(game: &GameData, tag: Option<&str>) -> String {
     plain(text.trim_start_matches('~'))
 }
 
-/// The doors that ask for an item: the base game first, then the
-/// expansions, by name. `held` tells where the savegames hold an item,
+/// The doors that ask for an item, without their places: the base game
+/// first, then the expansions, by name. `held` tells where the savegames hold an item,
 /// by its record.
 pub fn doors(
     game: &GameData,
@@ -215,27 +228,87 @@ pub fn doors(
                 held: held.get(&item).cloned().unwrap_or_default(),
             });
         }
-        let place = Place {
-            pack: pack.unwrap_or(0),
-            name: title,
-            sign,
-            wants,
-            notes,
-        };
         // The same door stands in the database once for each look of it.
-        if !found
-            .iter()
-            .any(|have| have.name == place.name && have.wants == place.wants)
+        match found
+            .iter_mut()
+            .find(|have| have.name == title && have.wants == wants)
         {
-            found.push(place);
+            Some(have) => have.records.push(name),
+            None => found.push(Place {
+                pack: pack.unwrap_or(0),
+                act: None,
+                place: String::new(),
+                records: vec![name],
+                name: title,
+                sign,
+                wants,
+                notes,
+            }),
         }
     }
     found.sort_by(|a, b| (a.pack, &a.name).cmp(&(b.pack, &b.name)));
     Ok(found)
 }
 
-/// The doors of the game that ask for an item, with where the items lie
-/// in the savegames of all characters and in the shared stashes.
+/// Puts the doors where the world has them, and into the order of the
+/// story: by the page of the riftgate map, then by the area, then by
+/// name; the doors without an area come last. `pieces` tells the file
+/// and the place of the piece of the world that holds a record.
+pub fn locate(doors: &mut [Place], game: &GameData, pieces: &HashMap<String, (String, Spot)>) -> Result<()> {
+    // The pages of the riftgate map follow the story: the letter of a
+    // page stands in the names of its areas.
+    let mut pages: Vec<char> = game
+        .db
+        .record_names()
+        .filter_map(|name| name.strip_prefix(AREAS)?.chars().next())
+        .collect();
+    pages.sort_unstable();
+    pages.dedup();
+    for door in doors.iter_mut() {
+        let Some((file, spot)) = door.records.iter().find_map(|record| pieces.get(record)) else {
+            continue;
+        };
+        let depth = if spot.surface {
+            "above the ground"
+        } else {
+            "below the ground"
+        };
+        let area = match game.db.record(&spot.zone)? {
+            Some(fields) if !spot.zone.is_empty() => shown(game, fields.text("TeleportNameTag")),
+            _ => String::new(),
+        };
+        if area.is_empty() {
+            let piece = file.rsplit(['/', '\\']).next().unwrap_or_default();
+            let piece = piece.strip_suffix(".lvl").unwrap_or(piece);
+            door.place = format!("{depth}, in the piece {piece} of the world, which has no riftgate area");
+            continue;
+        }
+        door.place = format!("{depth}, in the area of the {area}");
+        door.act = spot
+            .zone
+            .strip_prefix(AREAS)
+            .and_then(|rest| rest.chars().next())
+            .and_then(|page| pages.iter().position(|have| *have == page))
+            .map(|at| at as u32 + 1);
+    }
+    doors.sort_by(|a, b| {
+        let key = |door: &Place| {
+            (
+                door.act.is_none(),
+                door.act.unwrap_or(door.pack),
+                door.act.map(|_| door.place.clone()),
+                door.name.clone(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    Ok(())
+}
+
+/// The doors of the game that ask for an item, in the order of the
+/// story, with where the items lie in the savegames of all characters
+/// and in the shared stashes. Finding the doors in the world reads the
+/// whole map of the game, which takes seconds.
 pub fn listing(paths: &GamePaths) -> Result<Vec<Place>> {
     let game = GameData::open(paths)?;
     let mut characters = Vec::new();
@@ -249,26 +322,34 @@ pub fn listing(paths: &GamePaths) -> Result<Vec<Place>> {
             stashes.push(SharedStash::open(&file)?);
         }
     }
-    doors(&game, &game_functions(paths)?, &places(&characters, &stashes))
+    let mut doors = doors(&game, &game_functions(paths)?, &places(&characters, &stashes))?;
+    // Without the map of the world the doors have no places.
+    if let Ok(world) = World::open(paths) {
+        let records: Vec<String> = doors.iter().flat_map(|door| door.records.clone()).collect();
+        locate(&mut doors, &game, &world.pieces_with(paths, &records)?)?;
+    }
+    Ok(doors)
 }
 
-/// The list as text: the doors of the base game, then of each expansion.
+/// The list as text: the doors by the part of the story.
 pub fn report(doors: &[Place]) -> String {
     let mut out = "Locked places: what asks for an item\n".to_string();
-    let mut part = 0;
+    let mut part = None;
     for (n, door) in doors.iter().enumerate() {
-        if n == 0 || part != door.pack {
-            part = door.pack;
+        if n == 0 || part != door.act {
+            part = door.act;
             out += &match part {
-                0 => "\nBase game\n".to_string(),
-                n => format!("\nExpansion {n}\n"),
+                Some(act) => format!("\nAct {act}\n"),
+                None => "\nNo area of the riftgate map\n".to_string(),
             };
         }
-        out += &format!("  {}", door.name);
-        if !door.sign.is_empty() {
-            out += &format!(" - on the door: {}", door.sign);
+        out += &format!("  {}\n", door.name);
+        if !door.place.is_empty() {
+            out += &format!("     where: {}\n", door.place);
         }
-        out.push('\n');
+        if !door.sign.is_empty() {
+            out += &format!("     on the door: {}\n", door.sign);
+        }
         for want in &door.wants {
             let verb = if want.taken { "takes" } else { "needs" };
             let held = match want.held.is_empty() {

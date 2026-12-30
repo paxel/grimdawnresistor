@@ -6,12 +6,15 @@
 
 use std::collections::HashMap;
 
-use crate::arc::read_start;
+use crate::arc::{read_pieces, read_start};
 use crate::character::ObjectId;
 use crate::paths::GamePaths;
 use crate::{Error, Result};
 
 const WORLD_MAP: &str = "world001.map";
+/// How much of a piece of the map file is kept for a name that the
+/// next piece ends.
+const KEPT: usize = 512;
 /// The part of a map file that lists the objects of its groups.
 const GROUPS: u32 = 17;
 /// The part of a map file that lists the pieces of the world.
@@ -36,6 +39,10 @@ pub struct Level {
     pub zone: String,
     /// The file of the piece.
     pub file: String,
+    /// Where the content of the piece starts in the map file, and its
+    /// length.
+    pub at: usize,
+    pub len: usize,
 }
 
 /// An object of a group of the world map.
@@ -130,6 +137,7 @@ fn levels(data: &[u8]) -> Option<HashMap<LevelId, Level>> {
         let (_, next) = text(data, next)?;
         let (_, next) = text(data, next)?;
         let (file, next) = text(data, next)?;
+        let (start, len) = (number(data, next)? as usize, number(data, next + 4)? as usize);
         at = next + 8;
         found.insert(
             id,
@@ -137,6 +145,8 @@ fn levels(data: &[u8]) -> Option<HashMap<LevelId, Level>> {
                 origin,
                 zone: crate::arz::normalize(&zone),
                 file,
+                at: start,
+                len,
             },
         );
     }
@@ -261,15 +271,89 @@ impl World {
     /// piece is not in the list.
     pub fn place(&self, object: &Object) -> Option<Spot> {
         let level = self.levels.get(&object.level)?;
-        let x = level.origin[0] + object.local[0];
-        let z = level.origin[2] + object.local[2];
+        Some(Self::spot(level, object.local))
+    }
+
+    /// The place of a point of a piece on the map of the game.
+    fn spot(level: &Level, local: [f32; 3]) -> Spot {
+        let x = level.origin[0] + local[0];
+        let z = level.origin[2] + local[2];
         let (sin, cos) = TURN_DEGREES.to_radians().sin_cos();
         let file = level.file.rsplit(['/', '\\']).next().unwrap_or_default();
-        Some(Spot {
+        Spot {
             east: x * cos - z * sin,
             south: x * sin + z * cos,
             surface: file.to_ascii_lowercase().starts_with("region0"),
             zone: level.zone.clone(),
-        })
+        }
+    }
+
+    /// The pieces of the world that hold these records, by the records:
+    /// for each the file of the first piece that names it and the place
+    /// of that piece. A piece lists the records of the things that stand
+    /// in it; where in the piece a thing stands is not read. This reads
+    /// the whole map file, which takes seconds.
+    pub fn pieces_with(
+        &self,
+        paths: &GamePaths,
+        records: &[String],
+    ) -> Result<HashMap<String, (String, Spot)>> {
+        let mut found = HashMap::new();
+        let Some(archive) = paths.level_archives().pop() else {
+            return Ok(found);
+        };
+        let mut levels: Vec<&Level> = self.levels.values().filter(|level| level.len > 0).collect();
+        levels.sort_by_key(|level| level.at);
+        let wanted: Vec<(&String, Vec<u8>)> = records
+            .iter()
+            .map(|record| (record, crate::arz::normalize(record).into_bytes()))
+            .collect();
+        // The end of the piece before, so that a name cut in two is seen.
+        let mut data: Vec<u8> = Vec::new();
+        let mut seen = 0usize;
+        let mut base = 0usize;
+        read_pieces(&archive, WORLD_MAP, |piece| {
+            data.drain(..data.len().saturating_sub(KEPT));
+            let kept = data.len();
+            base = seen - kept;
+            data.extend_from_slice(piece);
+            seen += piece.len();
+            let mut from = kept.saturating_sub(3);
+            while let Some(dot) = data[from..].iter().position(|byte| *byte == b'.') {
+                let dot = from + dot;
+                from = dot + 1;
+                let Some(end) = data.get(dot + 1..dot + 4) else {
+                    break;
+                };
+                if !end.eq_ignore_ascii_case(b"dbr") {
+                    continue;
+                }
+                let name = &data[..dot + 4];
+                for (record, bytes) in &wanted {
+                    let matches = name.len() >= bytes.len()
+                        && name[name.len() - bytes.len()..].iter().zip(bytes).all(
+                            |(have, want)| match have {
+                                b'\\' => *want == b'/',
+                                have => have.to_ascii_lowercase() == *want,
+                            },
+                        );
+                    if !matches || found.contains_key(*record) {
+                        continue;
+                    }
+                    let at = base + dot;
+                    let index = levels.partition_point(|level| level.at <= at);
+                    if let Some(level) = index.checked_sub(1).map(|n| levels[n])
+                        && at < level.at + level.len
+                    {
+                        found.insert(
+                            (*record).clone(),
+                            (level.file.clone(), Self::spot(level, [0.0; 3])),
+                        );
+                    }
+                }
+            }
+            true
+        })?;
+        Ok(found)
     }
 }

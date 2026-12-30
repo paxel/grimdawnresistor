@@ -440,6 +440,29 @@ pub type MapLevel<'a> = (u8, [i32; 3], &'a str, &'a str);
 
 /// The start of a world map with these objects and these pieces.
 pub fn placed_world_map(objects: &[MapObject], levels: &[MapLevel]) -> Vec<u8> {
+    filled_world_map(objects, levels, &[])
+}
+
+/// A world map with these objects and these pieces, and behind them the
+/// content of some of the pieces, by their numbers.
+pub fn filled_world_map(objects: &[MapObject], levels: &[MapLevel], contents: &[(u8, &[u8])]) -> Vec<u8> {
+    // Where a content lies depends on the length of what stands before
+    // it: built once without the places, then with them.
+    let start = world_map_parts(objects, levels, &[]).len();
+    let mut places = Vec::new();
+    let mut at = start;
+    for (number, content) in contents {
+        places.push((*number, at as u32, content.len() as u32));
+        at += content.len();
+    }
+    let mut map = world_map_parts(objects, levels, &places);
+    for (_, content) in contents {
+        map.extend(*content);
+    }
+    map
+}
+
+fn world_map_parts(objects: &[MapObject], levels: &[MapLevel], places: &[(u8, u32, u32)]) -> Vec<u8> {
     let mut groups = Vec::new();
     groups.extend(16u32.to_le_bytes());
     groups.extend(b"Devotion Shrines");
@@ -475,7 +498,12 @@ pub fn placed_world_map(objects: &[MapObject], levels: &[MapLevel]) -> Vec<u8> {
                 list.extend((text.len() as u32).to_le_bytes());
                 list.extend(text.as_bytes());
             }
-            list.extend([0u8; 8]);
+            let (at, len) = places
+                .iter()
+                .find(|(have, _, _)| have == number)
+                .map_or((0, 0), |(_, at, len)| (*at, *len));
+            list.extend(at.to_le_bytes());
+            list.extend(len.to_le_bytes());
         }
         map.extend(1u32.to_le_bytes());
         map.extend((list.len() as u32).to_le_bytes());
@@ -981,7 +1009,12 @@ impl TestGame {
         // Foggy Bank stands 640 m from the riftgate of the town, to whose
         // area it belongs, and 300 m from the one of the hill. Old Town
         // lies below the ground, and the piece of Far Realm is not listed.
-        let map = placed_world_map(
+        // The cave holds the second look of the vault of the locked
+        // places, the far piece their cellar.
+        let far = "records/ui/riftgatemap/locations/riftgatemap1c_far.dbr";
+        self.arz.record(far, &[("TeleportNameTag", text("tagRiftFar"))]);
+        self.texts.push_str("tagRiftFar=Far Rift\n");
+        let map = filled_world_map(
             &[
                 (
                     1,
@@ -1037,6 +1070,11 @@ impl TestGame {
                     "Levels/Undergrounds/RegionUG_Cave_A01.lvl",
                 ),
                 (13, [896, 0, 0], hill, "Levels/Region0A003.lvl"),
+                (14, [9000, 0, 9000], far, "Levels/Region0C001.lvl"),
+            ],
+            &[
+                (12, b"LVL\x0e\x1c\0\0\0Records/Doors/Vault_B.dbr\x04\0\0\0rest"),
+                (14, b"\x18\0\0\0records/doors/cellar.dbr"),
             ],
         );
         write_arc_bytes(

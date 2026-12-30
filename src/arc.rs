@@ -169,6 +169,21 @@ pub fn read_archive(data: &[u8], label: &str) -> Result<Vec<(String, Vec<u8>)>> 
 /// loading the archive: level archives are several gigabytes large. The file
 /// is named by the end of its path; `None` when the archive has no such file.
 pub fn read_start(path: &Path, name_end: &str, len: usize) -> Result<Option<Vec<u8>>> {
+    let mut content = Vec::new();
+    let found = read_pieces(path, name_end, |piece| {
+        content.extend_from_slice(piece);
+        content.len() < len
+    })?;
+    content.truncate(len);
+    Ok(found.then_some(content))
+}
+
+/// One file of an archive piece by piece, as the archive stores it, read
+/// from disk without loading the archive or the file as a whole. `each`
+/// gets the pieces in their order and says whether it wants the next.
+/// The file is named by the end of its path; false when the archive has
+/// no such file.
+pub fn read_pieces(path: &Path, name_end: &str, mut each: impl FnMut(&[u8]) -> bool) -> Result<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let label = path.display().to_string();
     let io = |e| Error::io(path, e);
@@ -210,11 +225,7 @@ pub fn read_start(path: &Path, name_end: &str, len: usize) -> Result<Option<Vec<
         if !name.ends_with(name_end) {
             continue;
         }
-        let mut content = Vec::new();
         for part in first_part..first_part + parts {
-            if content.len() >= len {
-                break;
-            }
             let mut header = Cursor::new(&tables, &label);
             header.seek(part * PART_SIZE)?;
             let offset = header.usize()?;
@@ -223,16 +234,18 @@ pub fn read_start(path: &Path, name_end: &str, len: usize) -> Result<Option<Vec<
             let mut bytes = vec![0u8; compressed];
             file.seek(SeekFrom::Start(offset as u64)).map_err(io)?;
             file.read_exact(&mut bytes).map_err(io)?;
-            if compressed == size {
-                content.extend(bytes);
+            let more = if compressed == size {
+                each(&bytes)
             } else {
                 let plain = lz4_flex::block::decompress(&bytes, size)
                     .map_err(|e| Error::format(label.clone(), format!("cannot decompress {name}: {e}")))?;
-                content.extend(plain);
+                each(&plain)
+            };
+            if !more {
+                break;
             }
         }
-        content.truncate(len);
-        return Ok(Some(content));
+        return Ok(true);
     }
-    Ok(None)
+    Ok(false)
 }

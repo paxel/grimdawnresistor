@@ -294,7 +294,7 @@ fn the_window_lists_the_locked_places() {
     click(&mut harness, "Locked places", 0);
     assert!(harness.state().locked);
     harness.get_by_label("Locked places: what asks for an item");
-    harness.get_by_label("  Vault Door - on the door: Sealed (Needs a Vault Key)");
+    harness.get_by_label("     where: below the ground, in the area of the Town Rift");
     harness.get_by_label("     needs Old Bone - not owned");
     assert!(harness.state().sketches().is_empty());
 }

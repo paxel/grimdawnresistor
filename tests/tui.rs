@@ -837,8 +837,10 @@ fn the_locked_places_are_listed() {
     let text = screen(&mut tui);
     for part in [
         " Locked places ",
-        "Base game",
-        "Vault Door - on the door: Sealed (Needs a Vault Key)",
+        "Act 1",
+        "Vault Door",
+        "where: below the ground, in the area of the Town Rift",
+        "on the door: Sealed (Needs a Vault Key)",
         "takes Vault Key - owned: Hero, bag 1",
         "needs Old Bone - not owned",
     ] {

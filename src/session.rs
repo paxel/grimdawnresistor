@@ -440,9 +440,7 @@ impl Session {
                             row if row.ends_with(" - not owned") => LineKind::Turn,
                             row if row.starts_with("     ") => LineKind::Note,
                             row if row.starts_with("  ") => LineKind::Step,
-                            row if row.starts_with("Base game") || row.starts_with("Expansion ") => {
-                                LineKind::Title
-                            }
+                            row if row.starts_with("Act ") || row.starts_with("No area ") => LineKind::Title,
                             _ => LineKind::Note,
                         },
                         text: line.to_string(),
