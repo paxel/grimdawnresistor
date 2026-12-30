@@ -95,9 +95,10 @@ pub struct Route {
     /// the game lets out at one of several, and nothing when the world
     /// map does not tell it.
     pub far: Vec<(u32, &'static str)>,
-    /// The riftgate the game counts the area of the shrine to, when that
-    /// is another one than the nearest.
-    pub area: Option<String>,
+    /// The area the shrine stands in: below the ground its name, above
+    /// the ground the riftgate the game counts it to. Empty when the
+    /// game data names neither.
+    pub place: String,
 }
 
 /// The shrines of the game with what a character has done with them.
@@ -297,7 +298,7 @@ pub fn shrines(paths: &GamePaths, game: &GameData, character: &Character) -> Res
     let reach = Reach::of(&gate_list, &doors);
     for shrine in &mut list {
         if let Some(spot) = &shrine.spot {
-            shrine.route = route(game, spot, shrine.place, &gates, &doors, &reach)?;
+            shrine.route = route(game, spot, shrine.place, &gates, &doors, &reach, &names)?;
         }
     }
     list.sort_by(|a, b| order(&a.record).cmp(&order(&b.record)));
@@ -567,6 +568,7 @@ fn route(
     gates: &[(String, Gate)],
     doors: &[Door],
     reach: &Reach,
+    names: &HashMap<usize, String>,
 ) -> Result<Option<Route>> {
     let tag = match game.db.record(&spot.zone)? {
         Some(zone) => zone.text("TeleportNameTag").map(str::to_string),
@@ -576,6 +578,16 @@ fn route(
         .iter()
         .find(|(have, _)| Some(have) == tag.as_ref())
         .map(|(_, gate)| gate.name.clone());
+    let place_name = match spot.surface {
+        true => area
+            .as_ref()
+            .map(|gate| format!("the area of {gate}"))
+            .unwrap_or_default(),
+        false => match place.and_then(|place| names.get(&place)) {
+            Some(name) => format!("below the ground in {name}"),
+            None => "below the ground".to_string(),
+        },
+    };
     let nearest = |same: bool| {
         gates
             .iter()
@@ -590,7 +602,7 @@ fn route(
         gate: gate.name.clone(),
         steps: Vec::new(),
         far: vec![far(spot, &gate.spot)],
-        area: area.clone().filter(|area| *area != gate.name),
+        place: place_name.clone(),
     };
     if let Some(gate) = nearest(true) {
         return Ok(Some(straight(gate)));
@@ -638,7 +650,7 @@ fn route(
                 gate: gate.name.clone(),
                 steps,
                 far: last,
-                area: None,
+                place: place_name,
             }));
         }
     }
@@ -647,7 +659,7 @@ fn route(
             gate,
             steps: Vec::new(),
             far: Vec::new(),
-            area: None,
+            place: place_name.clone(),
         }));
     }
     Ok(nearest(false).map(straight))
@@ -908,14 +920,14 @@ fn ways(listing: &Listing) -> String {
                     1 => "through 1 entrance:".to_string(),
                     n => format!("through {n} entrances:"),
                 },
-                Some(Route { far, area, .. }) if !far.is_empty() => {
+                Some(Route { far, place, .. }) if !far.is_empty() => {
                     let (metres, direction) = far[0];
-                    match area {
-                        Some(area) => format!("{metres} m {direction}; the area belongs to {area}"),
-                        None => format!("{metres} m {direction}"),
+                    match place.is_empty() {
+                        false => format!("{metres} m {direction}, in {place}"),
+                        true => format!("{metres} m {direction}"),
                     }
                 }
-                Some(_) => "below the ground, in the area of this riftgate; the way is not told".to_string(),
+                Some(route) => format!("{}; the way is not told", route.place),
                 None => String::new(),
             };
             let row = format!(
@@ -963,11 +975,15 @@ pub fn chain(listing: &Listing, shrine: &Shrine) -> Vec<String> {
         };
         lines.push(format!("{place}: {} -> to {}{locked}", door.name, door.leads));
     }
+    let place = match route.place.is_empty() {
+        false => format!(", in {}", route.place.trim_start_matches("below the ground in ")),
+        true => String::new(),
+    };
     lines.push(match route.far.as_slice() {
-        [] => "the shrine: the game data does not tell where the entrance lets out".to_string(),
-        [one] => format!("{}: the shrine", said(one)),
+        [] => format!("the shrine{place}: the game data does not tell where the entrance lets out"),
+        [one] => format!("{}: the shrine{place}", said(one)),
         several => format!(
-            "the entrance lets out at one of {} places; from there {}: the shrine",
+            "the entrance lets out at one of {} places; from there {}: the shrine{place}",
             several.len(),
             several.iter().map(said).collect::<Vec<_>>().join(" or ")
         ),

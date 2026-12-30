@@ -443,25 +443,26 @@ trip clears several:
 Ways to the open shrines, by riftgate
 
 Old Arkovia Rift
-   - E -  Act 2   Rocky Coast         160 m south-east
+   - E -  Act 2   Rocky Coast         160 m south-east, in the area of Old Arkovia Rift
 
 Broken Hills Rift
    N E -  Act 2   Arkovian Undercity  through 3 entrances:
             80 m north-east: Ruin Entrance -> to Ruins Old Arkovia
             150 m north-west: Ruin Entrance -> to Ruins Old Arkovia
             90 m north: Ruin Entrance -> to Arkovian Undercity
-            50 m west: the shrine
+            50 m west: the shrine, in Arkovian Undercity
 
 Twin Falls Rift
-   - E -  Act 2   Old Arkovia         130 m south-east; the area belongs to Old Arkovia Rift
+   - E -  Act 2   Old Arkovia         130 m south-east, in the area of Old Arkovia Rift
 ```
 
 - A shrine is open here when it is not restored on a difficulty the character plays on: normal,
   and every difficulty it has restored a shrine on. `N`, `E` and `U` say on which.
 - A shrine that stands in the area of a riftgate stands under the nearest one, with the metres
-  and the direction from it in a straight line: walls are not known. When the game counts the
-  area of the shrine to another riftgate, the row names that one too; it can be the better
-  start.
+  and the direction from it in a straight line: walls are not known.
+- Every way names the area the shrine stands in: below the ground its name, above the ground
+  the riftgate the game counts the area to. When that is another riftgate than the nearest,
+  it can be the better start.
 - A shrine behind entrances, in a cave, a cellar or behind a rift, has the whole way: from
   the riftgate the metres and the direction to the entrance, what the entrance is called and
   the area it leads to, then from where it lets out to the next one, and at the end to the

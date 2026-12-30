@@ -195,12 +195,12 @@ fn an_open_shrine_has_a_way_from_a_riftgate() {
         "Ways to the open shrines, by riftgate\n\
          \n\
          Hill Rift\n   \
-         N E -  Act 1   Foggy Bank  300 m north-west; the area belongs to Town Rift\n\
+         N E -  Act 1   Foggy Bank  300 m north-west, in the area of Town Rift\n\
          \n\
          Town Rift\n   \
          - E -  Act 2   Old Town    through 1 entrance:\n            \
          50 m south: Cave Entrance -> to Old Town\n            \
-         40 m north-east: the shrine\n\
+         40 m north-east: the shrine, in Old Town\n\
          \n\
          No riftgate known\n   \
          N - -  Act 7   Far Realm\n\
@@ -341,7 +341,7 @@ fn a_way_goes_through_the_fewest_entrances_and_says_what_is_not_told() {
         [
             "at one of 2 places, 30 m south-east or 60 m south-east: Dark Rift -> to First Deep",
             "where the game data does not tell: Cave Entrance -> to Burial Hill",
-            "40 m south-east: the shrine",
+            "40 m south-east: the shrine, in Burial Hill",
         ]
     );
     let locked = listing
