@@ -169,6 +169,22 @@ impl GameData {
                 stars,
             });
         }
+        // Constellations that share a name, as the five Crossroads do,
+        // are told apart by the affinity they give.
+        let names: Vec<String> = constellations.iter().map(|c| c.name.clone()).collect();
+        for constellation in &mut constellations {
+            if names.iter().filter(|name| **name == constellation.name).count() > 1 {
+                let gives: Vec<&str> = AFFINITIES
+                    .iter()
+                    .zip(constellation.gives)
+                    .filter(|(_, points)| *points > 0)
+                    .map(|(kind, _)| *kind)
+                    .collect();
+                if !gives.is_empty() {
+                    constellation.name = format!("{} ({})", constellation.name, gives.join(", "));
+                }
+            }
+        }
         Ok(constellations)
     }
 

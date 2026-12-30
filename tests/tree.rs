@@ -602,3 +602,40 @@ fn an_attack_that_builds_charges_is_no_movement() {
         .collect();
     assert_eq!(moves, [("Rush", true), ("Fervor", false)]);
 }
+
+#[test]
+fn constellations_that_share_a_name_are_told_apart_by_what_they_give() {
+    use common::{int, text};
+    let mut g = game("tree-crossroads");
+    g.wizard_records();
+    for (number, affinity) in [(2, "Chaos"), (3, "Order")] {
+        let button = format!("records/ui/skills/devotion/cross_{number}.dbr");
+        let star = format!("records/skills/devotion/cross_{number}.dbr");
+        g.arz.record(
+            &format!("records/ui/skills/devotion/constellations/constellation{number:02}.dbr"),
+            &[
+                ("constellationDisplayTag", text("tagCross")),
+                ("affinityGivenName1", text(affinity)),
+                ("affinityGiven1", int(1)),
+                ("devotionButton1", text(&button)),
+            ],
+        );
+        g.arz.record(&button, &[("skillName", text(&star))]);
+        g.arz.record(&star, &[("Class", text("Skill_Passive"))]);
+    }
+    g.texts.push_str("tagCross=Crossroads\n");
+    g.write();
+    let data = GameData::open(&GamePaths {
+        game_dir: g.game_dir(),
+        save_dir: g.save_dir(),
+    })
+    .unwrap();
+    let names: Vec<String> = data
+        .constellations()
+        .unwrap()
+        .into_iter()
+        .map(|constellation| constellation.name)
+        .collect();
+    // The one that is alone keeps its name.
+    assert_eq!(names, ["Bat", "Crossroads (Chaos)", "Crossroads (Order)"]);
+}
