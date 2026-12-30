@@ -610,6 +610,10 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
         assert!(text.contains(part), "{part} is missing in\n{text}");
     }
     assert!(!text.contains("Masteries"), "{text}");
+    // A page without options of its own is all content: no left pane.
+    let top = text.lines().nth(2).unwrap_or_default();
+    assert!(top.starts_with("┌ Shrines: Hero "), "{top}");
+    assert_eq!(top.matches('┌').count(), 1, "{top}");
     // It has nothing to set: the keys stay with the list.
     press(&mut tui, KeyCode::Tab);
     assert_eq!(tui.pane, Pane::Proposal);
@@ -641,8 +645,7 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     assert!(tui.session.wizard);
     let text = screen(&mut tui);
     for label in [
-        " Build wizard: Hero ",
-        " Build plan ",
+        " Build plan: Hero ",
         "Plan to see the skills and the devotion for the build described on the main page.",
         "s plan",
         "Esc start screen",

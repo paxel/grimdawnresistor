@@ -665,9 +665,17 @@ impl Tui {
         }
         self.areas.start.clear();
         self.draw_status(frame, status);
-        self.draw_form(frame, form);
-        self.draw_menu(frame, form);
-        self.draw_proposal(frame, proposal);
+        // A page without options of its own is all content.
+        if self.session.entries().is_empty() {
+            self.areas.form = Rect::default();
+            self.areas.form_lines.clear();
+            self.areas.menu = None;
+            self.draw_proposal(frame, body);
+        } else {
+            self.draw_form(frame, form);
+            self.draw_menu(frame, form);
+            self.draw_proposal(frame, proposal);
+        }
         let line = self.keys(keys);
         frame.render_widget(Paragraph::new(line).dim(), keys);
     }
@@ -1006,23 +1014,25 @@ impl Tui {
         }
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
+        // A page that is all content names the character itself.
+        let who = self.session.character().unwrap_or("no character");
         let block = Block::bordered().title(if self.session.items {
             match self.session.card.is_some() {
-                true => " Item ",
-                false => " Item database ",
+                true => " Item ".to_string(),
+                false => " Item database ".to_string(),
             }
         } else if self.session.duplicates {
-            " Duplicates "
+            " Duplicates ".to_string()
         } else if self.session.quests {
-            " Quests "
+            " Quests ".to_string()
         } else if self.session.locked {
-            " Locked places "
+            " Locked places ".to_string()
         } else if self.session.shrines {
-            " Shrines "
+            format!(" Shrines: {who} ")
         } else if self.session.wizard {
-            " Build plan "
+            format!(" Build plan: {who} ")
         } else {
-            " Proposal "
+            " Proposal ".to_string()
         });
         // The copy buttons sit in the top border, at its right end.
         self.areas.copy = [Rect::default(); 2];
