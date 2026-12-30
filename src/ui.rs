@@ -520,70 +520,151 @@ pub fn verdict(proposal: &Proposal, took: Option<Duration>) -> String {
 }
 
 /// The sketches under the list of shrines: riftgates as squares,
-/// restored shrines grey, open ones bright with a line from the riftgate
-/// of their way. North is up, as on the map of the game.
-fn sketches(session: &Session, ui: &mut egui::Ui) {
+/// restored shrines grey, open ones bright with the legs of their way,
+/// entrances as rings, bright on the way to an open shrine and faint
+/// otherwise. North is up, as on the map of the game. An entrance opens
+/// the sketch of the area behind it.
+fn sketches(session: &mut Session, ui: &mut egui::Ui) {
+    let mut open = None;
+    if let Some(sketch) = session.area_sketch() {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if ui.button("Back").clicked() {
+                session.leave_area();
+            }
+            ui.label(RichText::new(format!("Sketch of {}", sketch.part)).strong());
+        });
+        ui.label("ring with \"in:\": where the entrance lets out; rings: entrances to further areas");
+        open = sketch_of(&sketch, ui);
+    } else {
+        for sketch in session.sketches() {
+            ui.add_space(12.0);
+            ui.label(RichText::new(format!("Sketch of {}", sketch.part)).strong());
+            ui.label(
+                "squares: riftgates; bright: open shrines; grey: restored; rings: entrances, \
+                 bright on the way to an open shrine; north is up",
+            );
+            open = open.or(sketch_of(&sketch, ui));
+        }
+    }
+    if let Some(door) = open {
+        session.open_area(door);
+    }
+}
+
+/// Draws a sketch, and under it a link for each entrance in it: those on
+/// the way to an open shrine first. Gives the entrance that was chosen,
+/// by its link or by a click on its ring.
+fn sketch_of(sketch: &crate::shrines::Sketch, ui: &mut egui::Ui) -> Option<usize> {
     use crate::shrines::DotKind;
     const GATE: Color32 = Color32::from_rgb(0x70, 0xB0, 0xF0);
     const OPEN: Color32 = Color32::from_rgb(0xFF, 0xD0, 0x40);
     const DONE: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+    const WAY: Color32 = Color32::from_rgb(0xFF, 0x90, 0x50);
+    const FAINT: Color32 = Color32::from_rgb(0x58, 0x60, 0x70);
+    const ARRIVAL: Color32 = Color32::from_rgb(0x80, 0xE0, 0x90);
     // Room for the names around the dots.
     const EDGE: f32 = 70.0;
-    for sketch in session.sketches() {
-        ui.add_space(12.0);
-        ui.label(RichText::new(format!("Sketch of {}", sketch.part)).strong());
-        ui.label("squares: riftgates; bright: open shrines; grey: restored; north is up");
-        let width = ui.available_width().clamp(360.0, 760.0) - 2.0 * EDGE;
-        let scale = (width / sketch.size[0].max(100.0)).min(420.0 / sketch.size[1].max(100.0));
-        let size = egui::vec2(
-            sketch.size[0] * scale + 2.0 * EDGE,
-            sketch.size[1] * scale + 2.0 * EDGE,
-        );
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        if !ui.is_rect_visible(rect) {
-            continue;
-        }
+    // From this many points a metre on, a faint entrance has its name.
+    const NAMED: f32 = 0.3;
+    let mut chosen = None;
+    let width = ui.available_width().clamp(360.0, 760.0) - 2.0 * EDGE;
+    let scale = (width / sketch.size[0].max(100.0)).min(420.0 / sketch.size[1].max(100.0));
+    let size = egui::vec2(
+        sketch.size[0] * scale + 2.0 * EDGE,
+        sketch.size[1] * scale + 2.0 * EDGE,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let place = |at: [f32; 2]| rect.min + egui::vec2(EDGE + at[0] * scale, EDGE + at[1] * scale);
+    // A click chooses the entrance whose ring is nearest to it.
+    if let Some(click) = response.interact_pointer_pos().filter(|_| response.clicked()) {
+        chosen = sketch
+            .dots
+            .iter()
+            .filter_map(|dot| Some((place(dot.at).distance(click), dot.leads?)))
+            .filter(|(far, _)| *far <= 12.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, door)| door);
+    }
+    if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 4.0, Color32::from_rgb(0x18, 0x1C, 0x24));
-        let place = |at: [f32; 2]| rect.min + egui::vec2(EDGE + at[0] * scale, EDGE + at[1] * scale);
         for (from, to) in &sketch.lines {
             painter.line_segment([place(*from), place(*to)], egui::Stroke::new(1.5, OPEN));
         }
         let font = egui::FontId::proportional(11.0);
-        for dot in &sketch.dots {
+        let small = egui::FontId::proportional(9.0);
+        // The faint entrances first, so that what matters lies on top.
+        let mut dots: Vec<&crate::shrines::Dot> = sketch.dots.iter().collect();
+        dots.sort_by_key(|dot| dot.kind != DotKind::Entrance);
+        for dot in dots {
             let at = place(dot.at);
             let color = match dot.kind {
                 DotKind::Gate => GATE,
                 DotKind::Open => OPEN,
                 DotKind::Restored => DONE,
+                DotKind::Way => WAY,
+                DotKind::Entrance => FAINT,
+                DotKind::Arrival => ARRIVAL,
             };
             match dot.kind {
                 DotKind::Gate => {
                     painter.rect_filled(egui::Rect::from_center_size(at, egui::vec2(8.0, 8.0)), 1.0, color);
                 }
-                _ => {
+                DotKind::Open | DotKind::Restored => {
                     painter.circle_filled(at, 4.0, color);
                 }
+                DotKind::Way | DotKind::Arrival => {
+                    painter.circle_stroke(at, 5.0, egui::Stroke::new(2.0, color));
+                }
+                DotKind::Entrance => {
+                    painter.circle_stroke(at, 3.0, egui::Stroke::new(1.0, color));
+                }
             }
-            // The name of a riftgate above its square, of a shrine below its dot.
+            // The name of a riftgate above its square, of a shrine or an
+            // entrance below its dot.
             let (anchor, shift) = match dot.kind {
                 DotKind::Gate => (egui::Align2::CENTER_BOTTOM, -6.0),
                 _ => (egui::Align2::CENTER_TOP, 6.0),
             };
-            painter.text(
-                at + egui::vec2(0.0, shift),
-                anchor,
-                &dot.name,
-                font.clone(),
-                color,
-            );
+            let (name, font) = match dot.kind {
+                DotKind::Way => (format!("-> {}", dot.name), font.clone()),
+                // In a sketch of kilometres the names of the faint
+                // entrances would lie on top of each other.
+                DotKind::Entrance if scale < NAMED => continue,
+                DotKind::Entrance => (format!("-> {}", dot.name), small.clone()),
+                _ => (dot.name.clone(), font.clone()),
+            };
+            painter.text(at + egui::vec2(0.0, shift), anchor, name, font, color);
         }
     }
+    // The links: each entrance once, those on the way first.
+    let mut links: Vec<(bool, &str, usize)> = Vec::new();
+    for dot in &sketch.dots {
+        if let Some(door) = dot.leads
+            && !links.iter().any(|(_, _, have)| *have == door)
+        {
+            links.push((dot.kind != DotKind::Way, &dot.name, door));
+        }
+    }
+    links.sort();
+    if !links.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for (faint, name, door) in links {
+                let text = RichText::new(format!("-> to {name}")).small();
+                let text = if faint { text } else { text.color(WAY) };
+                if ui.add(egui::Button::new(text).small()).clicked() {
+                    chosen = Some(door);
+                }
+            }
+        });
+    }
+    chosen
 }
 
 /// The plan of the wizard: headings strong, turning points marked like
 /// the tasks of a proposal.
-fn plan(session: &Session, ui: &mut egui::Ui) {
+fn plan(session: &mut Session, ui: &mut egui::Ui) {
     let Some(guide) = session.shown() else {
         return;
     };

@@ -141,6 +141,9 @@ pub struct Session {
     shrine_list: Option<Guide>,
     /// The same shrines with their places, for the sketches of the window.
     shrine_map: Option<shrines::Listing>,
+    /// The entrances the player went through in the sketches, the last
+    /// one last: the sketch of the area behind it is shown.
+    shrine_areas: Vec<usize>,
     /// What that plan was made from: the answers, and for whom.
     planned: Option<(Questions, Option<String>)>,
     /// The skills the menu of "Skills to keep" offers, and for whom.
@@ -227,6 +230,7 @@ impl Session {
             guide: None,
             shrine_list: None,
             shrine_map: None,
+            shrine_areas: Vec::new(),
             planned: None,
             skill_names: std::cell::RefCell::new(None),
             item_names: std::cell::RefCell::new(None),
@@ -689,6 +693,7 @@ impl Session {
             return;
         };
         self.shrine_map = None;
+        self.shrine_areas.clear();
         match shrines::read(paths, &name) {
             Ok((name, listing)) => {
                 let text = shrines::report(&name, &listing);
@@ -712,6 +717,23 @@ impl Session {
             }
             Err(error) => self.message = Some(error.to_string()),
         }
+    }
+
+    /// The sketch of the area behind the entrance the player chose last
+    /// in the sketches; nothing while the parts of the story are shown.
+    pub fn area_sketch(&self) -> Option<shrines::Sketch> {
+        let listing = self.shrine_map.as_ref()?;
+        shrines::area_sketch(listing, *self.shrine_areas.last()?)
+    }
+
+    /// Opens the sketch of the area behind an entrance of a sketch.
+    pub fn open_area(&mut self, door: usize) {
+        self.shrine_areas.push(door);
+    }
+
+    /// Goes back to the sketch the player came from.
+    pub fn leave_area(&mut self) {
+        self.shrine_areas.pop();
     }
 
     /// The sketches of the shrines that are listed: one for each part of

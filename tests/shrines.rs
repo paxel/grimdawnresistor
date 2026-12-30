@@ -358,8 +358,9 @@ fn a_part_of_the_story_with_a_shrine_above_the_ground_has_a_sketch() {
     let (paths, data, hero) = setup("shrines-sketch");
     let listing = shrines(&paths, &data, &hero).unwrap();
     let all = sketches(&listing);
-    // Act 2 has its shrine below the ground and act 7 has no place.
-    assert_eq!(all.len(), 1);
+    // Act 2 has its shrine below the ground, with the entrance to it
+    // above; act 7 has no place.
+    assert_eq!(all.len(), 2);
     let sketch = &all[0];
     assert_eq!(sketch.part, "Act 1");
     let dots: Vec<(DotKind, &str)> = sketch
@@ -374,8 +375,12 @@ fn a_part_of_the_story_with_a_shrine_above_the_ground_has_a_sketch() {
             (DotKind::Gate, "Hill Rift"),
             (DotKind::Restored, "Burial Hill"),
             (DotKind::Open, "Foggy Bank"),
+            // The entrance on the way to the open shrine of act 2, with
+            // the area it leads to.
+            (DotKind::Way, "Old Town"),
         ]
     );
+    assert_eq!(sketch.dots[4].leads, Some(0));
     // Everything lies inside the sketch, and the one line goes from the
     // riftgate of the hill to the open shrine, 300 m long.
     for dot in &sketch.dots {
@@ -387,6 +392,51 @@ fn a_part_of_the_story_with_a_shrine_above_the_ground_has_a_sketch() {
     assert!(((from[0] - to[0]).hypot(from[1] - to[1]) - 300.0).abs() < 0.01);
     // The shrine lies north-west of the riftgate: left of it and above.
     assert!(to[0] < from[0] && to[1] < from[1]);
+    // The sketch of act 2 is drawn around the entrance to its shrine:
+    // the riftgate of the way and the leg to the entrance, 50 m long.
+    let sketch = &all[1];
+    assert_eq!(sketch.part, "Act 2");
+    let dots: Vec<(DotKind, &str)> = sketch
+        .dots
+        .iter()
+        .map(|dot| (dot.kind, dot.name.as_str()))
+        .collect();
+    assert_eq!(dots, [(DotKind::Gate, "Town Rift"), (DotKind::Way, "Old Town")]);
+    assert_eq!(sketch.lines, [(sketch.dots[0].at, sketch.dots[1].at)]);
+    let (from, to) = sketch.lines[0];
+    assert!(((from[0] - to[0]).hypot(from[1] - to[1]) - 50.0).abs() < 0.1);
+}
+
+#[test]
+fn the_area_behind_an_entrance_has_a_sketch_of_its_own() {
+    use grimdawnresistor::shrines::{DotKind, area_sketch};
+    let (paths, data, hero) = setup("shrines-area");
+    let listing = shrines(&paths, &data, &hero).unwrap();
+    let sketch = area_sketch(&listing, 0).expect("the area behind the cave mouth");
+    assert_eq!(sketch.part, "Old Town");
+    let dots: Vec<(DotKind, &str)> = sketch
+        .dots
+        .iter()
+        .map(|dot| (dot.kind, dot.name.as_str()))
+        .collect();
+    // Where the entrance lets out, and the shrine. The way back is no
+    // way in, so the area has no entrance of its own.
+    assert_eq!(
+        dots,
+        [
+            (DotKind::Arrival, "in: Cave Entrance"),
+            (DotKind::Open, "Old Town")
+        ]
+    );
+    // The last leg of the way, 40 m, and room around the two.
+    assert_eq!(sketch.lines, [(sketch.dots[0].at, sketch.dots[1].at)]);
+    let (from, to) = sketch.lines[0];
+    assert!(((from[0] - to[0]).hypot(from[1] - to[1]) - 40.0).abs() < 0.1);
+    for dot in &sketch.dots {
+        assert!((0.0..=sketch.size[0]).contains(&dot.at[0]), "{dot:?}");
+        assert!((0.0..=sketch.size[1]).contains(&dot.at[1]), "{dot:?}");
+    }
+    assert!(area_sketch(&listing, 7).is_none());
 }
 
 #[test]

@@ -277,7 +277,27 @@ fn the_shrines_have_their_ways_and_a_sketch() {
     harness.get_by_label("Ways to the open shrines, by riftgate");
     harness.get_by_label("Hill Rift");
     harness.get_by_label("Sketch of Act 1");
-    assert_eq!(harness.state().sketches().len(), 1);
+    harness.get_by_label("Sketch of Act 2");
+    assert_eq!(harness.state().sketches().len(), 2);
+    // An entrance opens the sketch of the area behind it, and "Back"
+    // returns to the sketches of the parts.
+    assert!(harness.state().area_sketch().is_none());
+    // The link lies below what the window shows without scrolling.
+    harness
+        .get_all_by_label("-> to Old Town")
+        .next()
+        .expect("the link of the entrance")
+        .click_accesskit();
+    harness.run_steps(3);
+    harness.get_by_label("Sketch of Old Town");
+    assert_eq!(harness.query_all_by_label("Sketch of Act 1").count(), 0);
+    assert_eq!(
+        harness.state().area_sketch().map(|sketch| sketch.dots.len()),
+        Some(2)
+    );
+    click(&mut harness, "Back", 0);
+    harness.get_by_label("Sketch of Act 1");
+    assert!(harness.state().area_sketch().is_none());
     // The duplicates have no sketch.
     harness.state_mut().open_duplicates();
     assert!(harness.state().sketches().is_empty());

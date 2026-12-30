@@ -672,34 +672,101 @@ pub enum DotKind {
     /// A shrine that is open on a difficulty the character plays on.
     Open,
     Restored,
+    /// An entrance on the way to an open shrine.
+    Way,
+    /// Any other entrance.
+    Entrance,
+    /// Where an entrance lets the player out into the area of the sketch.
+    Arrival,
 }
 
-/// A riftgate or a shrine in a sketch.
+/// A riftgate, a shrine or an entrance in a sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dot {
     pub kind: DotKind,
+    /// The name; for an entrance the area it leads to.
     pub name: String,
     /// Metres to the east and to the south of the upper left corner.
     pub at: [f32; 2],
+    /// For an entrance its number in the list of the entrances: the
+    /// sketch of the area behind it is made from that.
+    pub leads: Option<usize>,
 }
 
-/// The shrines above the ground of one part of the story with the
-/// riftgates around them, as the map of the game would show them.
+/// A piece of the world as the map of the game would show it: the
+/// shrines above the ground of one part of the story with the riftgates
+/// and the entrances around them, or one area behind an entrance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sketch {
+    /// The part of the story, or the name of the area.
     pub part: String,
     /// How many metres the sketch is wide and high.
     pub size: [f32; 2],
     pub dots: Vec<Dot>,
-    /// From the riftgate of its way to each open shrine.
+    /// The legs of the ways to the open shrines that lie in the sketch.
     pub lines: Vec<([f32; 2], [f32; 2])>,
 }
 
 /// How far around the shrines of a part a riftgate is still drawn, in metres.
 const MARGIN: f32 = 300.0;
+/// How far outside of what a sketch holds an entrance still belongs to
+/// it, in metres.
+const NEAR: f32 = 100.0;
+/// The room around what an area behind an entrance holds, in metres.
+const ROOM: f32 = 40.0;
+
+/// The legs of the way to a shrine: from the riftgate to the first
+/// entrance, from where each entrance lets out to the next, and at the
+/// end to the shrine. A leg whose start the world map does not tell is
+/// left out; an entrance at one of several places is taken at the
+/// nearest. Each leg comes with the area it lies in.
+fn legs(listing: &Listing, shrine: &Shrine) -> Vec<(Spot, Spot, Option<usize>)> {
+    let (Some(route), Some(spot)) = (&shrine.route, &shrine.spot) else {
+        return Vec::new();
+    };
+    let Some(gate) = listing.gates.iter().find(|gate| gate.name == route.gate) else {
+        return Vec::new();
+    };
+    if route.far.is_empty() && route.steps.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut stand = Some(&gate.spot);
+    for step in &route.steps {
+        let Some(door) = listing.doors.get(step.door) else {
+            return found;
+        };
+        if let Some(from) = stand {
+            let nearest = door
+                .at
+                .iter()
+                .min_by(|a, b| a.metres_from(from).total_cmp(&b.metres_from(from)));
+            if let Some(to) = nearest {
+                found.push((from.clone(), to.clone(), Some(door.area)));
+            }
+        }
+        stand = door.lets_out();
+    }
+    if let Some(from) = stand {
+        found.push((from.clone(), spot.clone(), shrine.place));
+    }
+    found
+}
+
+/// The entrances on the way to a shrine that is open.
+fn on_the_way(listing: &Listing) -> Vec<usize> {
+    listing
+        .shrines
+        .iter()
+        .filter(|shrine| listing.is_open(shrine))
+        .filter_map(|shrine| shrine.route.as_ref())
+        .flat_map(|route| route.steps.iter().map(|step| step.door))
+        .collect()
+}
 
 /// A sketch for each part of the story that has a shrine above the
-/// ground; none when the world map places no riftgate.
+/// ground or the entrance to one below; none when the world map places
+/// no riftgate.
 pub fn sketches(listing: &Listing) -> Vec<Sketch> {
     let mut parts: Vec<&str> = Vec::new();
     for shrine in &listing.shrines {
@@ -707,79 +774,208 @@ pub fn sketches(listing: &Listing) -> Vec<Sketch> {
             parts.push(&shrine.part);
         }
     }
-    let surface = |spot: &Option<Spot>| spot.as_ref().filter(|spot| spot.surface).cloned();
+    let way = on_the_way(listing);
     let mut found = Vec::new();
     for part in parts {
-        let shrines: Vec<(&Shrine, Spot)> = listing
+        let shrines: Vec<&Shrine> = listing
             .shrines
             .iter()
             .filter(|shrine| shrine.part == part)
-            .filter_map(|shrine| surface(&shrine.spot).map(|spot| (shrine, spot)))
             .collect();
-        if shrines.is_empty() || listing.gates.is_empty() {
+        // What the sketch is drawn around: the shrines above the ground,
+        // and the legs above the ground of the ways to the open ones.
+        let above: Vec<(&Shrine, &Spot)> = shrines
+            .iter()
+            .filter_map(|shrine| Some((*shrine, shrine.spot.as_ref().filter(|spot| spot.surface)?)))
+            .collect();
+        let lines: Vec<(Spot, Spot)> = shrines
+            .iter()
+            .filter(|shrine| listing.is_open(shrine))
+            .flat_map(|shrine| legs(listing, shrine))
+            .filter(|(from, to, _)| from.surface && to.surface)
+            .map(|(from, to, _)| (from, to))
+            .collect();
+        let around: Vec<&Spot> = above
+            .iter()
+            .map(|(_, spot)| *spot)
+            .chain(lines.iter().map(|(_, to)| to))
+            .collect();
+        if around.is_empty() || listing.gates.is_empty() {
             continue;
         }
-        let low = |f: fn(&Spot) -> f32| shrines.iter().map(|(_, s)| f(s)).fold(f32::MAX, f32::min);
-        let high = |f: fn(&Spot) -> f32| shrines.iter().map(|(_, s)| f(s)).fold(f32::MIN, f32::max);
+        let low = |f: fn(&Spot) -> f32| around.iter().map(|s| f(s)).fold(f32::MAX, f32::min);
+        let high = |f: fn(&Spot) -> f32| around.iter().map(|s| f(s)).fold(f32::MIN, f32::max);
         let (west, east) = (low(|s| s.east) - MARGIN, high(|s| s.east) + MARGIN);
         let (north, south) = (low(|s| s.south) - MARGIN, high(|s| s.south) + MARGIN);
-        // The riftgates around the shrines, and those a way starts at.
-        let starts = |gate: &Gate| {
-            shrines.iter().any(|(shrine, _)| {
-                listing.is_open(shrine)
-                    && shrine.route.as_ref().is_some_and(|route| {
-                        !route.far.is_empty() && route.steps.is_empty() && route.gate == gate.name
-                    })
-            })
+        let inside = |spot: &Spot| {
+            spot.surface && (west..=east).contains(&spot.east) && (north..=south).contains(&spot.south)
         };
+        // The riftgates around the shrines, and those a way starts at.
+        let starts = |gate: &Gate| lines.iter().any(|(from, _)| *from == gate.spot);
         let gates: Vec<&Gate> = listing
             .gates
             .iter()
             .filter(|gate| gate.spot.surface)
-            .filter(|gate| {
-                let inside =
-                    (west..=east).contains(&gate.spot.east) && (north..=south).contains(&gate.spot.south);
-                inside || starts(gate)
-            })
+            .filter(|gate| inside(&gate.spot) || starts(gate))
             .collect();
         let left = gates.iter().map(|g| g.spot.east).fold(west + MARGIN, f32::min);
         let top = gates.iter().map(|g| g.spot.south).fold(north + MARGIN, f32::min);
         let right = gates.iter().map(|g| g.spot.east).fold(east - MARGIN, f32::max);
         let bottom = gates.iter().map(|g| g.spot.south).fold(south - MARGIN, f32::max);
+        // The entrances close to what is drawn belong to the sketch, and
+        // those on a way as far as the riftgates are looked for; the
+        // sketch grows to hold them.
+        let close = |spot: &Spot, room: f32| {
+            spot.surface
+                && (left - room..=right + room).contains(&spot.east)
+                && (top - room..=bottom + room).contains(&spot.south)
+        };
+        let held: Vec<&Spot> = listing
+            .doors
+            .iter()
+            .enumerate()
+            .flat_map(|(n, door)| door.at.iter().map(move |spot| (n, door, spot)))
+            .filter(|(n, door, spot)| match way.contains(n) {
+                true => inside(spot),
+                false => door.at.len() == 1 && close(spot, NEAR),
+            })
+            .map(|(_, _, spot)| spot)
+            .collect();
+        let left = held.iter().map(|s| s.east).fold(left, f32::min);
+        let top = held.iter().map(|s| s.south).fold(top, f32::min);
+        let right = held.iter().map(|s| s.east).fold(right, f32::max);
+        let bottom = held.iter().map(|s| s.south).fold(bottom, f32::max);
         let at = |spot: &Spot| [spot.east - left, spot.south - top];
+        let within = |spot: &Spot| held.contains(&spot);
         let mut dots: Vec<Dot> = gates
             .iter()
             .map(|gate| Dot {
                 kind: DotKind::Gate,
                 name: gate.name.clone(),
                 at: at(&gate.spot),
+                leads: None,
             })
             .collect();
-        let mut lines = Vec::new();
-        for (shrine, spot) in &shrines {
-            let open = listing.is_open(shrine);
+        for (shrine, spot) in &above {
             dots.push(Dot {
-                kind: if open { DotKind::Open } else { DotKind::Restored },
+                kind: match listing.is_open(shrine) {
+                    true => DotKind::Open,
+                    false => DotKind::Restored,
+                },
                 name: shrine.area.clone(),
                 at: at(spot),
+                leads: None,
             });
-            let gate = shrine
-                .route
-                .as_ref()
-                .filter(|route| open && !route.far.is_empty() && route.steps.is_empty())
-                .and_then(|route| gates.iter().find(|gate| gate.name == route.gate));
-            if let Some(gate) = gate {
-                lines.push((at(&gate.spot), at(spot)));
-            }
         }
+        dots.extend(entrances(listing, &way, &within, &at));
         found.push(Sketch {
             part: part.to_string(),
             size: [right - left, bottom - top],
             dots,
-            lines,
+            lines: lines.iter().map(|(from, to)| (at(from), at(to))).collect(),
         });
     }
     found
+}
+
+/// The dots of the entrances whose place the sketch holds: those on the
+/// way to an open shrine at every place they may stand at, the others
+/// only when the game gives them one place.
+fn entrances(
+    listing: &Listing,
+    way: &[usize],
+    within: &dyn Fn(&Spot) -> bool,
+    at: &dyn Fn(&Spot) -> [f32; 2],
+) -> Vec<Dot> {
+    let mut dots = Vec::new();
+    for (n, door) in listing.doors.iter().enumerate() {
+        let on_way = way.contains(&n);
+        if !on_way && door.at.len() != 1 {
+            continue;
+        }
+        for spot in door.at.iter().filter(|spot| within(spot)) {
+            dots.push(Dot {
+                kind: match on_way {
+                    true => DotKind::Way,
+                    false => DotKind::Entrance,
+                },
+                name: door.leads.clone(),
+                at: at(spot),
+                leads: Some(n),
+            });
+        }
+    }
+    dots
+}
+
+/// The sketch of the area behind an entrance: where the entrance lets
+/// out, the shrines and the riftgates of the area and its entrances to
+/// further areas. Of an area above the ground only the surroundings of
+/// where the entrance lets out are drawn.
+pub fn area_sketch(listing: &Listing, door: usize) -> Option<Sketch> {
+    let door = listing.doors.get(door)?;
+    let area = door.to;
+    let surface = door.out.first()?.surface;
+    let near = |spot: &Spot| !surface || door.out.iter().any(|out| spot.metres_from(out) <= MARGIN);
+    let way = on_the_way(listing);
+    // Everything of the area, each with its place.
+    let mut things: Vec<(DotKind, String, &Spot, Option<usize>)> = Vec::new();
+    for out in &door.out {
+        things.push((DotKind::Arrival, format!("in: {}", door.name), out, None));
+    }
+    for gate in listing.gates.iter().filter(|gate| gate.place == area) {
+        things.push((DotKind::Gate, gate.name.clone(), &gate.spot, None));
+    }
+    for shrine in listing.shrines.iter().filter(|shrine| shrine.place == Some(area)) {
+        if let Some(spot) = &shrine.spot {
+            let kind = match listing.is_open(shrine) {
+                true => DotKind::Open,
+                false => DotKind::Restored,
+            };
+            things.push((kind, shrine.area.clone(), spot, None));
+        }
+    }
+    for (n, other) in listing.doors.iter().enumerate() {
+        if other.area != area {
+            continue;
+        }
+        let kind = match way.contains(&n) {
+            true => DotKind::Way,
+            false => DotKind::Entrance,
+        };
+        for spot in &other.at {
+            things.push((kind, other.leads.clone(), spot, Some(n)));
+        }
+    }
+    things.retain(|(_, _, spot, _)| near(spot));
+    let low = |f: fn(&Spot) -> f32| things.iter().map(|t| f(t.2)).fold(f32::MAX, f32::min);
+    let high = |f: fn(&Spot) -> f32| things.iter().map(|t| f(t.2)).fold(f32::MIN, f32::max);
+    let (left, right) = (low(|s| s.east) - ROOM, high(|s| s.east) + ROOM);
+    let (top, bottom) = (low(|s| s.south) - ROOM, high(|s| s.south) + ROOM);
+    let at = |spot: &Spot| [spot.east - left, spot.south - top];
+    // The legs of the ways to the open shrines that lie in this area.
+    let lines: Vec<([f32; 2], [f32; 2])> = listing
+        .shrines
+        .iter()
+        .filter(|shrine| listing.is_open(shrine))
+        .flat_map(|shrine| legs(listing, shrine))
+        .filter(|(from, to, lies)| *lies == Some(area) && near(from) && near(to))
+        .map(|(from, to, _)| (at(&from), at(&to)))
+        .collect();
+    Some(Sketch {
+        part: door.leads.clone(),
+        size: [right - left, bottom - top],
+        dots: things
+            .into_iter()
+            .map(|(kind, name, spot, leads)| Dot {
+                kind,
+                name,
+                at: at(spot),
+                leads,
+            })
+            .collect(),
+        lines,
+    })
 }
 
 /// The list of the character with that name, with the name as the
