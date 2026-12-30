@@ -124,7 +124,7 @@ fn whole(value: f64, stream: &mut Stream, strict: bool) -> Drawn {
         return (value, None);
     }
     let steps = width.abs() - 1;
-    (rolled, (steps > 0).then(|| step as f64 / steps as f64))
+    (rolled, (steps > 0).then_some(step as f64 / steps as f64))
 }
 
 /// The item's scale on a drawn value, in the single precision of the
