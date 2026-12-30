@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An item a build is made around counts from the level it can be worn; the plan says from which level on and goes on with it ([gdr-1080](https://github.com/paxel/grimdawnresistor/issues/81)).
 - `--duplicates`, and a fourth entry of the start screen, list the blue items that are there more than once, with where each copy lies, the best roll first ([gdr-1095](https://github.com/paxel/grimdawnresistor/issues/97), [gdr-1096](https://github.com/paxel/grimdawnresistor/issues/98)).
 - "Copy tasks" and "Copy all" above a proposal put what the player has to do, or all of it, on the clipboard, in the window and the terminal front end ([gdr-1099](https://github.com/paxel/grimdawnresistor/issues/101)).
+- `--items QUERY` searches every epic and legendary item and set of the game by name, kind, level and what it gives, marks what you own, and shows one hit with all its values ([gdr-1101](https://github.com/paxel/grimdawnresistor/issues/103)).
 
 ### Changed
 

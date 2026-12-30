@@ -180,18 +180,6 @@ fn rolled(data: &GameData, saved: &SavedItem) -> Result<Option<Roll>> {
     Ok(Some(Roll::of(&base, pets.as_ref(), saved.seed)))
 }
 
-/// A field of the game database in words: `defensiveFire` is "defensive fire".
-fn words(field: &str) -> String {
-    let mut out = String::new();
-    for c in field.chars() {
-        if c.is_uppercase() {
-            out.push(' ');
-        }
-        out.extend(c.to_lowercase());
-    }
-    out
-}
-
 /// The list as text: each item with its copies, the best first.
 pub fn report(list: &[Copies], by_rolls: bool) -> String {
     let mut out = format!(
@@ -255,7 +243,11 @@ fn differences(group: &Copies) -> String {
                 .iter()
                 .map(|value| value.map_or("?".to_string(), |v| format!("{}", (v * 10.0).round() / 10.0)))
                 .collect();
-            out += &format!("     {}: {}\n", words(&stat.field), values.join(" / "));
+            out += &format!(
+                "     {}: {}\n",
+                crate::itemdb::words(&stat.field),
+                values.join(" / ")
+            );
         }
     }
     out

@@ -19,6 +19,7 @@ pub mod gear;
 pub mod guide;
 pub mod idle;
 pub mod item;
+pub mod itemdb;
 pub mod launcher;
 pub mod optimize;
 pub mod paths;

@@ -118,6 +118,12 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["tui", "wizard", "shrines"])]
     duplicates: bool,
 
+    /// Print the epic and legendary items and sets of the game that a
+    /// query finds, e.g. "ring fire level<50 pets owned"; one hit is shown
+    /// with all its values
+    #[arg(long, value_name = "QUERY", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["tui", "wizard", "shrines", "duplicates"])]
+    items: Option<String>,
+
     /// Wizard: one or two masteries of a new character, e.g. soldier,occultist; default: proposed
     #[arg(long, value_name = "NAMES")]
     masteries: Option<String>,
@@ -278,6 +284,9 @@ fn run(cli: &Cli) -> Result<String> {
     }
     if cli.duplicates {
         return grimdawnresistor::copies::run(&locate()?);
+    }
+    if let Some(query) = &cli.items {
+        return grimdawnresistor::itemdb::run(&locate()?, query);
     }
     if cli.shrines {
         let Some(name) = cli.character.as_deref() else {
