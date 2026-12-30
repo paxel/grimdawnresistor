@@ -29,6 +29,10 @@ struct Cli {
     #[arg(long, default_value = "damage")]
     mode: String,
 
+    /// The same for the second weapon set of the build; default: the mode of the run
+    #[arg(long, value_name = "MODE")]
+    second_mode: Option<String>,
+
     /// normal, elite or ultimate
     #[arg(long, default_value = "ultimate")]
     difficulty: String,
@@ -219,6 +223,7 @@ fn run(cli: &Cli) -> Result<String> {
     }
     let mut form = Form {
         mode: cli.mode.clone(),
+        second_mode: text(&cli.second_mode),
         difficulty: cli.difficulty.clone(),
         resist_goal: cli.resist_goal.clone(),
         base_resist: text(&cli.base_resist),

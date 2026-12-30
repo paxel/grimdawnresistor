@@ -39,8 +39,23 @@ fn the_default_form_asks_for_what_the_command_line_does_by_default() {
     assert_eq!(options.damage.types, [DamageType::Fire]);
     assert_eq!(options.damage.second, [DamageType::Burn]);
     assert_eq!(options.weapons, Some(WeaponSetup::Dual));
+    // The second set is chosen by the mode of the run, or by its own.
     assert_eq!(options.second_set, Some(Mode::Tank));
     assert_eq!(options.second_weapons, Some(WeaponSetup::Shield));
+    form.second_mode = "skills".to_string();
+    let options = form.options("Hero").unwrap();
+    assert_eq!(
+        (options.mode, options.second_set),
+        (Mode::Tank, Some(Mode::Skills))
+    );
+    form.second_mode = "heavy".to_string();
+    assert!(form.options("Hero").is_err());
+    // Without a second set its mode counts for nothing.
+    form.second_mode = "skills".to_string();
+    form.build.second_weapons = String::new();
+    assert_eq!(form.options("Hero").unwrap().second_set, None);
+    form.build.second_weapons = "shield".to_string();
+    form.second_mode = String::new();
     form.build.source = "pets".to_string();
     assert_eq!(form.options("Hero").unwrap().damage.types, [DamageType::Pets]);
     // An answer that is none is said.

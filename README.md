@@ -83,6 +83,7 @@ as part of it.
 | `--mode damage`          | Resistances first, then damage, then the levels of the character's skills    | yes                         |
 | `--mode skills`          | Resistances first, then the levels of the character's skills, then damage    |                             |
 | `--mode tank`            | Resistances first, then toughness, then damage; skills are not rated         |                             |
+| `--second-mode MODE`     | The mode the second weapon set of the build is chosen by                     | the mode of the run         |
 | `--difficulty NAME`      | `normal`, `elite` or `ultimate`: the resistance penalty that applies         | `ultimate`                  |
 | `--resist-goal NAME`     | `capped`: as many resistances at the cap as possible; `balanced`: see below  | `capped`                    |
 | `--base-resist LIST`     | Resistances from skills and devotions, e.g. `fire=20,cold=15`                | none                        |
@@ -193,12 +194,13 @@ gdr Hero --main-damage fire --mode tank
 
 `gdr` chooses weapon set 1, whichever set the character has in hand when the game saves. When
 the description of the build names the weapons of a second set, "Second weapons" or
-`--second-weapons SETUP`, it also proposes the two hands of weapon set 2, by the mode of the
-run, for example a shield set to fall back on. The rest of the gear stays as proposed for the
-main set, and the main set chooses first.
+`--second-weapons SETUP`, it also proposes the two hands of weapon set 2, for example a shield
+set to fall back on. The rest of the gear stays as proposed for the main set, and the main set
+chooses first. The second set is chosen by the mode of the run, or by a mode of its own:
+"Second set mode" in the gear search, `--second-mode` on the command line.
 
 ```sh
-gdr Hero --main-damage fire --build-weapons dual --second-weapons shield
+gdr Hero --main-damage fire --build-weapons dual --second-weapons shield --second-mode tank
 ```
 
 ### The skills mode

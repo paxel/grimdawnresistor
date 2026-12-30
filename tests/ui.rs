@@ -58,6 +58,7 @@ fn the_window_shows_the_form_and_the_proposal_after_a_search() {
     for label in [
         "For Hero",
         "Mode",
+        "Second set mode",
         "Resistance goal",
         "Difficulty",
         "Target",

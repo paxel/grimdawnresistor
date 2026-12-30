@@ -122,6 +122,7 @@ fn the_form_shows_every_option_and_the_proposal_after_a_search() {
     for label in [
         " Form: Hero ",
         "Mode",
+        "Second set mode",
         "Resistance goal",
         "Difficulty",
         "Target",

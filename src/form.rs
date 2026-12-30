@@ -32,6 +32,8 @@ pub const DEFAULT_SACRIFICE: f32 = 5.0;
 pub struct Form {
     /// `damage`, `skills` or `tank`.
     pub mode: String,
+    /// The same for the second weapon set; empty: the mode of the run.
+    pub second_mode: String,
     /// `normal`, `elite` or `ultimate`.
     pub difficulty: String,
     /// `capped` or `balanced`: what comes first among the resistances.
@@ -148,6 +150,7 @@ impl Default for Form {
     fn default() -> Self {
         Self {
             mode: "damage".to_string(),
+            second_mode: String::new(),
             difficulty: "ultimate".to_string(),
             resist_goal: Prefer::default().name().to_string(),
             base_resist: String::new(),
@@ -409,6 +412,10 @@ impl Form {
             resist.resistances = parse_list(list)?;
         }
         let mode = Mode::parse(&self.mode)?;
+        let second_mode = match given(&self.second_mode) {
+            Some(text) => Mode::parse(text)?,
+            None => mode,
+        };
         let mules = match given(&self.mules) {
             Some(_) if self.mules_all => {
                 return Err(Error::Input(
@@ -450,8 +457,8 @@ impl Form {
                 false => None,
             },
             // A second set the description names is proposed too, by
-            // the mode of the run.
-            second_set: answers.second_weapons.map(|_| mode),
+            // its own mode or else by the mode of the run.
+            second_set: answers.second_weapons.map(|_| second_mode),
             second_weapons: answers.second_weapons,
             time_limit: Duration::from_secs(seconds),
             threads,
@@ -463,6 +470,7 @@ impl Form {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldId {
     Mode,
+    SecondMode,
     Difficulty,
     BaseResist,
     Overcap,
@@ -567,16 +575,28 @@ pub struct Field {
 }
 
 const MODES: &[(&str, &str)] = &[("damage", "damage"), ("skills", "skills"), ("tank", "tank")];
+const SECOND_MODES: &[(&str, &str)] = &[
+    ("", "as the run"),
+    ("damage", "damage"),
+    ("skills", "skills"),
+    ("tank", "tank"),
+];
 const DIFFICULTIES: &[(&str, &str)] = &[("normal", "normal"), ("elite", "elite"), ("ultimate", "ultimate")];
 /// Every field, in the order the front ends show them.
 const RESIST_GOALS: &[(&str, &str)] = &[("capped", "prefer more capped"), ("balanced", "balanced")];
 
-pub const FIELDS: [Field; 16] = [
+pub const FIELDS: [Field; 17] = [
     Field {
         id: FieldId::Mode,
         label: "Mode",
         hint: "what comes after the resistances",
         kind: Kind::Choice(MODES),
+    },
+    Field {
+        id: FieldId::SecondMode,
+        label: "Second set mode",
+        hint: "the same for the second weapon set of the build, when it has one",
+        kind: Kind::Choice(SECOND_MODES),
     },
     Field {
         id: FieldId::ResistGoal,
@@ -675,6 +695,7 @@ impl Form {
     pub fn text(&self, id: FieldId) -> &str {
         match id {
             FieldId::Mode => &self.mode,
+            FieldId::SecondMode => &self.second_mode,
             FieldId::Difficulty => &self.difficulty,
             FieldId::ResistGoal => &self.resist_goal,
             FieldId::BaseResist => &self.base_resist,
@@ -720,6 +741,7 @@ impl Form {
     pub fn text_mut(&mut self, id: FieldId) -> Option<&mut String> {
         Some(match id {
             FieldId::Mode => &mut self.mode,
+            FieldId::SecondMode => &mut self.second_mode,
             FieldId::Difficulty => &mut self.difficulty,
             FieldId::ResistGoal => &mut self.resist_goal,
             FieldId::BaseResist => &mut self.base_resist,
