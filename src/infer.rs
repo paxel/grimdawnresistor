@@ -19,7 +19,7 @@ use crate::{Error, Result};
 /// A second damage source counts when it has this share of the points
 /// of the main one.
 const SECOND_SOURCE: f32 = 0.3;
-/// A damage type is a main one with this share of the bonus of the
+/// A damage type is a main one with this share of the weight of the
 /// strongest type, and a second one with that share.
 const MAIN_TYPE: f32 = 0.75;
 const SECOND_TYPE: f32 = 0.4;
@@ -27,6 +27,19 @@ const SECOND_TYPE: f32 = 0.4;
 const MOST_TYPES: usize = 3;
 /// A second way of staying alive counts with this share of the first.
 const SECOND_WAY: f32 = 0.5;
+
+/// How much more a damage type counts that is all the skills deal.
+const DEALT: f32 = 2.0;
+
+/// A damage type with what speaks for it: the bonus in percent, its
+/// share of what the skills deal, and the two as one weight.
+#[derive(Clone, Copy)]
+struct Kind {
+    kind: DamageType,
+    bonus: f32,
+    share: f32,
+    weight: f32,
+}
 
 /// A damage source: its name, the skill points in it, and the skills
 /// they are in.
@@ -360,6 +373,8 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
     // Everything the character has, summed: the bars, the skills, the
     // stars and the gear.
     let mut all = evidence.gear.clone();
+    // What the skills with points deal by themselves.
+    let mut dealt = Stats::default();
     for mastery in &tables.masteries {
         let bar = points(evidence, &mastery.record);
         if let Some(stats) = (bar as usize)
@@ -376,6 +391,13 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
             let level = (spent as usize - 1).min(node.stats.len().saturating_sub(1));
             if let Some(stats) = node.stats.get(level) {
                 all.add_all(stats);
+                dealt.add_all(stats);
+            }
+            // The attacks a form gives have the level of the form.
+            for given in &node.gives {
+                if let Some(stats) = given.stats.get(level).or(given.stats.last()) {
+                    dealt.add_all(stats);
+                }
             }
             let skill = root(mastery, at);
             let level = points(evidence, &skill.record).max(1) as usize - 1;
@@ -454,48 +476,78 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
     }
 
     // The damage types: the bonus in percent the character has gathered
-    // for each, without what counts for all of them alike.
+    // for each, without what counts for all of them alike. A type the
+    // skills deal counts for more, by its share of what they deal, and
+    // only such a type is a main one.
     let every = all.get("offensiveTotalDamageModifier");
-    let mut types: Vec<(DamageType, f32)> = DamageType::ALL
-        .iter()
-        .filter(|kind| **kind != DamageType::Pets)
-        .map(|kind| (*kind, kind.percent(&all) - every))
-        .filter(|(_, bonus)| *bonus > 0.0)
+    let kinds = || DamageType::ALL.iter().filter(|kind| **kind != DamageType::Pets);
+    let total: f32 = kinds().map(|kind| kind.flat(&dealt)).sum();
+    let mut types: Vec<Kind> = kinds()
+        .map(|kind| {
+            let bonus = kind.percent(&all) - every;
+            let share = if total > 0.0 {
+                kind.flat(&dealt) / total
+            } else {
+                0.0
+            };
+            Kind {
+                kind: *kind,
+                bonus,
+                share,
+                weight: bonus * (1.0 + DEALT * share),
+            }
+        })
+        .filter(|kind| kind.bonus > 0.0)
         .collect();
-    types.sort_by(|a, b| b.1.total_cmp(&a.1));
-    if let Some((_, top)) = types.first().copied() {
-        let said = |list: &[(DamageType, f32)]| {
+    types.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+    let top = types
+        .iter()
+        .find(|kind| total == 0.0 || kind.share > 0.0)
+        .map(|kind| kind.weight);
+    if let Some(top) = top {
+        let said = |list: &[Kind]| {
             list.iter()
-                .map(|(kind, bonus)| format!("{} +{} %", kind.name(), whole(*bonus)))
+                .map(|kind| match kind.share >= 0.005 {
+                    true => format!(
+                        "{} +{} % and {} % of what the skills deal",
+                        kind.kind.name(),
+                        whole(kind.bonus),
+                        whole(kind.share * 100.0)
+                    ),
+                    false => format!("{} +{} %", kind.kind.name(), whole(kind.bonus)),
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let names = |list: &[(DamageType, f32)]| {
+        let names = |list: &[Kind]| {
             list.iter()
-                .map(|(kind, _)| kind.name())
+                .map(|kind| kind.kind.name())
                 .collect::<Vec<_>>()
                 .join(",")
         };
-        let main: Vec<(DamageType, f32)> = types
+        let main: Vec<Kind> = types
             .iter()
-            .filter(|(_, bonus)| *bonus >= MAIN_TYPE * top)
+            .filter(|kind| (total == 0.0 || kind.share > 0.0) && kind.weight >= MAIN_TYPE * top)
             .take(MOST_TYPES)
             .copied()
             .collect();
-        let second: Vec<(DamageType, f32)> = types
+        let is_main = |kind: &Kind| main.iter().any(|main| main.kind == kind.kind);
+        let others: Vec<Kind> = types.iter().filter(|kind| !is_main(kind)).copied().collect();
+        let second: Vec<Kind> = others
             .iter()
-            .skip(main.len())
-            .filter(|(_, bonus)| *bonus >= SECOND_TYPE * top)
+            .filter(|kind| kind.weight >= SECOND_TYPE * top)
             .take(MOST_TYPES)
             .copied()
             .collect();
-        let rest = &types[main.len() + second.len()..];
         add(
             FieldId::BuildDamage,
             names(&main),
-            format!("the largest bonus of skills, devotion and gear: {}", said(&main)),
+            format!(
+                "the types with the largest bonus of skills, devotion and gear among those the skills deal: {}",
+                said(&main)
+            ),
         );
-        let after = match rest.first() {
+        let after = match others.get(second.len()) {
             Some(next) => format!("; next is {}", said(&[*next])),
             None => String::new(),
         };
@@ -503,19 +555,12 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
             false => add(
                 FieldId::BuildSecondDamage,
                 names(&second),
-                format!(
-                    "the bonus that comes next, at least {} % of the largest: {}{after}",
-                    whole(SECOND_TYPE * 100.0),
-                    said(&second)
-                ),
+                format!("the types that come next: {}{after}", said(&second)),
             ),
             true => add(
                 FieldId::BuildSecondDamage,
                 String::new(),
-                format!(
-                    "no other bonus has {} % of the largest{after}",
-                    whole(SECOND_TYPE * 100.0)
-                ),
+                format!("no other type comes close to the main ones{after}"),
             ),
         }
     }

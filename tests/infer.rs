@@ -97,7 +97,7 @@ fn a_character_that_is_played_shows_its_build() {
             ("fury", 5),
         ]),
         gear: stats(&[
-            ("offensiveSlowBleedingModifier", 45.0),
+            ("offensiveSlowBleedingModifier", 60.0),
             ("offensiveFireModifier", 10.0),
             ("offensiveTotalDamageModifier", 30.0),
             ("characterLifeRegen", 20.0),
@@ -136,18 +136,28 @@ fn a_character_that_is_played_shows_its_build() {
             "no other source has a third of the points of the main one; spells come next with 3"
         )
     );
-    // What counts for every damage type alike says nothing about the type.
+    // What counts for every damage type alike says nothing about the
+    // type. The skills deal 26 physical and 15 fire: a type they deal
+    // counts for more, and a type they do not deal is no main one.
     assert_eq!(
         of(&read, FieldId::BuildDamage),
         (
-            "physical,bleeding",
-            "the largest bonus of skills, devotion and gear: physical +50 %, bleeding +45 %"
+            "physical",
+            "the types with the largest bonus of skills, devotion and gear among those the skills deal: \
+             physical +50 % and 63 % of what the skills deal"
         )
     );
     assert_eq!(
         of(&read, FieldId::BuildSecondDamage),
-        ("", "no other bonus has 40 % of the largest; next is fire +10 %")
+        (
+            "bleeding",
+            "the types that come next: bleeding +60 %; next is fire +10 % and 37 % of what the skills deal"
+        )
     );
+    // What is read are answers, with one mastery too.
+    let mut questions = Questions::default();
+    questions.take(&read);
+    questions.answers().unwrap();
     // The bar gives 400 life, the gear 20 regeneration a second.
     let (way, reason) = of(&read, FieldId::BuildSurvive);
     assert_eq!(way, "life");

@@ -235,7 +235,8 @@ names the character it works for and asks only for what steers its own run.
 
 A character that gdr sees for the first time has its description read from what it shows: the
 masteries with points, the damage source from where the skill points for dealing damage are,
-the damage types from the bonus that skills, devotion and gear add up to, the weapons from
+the damage types from the bonus that skills, devotion and gear add up to, where a type the
+skills deal counts for more and only such a type is a main one, the weapons from
 what the two weapon sets hold, and the ways of staying alive from what skills, devotion and
 gear give for each. A field that was read is marked, and a line under it says what it was read
 from, in words and then in numbers; both go when the field is changed. "Read from character"

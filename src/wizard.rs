@@ -180,8 +180,8 @@ pub struct Questions {
     /// the gear search shows attribute moves as deviations from the plan.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub planned: bool,
-    /// True once the answers were read from the character or set for
-    /// it: a character that is seen for the first time is read.
+    /// True once the answers were read from the character: one that is
+    /// seen for the first time is read.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub described: bool,
     /// What was read from the character, by the name of the question.
