@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - In mode `skills` the gear search counts no levels for skills the stance switches off: none for a skill that fires with a default weapon attack in a form, none for a form without one ([gdr-1128](https://github.com/paxel/grimdawnresistor/issues/130)).
 
 ### Changed
+- Damage of a type the build does not name counts too: main types 200 %, second types 150 %, every other type 100 % ([gdr-1130](https://github.com/paxel/grimdawnresistor/issues/132)).
 - The build plan, the shrines, the duplicates, the quests, the locked places and the item database are made in the background: the page opens at once and counts the seconds it waits, and going back works at any time ([gdr-1123](https://github.com/paxel/grimdawnresistor/issues/125)).
 - The build of a character is read in the background, with the seconds counting on the main page ([gdr-1124](https://github.com/paxel/grimdawnresistor/issues/126)).
 - In the terminal front end the build wizard, the shrines, the duplicates and the locked places take the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).

@@ -141,7 +141,7 @@ struct Cli {
     #[arg(long, value_name = "TYPE")]
     main_damage: Option<String>,
 
-    /// Wizard: the second damage types, which count half
+    /// Wizard: the second damage types, which count three quarters
     #[arg(long, value_name = "TYPE")]
     second_damage: Option<String>,
 

@@ -306,14 +306,22 @@ impl Profile {
     }
 }
 
-/// What a second damage type counts beside the main one.
+/// What a second damage source counts beside the main one.
 pub const SECOND: f32 = 0.5;
+
+/// What a second damage type counts beside a main one: 150 % to 200 %.
+pub const SECOND_TYPE: f32 = 0.75;
+
+/// What a damage type that is not named counts beside a main one: 100 %
+/// to 200 %. A build is never about one type alone.
+pub const OTHER_TYPE: f32 = 0.5;
 
 /// What "DPS" means for one run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DamageGoal {
     pub types: Vec<DamageType>,
-    /// The damage types that come along: they count half.
+    /// The damage types that come along: they count three quarters. Every
+    /// type named in neither list counts half.
     pub second: Vec<DamageType>,
     pub weights: Weights,
 }
@@ -331,18 +339,56 @@ impl DamageGoal {
         };
         let get = |field: &str| stats.get(&format!("{prefix}{field}"));
         let total_speed = get("characterTotalSpeedModifier");
-        let sum = |types: &[DamageType]| -> f32 {
-            types
-                .iter()
-                .map(|t| w.percent_damage * t.percent(stats) + w.flat_damage * t.flat(stats))
-                .sum()
-        };
-        sum(&self.types)
-            + SECOND * sum(&self.second)
+        self.typed(stats)
             + w.attack_speed * (get("characterAttackSpeedModifier") + total_speed)
             + w.cast_speed * (get("characterSpellCastSpeedModifier") + total_speed)
             + w.offensive_ability * get("characterOffensiveAbility")
             + w.offensive_ability_percent * get("characterOffensiveAbilityModifier")
+    }
+}
+
+impl DamageGoal {
+    /// What flat damage of a type counts: a main one all, a second one
+    /// three quarters, any other half. The pets are rated alone, and nothing
+    /// else beside them.
+    pub fn factor(&self, kind: DamageType) -> f32 {
+        if self.types.contains(&kind) {
+            1.0
+        } else if self.types.contains(&DamageType::Pets) || kind == DamageType::Pets {
+            0.0
+        } else if self.second.contains(&kind) {
+            SECOND_TYPE
+        } else {
+            OTHER_TYPE
+        }
+    }
+
+    /// The part of the score that is of no damage type: speed and
+    /// offensive ability.
+    pub fn pace(&self, stats: &Stats) -> f32 {
+        self.score(stats) - self.typed(stats)
+    }
+
+    /// The part of the score that is of the damage types.
+    fn typed(&self, stats: &Stats) -> f32 {
+        let w = &self.weights;
+        DamageType::ALL
+            .iter()
+            .map(|t| {
+                self.percent_factor(*t) * w.percent_damage * t.percent(stats)
+                    + self.factor(*t) * w.flat_damage * t.flat(stats)
+            })
+            .sum()
+    }
+
+    /// What a bonus in percent to a damage type counts: as the type
+    /// itself for one that is named, nothing for any other, since it
+    /// multiplies only what is dealt.
+    pub fn percent_factor(&self, kind: DamageType) -> f32 {
+        match self.types.contains(&kind) || self.second.contains(&kind) {
+            true => self.factor(kind),
+            false => 0.0,
+        }
     }
 }
 

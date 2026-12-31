@@ -131,7 +131,7 @@ fn a_wrong_answer_names_the_question_and_what_is_known() {
 }
 
 #[test]
-fn main_and_second_damage_hold_several_types_and_the_second_count_half() {
+fn main_and_second_damage_hold_several_types_and_the_second_count_less() {
     use grimdawnresistor::form::List;
     use grimdawnresistor::item::Stats;
     let mut form = Form::default();
@@ -157,7 +157,9 @@ fn main_and_second_damage_hold_several_types_and_the_second_count_half() {
         [DamageType::Cold, DamageType::Lightning, DamageType::Chaos]
     );
     assert_eq!(answers.damage_names(), "fire and burn");
-    // The gear search counts the main types full and the second half.
+    // The gear search counts the main types full and the second three
+    // quarters; a bonus in percent to any other type counts for nothing,
+    // flat damage of it half.
     let goal = form.options("Hero").unwrap().damage;
     let only = |field: &str| {
         let mut stats = Stats::default();
@@ -165,8 +167,9 @@ fn main_and_second_damage_hold_several_types_and_the_second_count_half() {
         goal.score(&stats)
     };
     assert_eq!(only("offensiveFireModifier"), 10.0);
-    assert_eq!(only("offensiveChaosModifier"), 5.0);
+    assert_eq!(only("offensiveChaosModifier"), 7.5);
     assert_eq!(only("offensiveAetherModifier"), 0.0);
+    assert_eq!(only("offensiveAetherMin"), only("offensiveFireMin") / 2.0);
 }
 
 #[test]

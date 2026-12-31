@@ -334,7 +334,7 @@ pub const WIZARD_FIELDS: [Field; 15] = [
     Field {
         id: FieldId::BuildSecondDamage,
         label: "Second damage types",
-        hint: "damage types that come along, if any; each counts half",
+        hint: "damage types that come along, if any; each counts three quarters",
         kind: Kind::Pick(List::BuildDamage),
     },
     Field {

@@ -113,7 +113,9 @@ nothing is saved.
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
 `vitality-decay`; `elemental` is short for fire, cold and lightning. A main damage type counts
-full, a second one half, for the skills, the devotion and the gear alike.
+full and a second one three quarters, for the skills, the devotion and the gear alike. Flat
+damage of any other type counts half: a build is never about one type alone, and against an
+enemy that resists the main types the rest is what deals the damage.
 
 Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
 `chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,

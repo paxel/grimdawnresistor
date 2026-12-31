@@ -43,17 +43,25 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
     let other = stats(&[("offensiveFireModifier", 50.0)]);
     assert!(physical.stats(&bonus) > 0.0);
     assert_eq!(physical.stats(&other), 0.0);
-    // A second damage type counts half.
+    // A second damage type counts three quarters.
     let both = weighting(|q| q.second_damage = "fire".to_string());
-    assert_eq!(both.stats(&other), physical.stats(&bonus) / 2.0);
-    // Several main types count full each, several second ones half each.
+    assert_eq!(both.stats(&other), physical.stats(&bonus) * 0.75);
+    // Flat damage counts whatever its type: half for one that is not named.
+    let flat = |field: &str| physical.stats(&stats(&[(field, 10.0)]));
+    assert_eq!(flat("offensiveFireMin"), flat("offensivePhysicalMin") / 2.0);
+    assert_eq!(
+        both.stats(&stats(&[("offensiveFireMin", 10.0)])),
+        flat("offensivePhysicalMin") * 0.75
+    );
+    // Several main types count full each, several second ones three
+    // quarters each.
     let many = weighting(|q| {
         q.damage = "physical,fire".to_string();
         q.second_damage = "elemental".to_string();
     });
     assert_eq!(many.stats(&other), physical.stats(&bonus));
     let cold = stats(&[("offensiveColdModifier", 50.0)]);
-    assert_eq!(many.stats(&cold), physical.stats(&bonus) / 2.0);
+    assert_eq!(many.stats(&cold), physical.stats(&bonus) * 0.75);
     // A bonus to all damage counts for every build.
     let all = stats(&[("offensiveTotalDamageModifier", 50.0)]);
     assert_eq!(physical.stats(&all), physical.stats(&bonus));
@@ -254,8 +262,8 @@ fn crit_damage_and_what_the_enemy_loses_count_for_the_damage() {
     let all = stats(&[("offensiveTotalResistanceReductionAbsoluteMin", 10.0)]);
     assert_eq!(pierce.stats(&all), fire.stats(&all));
     let elemental = stats(&[("enemy:defensiveElementalResistance", -10.0)]);
-    assert!(fire.stats(&elemental) > 0.0);
-    assert_eq!(pierce.stats(&elemental), 0.0);
+    assert!(fire.stats(&elemental) > pierce.stats(&elemental));
+    assert!(pierce.stats(&elemental) > 0.0);
     // A resistance point counts more than a percent of damage bonus.
     let bonus = stats(&[("offensivePierceModifier", 10.0)]);
     assert!(pierce.stats(&stats(&[("enemy:defensivePierce", -10.0)])) > pierce.stats(&bonus));
