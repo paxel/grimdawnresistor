@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Damage of a type the build does not name counts too: main types 200 %, second types 150 %, every other type 100 % ([gdr-1130](https://github.com/paxel/grimdawnresistor/issues/132)).
 - A bonus in percent to a damage type counts by the share that type has in what the build deals; the gear search measures it from the character's skills and the set it wears ([gdr-1131](https://github.com/paxel/grimdawnresistor/issues/133)).
+- The build plan is measured by the build it ends with: it is made twice, the second time with what the first one deals ([gdr-1132](https://github.com/paxel/grimdawnresistor/issues/134)).
 - The build plan, the shrines, the duplicates, the quests, the locked places and the item database are made in the background: the page opens at once and counts the seconds it waits, and going back works at any time ([gdr-1123](https://github.com/paxel/grimdawnresistor/issues/125)).
 - The build of a character is read in the background, with the seconds counting on the main page ([gdr-1124](https://github.com/paxel/grimdawnresistor/issues/126)).
 - In the terminal front end the build wizard, the shrines, the duplicates and the locked places take the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).

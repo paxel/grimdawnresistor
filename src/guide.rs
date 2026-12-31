@@ -38,6 +38,8 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Guide {
     pub lines: Vec<Line>,
+    /// The skill points the plan ends with: record and points.
+    pub ends: Vec<(String, u32)>,
 }
 
 impl Guide {
@@ -779,10 +781,33 @@ pub fn form_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<Stri
 
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
+///
+/// The plan is made twice: a bonus in percent counts by the share its
+/// damage type has in what the build deals, and that is known only once
+/// there is a build. The first plan counts the named types alone; the
+/// second counts what the first one ends with.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
+    let first = pass(tables, answers, standing, &[])?;
+    let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
+    let shares = crate::infer::shares(tables, &first.ends, last);
+    match shares.is_empty() {
+        true => Ok(first),
+        false => pass(tables, answers, standing, &shares),
+    }
+}
+
+/// One plan, with these shares of the damage types in what the build
+/// deals; none: the named types stand in.
+fn pass(
+    tables: &Tables,
+    answers: &Answers,
+    standing: &Standing,
+    shares: &[(crate::damage::DamageType, f32)],
+) -> Result<Guide> {
+    let weighting = || Weighting::of(answers).measured(shares);
     // The gear the build ends with decides the masteries and the stars.
     let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
-    let weights = Weighting::of(answers).with(last);
+    let weights = weighting().with(last);
     let mut guide = Guide::default();
 
     // The masteries: the ones the character has, then the ones named,
@@ -843,17 +868,13 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     // worn now, then every named item from the level it can be worn.
     let mut stretches: Vec<(u32, Build)> = vec![(
         level,
-        Build::new(
-            masteries.clone(),
-            &Weighting::of(answers).with(&standing.gear),
-            answers,
-        ),
+        Build::new(masteries.clone(), &weighting().with(&standing.gear), answers),
     )];
     for (from, gear, _) in &standing.later {
         if *from > level && *from <= MAX_LEVEL {
             stretches.push((
                 *from,
-                Build::new(masteries.clone(), &Weighting::of(answers).with(gear), answers),
+                Build::new(masteries.clone(), &weighting().with(gear), answers),
             ));
         }
     }
@@ -958,6 +979,13 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         Some((_, wanted, _)) => wanted.clone(),
         None => start.clone(),
     };
+    for (m, mastery) in masteries.iter().enumerate() {
+        for (s, node) in mastery.skills.iter().enumerate() {
+            if target.skills[m][s] > 0 {
+                guide.ends.push((node.record.clone(), target.skills[m][s]));
+            }
+        }
+    }
 
     guide.push(
         LineKind::Title,

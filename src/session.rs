@@ -635,7 +635,10 @@ impl Session {
                         text: line.to_string(),
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -818,7 +821,10 @@ impl Session {
                         }
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -843,7 +849,10 @@ impl Session {
                         text: line.to_string(),
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -871,7 +880,10 @@ impl Session {
                         text: line.to_string(),
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }

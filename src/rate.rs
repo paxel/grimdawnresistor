@@ -312,6 +312,13 @@ impl Weighting {
         }
     }
 
+    /// The same weights for a build that deals its damage in these
+    /// shares of the damage types; none: the named types stand in.
+    pub fn measured(mut self, shares: &[(DamageType, f32)]) -> Self {
+        self.main.shares = shares.to_vec();
+        self
+    }
+
     /// The same weights for a build that wears this gear.
     pub fn with(mut self, gear: &Gear) -> Self {
         self.gear = gear.clone();

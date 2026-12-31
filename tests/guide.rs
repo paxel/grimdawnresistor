@@ -658,3 +658,39 @@ fn a_form_and_the_attack_it_gives_each_carry_a_power() {
     let bound = guide(&tables, &answers, &standing).unwrap();
     assert!(lines(&bound, "bind ").is_empty(), "{}", bound.text());
 }
+
+#[test]
+fn the_plan_is_measured_by_what_the_build_it_ends_with_deals() {
+    // A build that names fire, in masteries whose attacks deal physical
+    // damage: a bonus in percent to fire multiplies nothing of it.
+    let mut tables = tables();
+    let heat = skill("Heat", SkillKind::Passive, 1, 10, "offensiveFireModifier", 10.0);
+    let edge = skill(
+        "Edge",
+        SkillKind::Passive,
+        1,
+        10,
+        "offensivePhysicalModifier",
+        10.0,
+    );
+    tables.masteries[1].skills.extend([heat, edge]);
+    let questions = Questions {
+        damage: "fire".to_string(),
+        ..Questions::default()
+    };
+    let answers = questions.answers().unwrap();
+    let plan = guide(&tables, &answers, &Standing::default()).unwrap();
+    let ends = |name: &str| {
+        let record = format!("records/skills/{name}.dbr");
+        plan.ends
+            .iter()
+            .find(|(have, _)| *have == record)
+            .map_or(0, |(_, points)| *points)
+    };
+    assert!(ends("swing") > 0 || ends("whirl") > 0, "{:?}", plan.ends);
+    assert_eq!(ends("heat"), 0, "{:?}", plan.ends);
+    assert!(ends("edge") > 0, "{:?}", plan.ends);
+    // The same answers give the same plan.
+    let again = guide(&tables, &answers, &Standing::default()).unwrap();
+    assert_eq!(plan.lines, again.lines);
+}
