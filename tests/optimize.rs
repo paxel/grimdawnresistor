@@ -1488,6 +1488,52 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
 }
 
 #[test]
+fn two_components_do_not_change_places_for_nothing() {
+    // An amulet with fire in its socket and a medal with cold in its
+    // socket; the storage holds the same two components.
+    let holding = |name: &str, kind: ItemKind, slot: Slot, field: &str| {
+        let mut item = make(name, kind, &[(field, 20.0)]);
+        item.component = Some("Old Dust".to_string());
+        item.inserted.add(field, 20.0);
+        item.saved.component = "records/dust.dbr".to_string();
+        worn(item, slot)
+    };
+    let pool = Pool {
+        items: vec![
+            holding("Amulet", ItemKind::Amulet, Slot::Amulet, "defensiveFire"),
+            holding("Medal", ItemKind::Medal, Slot::Medal, "defensiveCold"),
+        ],
+        unknown: 0,
+        stock: Default::default(),
+        sets: Default::default(),
+        components: vec![
+            loose("Ember", &["amulet", "medal"], 1, &[("defensiveFire", 20.0)]),
+            loose("Frost", &["amulet", "medal"], 1, &[("defensiveCold", 20.0)]),
+        ],
+    };
+    let resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
+    let damage = fire_goal();
+    let problem = Problem {
+        pool: &pool,
+        resist: &resist,
+        damage: &damage,
+        skills: &NO_SKILLS,
+        toughness: Toughness::default(),
+        wearer: Wearer::unrestricted(),
+        hands: Hands::of(None, &pool),
+        locked: Vec::new(),
+        excluded: Vec::new(),
+        stop: None,
+        mode: Mode::Damage,
+        replace_components: true,
+        time_limit: Duration::from_secs(10),
+        threads: 1,
+    };
+    // Frost into the amulet and Ember into the medal gives what is there.
+    assert!(problem.solve().components.is_empty());
+}
+
+#[test]
 fn a_socket_and_a_craft_do_not_spend_the_same_material_twice() {
     // Two embers in the storage: either both go into sockets, or one flame
     // made of them. The flame is worth more than one ember, less than two.

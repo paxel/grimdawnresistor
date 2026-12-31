@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - In the terminal front end the build wizard, the shrines, the duplicates and the locked places take the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).
 
 ### Fixed
+- A proposal no longer has two components change places between two items for no gain ([gdr-1140](https://github.com/paxel/grimdawnresistor/issues/142)).
 - Copying in the terminal front end also works in a terminal that ignores the copy sequence, when `wl-copy`, `xclip` or `xsel` is installed ([gdr-1139](https://github.com/paxel/grimdawnresistor/issues/141)).
 - The devotion plan no longer offers a star with a celestial power that the character holds ([gdr-1138](https://github.com/paxel/grimdawnresistor/issues/140)).
 - The build wizard takes no skill that fires with a default weapon attack for a build in a form, which has no such attack ([gdr-1125](https://github.com/paxel/grimdawnresistor/issues/127)).
