@@ -1,0 +1,15 @@
+# OSV-Scanner's exceptions for fuzz/Cargo.lock, read by the paxel/gates OSV
+# gate in CI, the release gate and the weekly Security run. When the date
+# passes, the gate fails again: check the licence of libfuzzer-sys, then
+# remove the entry or move the date with a reason.
+
+[[PackageOverrides]]
+name = "libfuzzer-sys"
+ecosystem = "crates.io"
+license.ignore = true
+effectiveUntil = 2027-06-11
+reason = """libfuzzer-sys is licensed (MIT OR Apache-2.0) AND NCSA: NCSA is \
+the permissive licence of LLVM's libFuzzer it bundles, and it is not on the \
+gates allowlist. cargo-fuzz needs it for the fuzz targets of this folder, \
+which are built only by the weekly Fuzz workflow and never go into a \
+release; the tarball and the zip do not contain it."""

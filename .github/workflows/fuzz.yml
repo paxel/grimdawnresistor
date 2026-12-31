@@ -1,0 +1,23 @@
+name: Fuzz
+
+# The repository's fuzz targets, weekly and by hand, from paxel/gates: one for
+# each reader of outside files (savegame, shared stash, text archives and
+# database of the game). The targets are in fuzz/.
+on:
+  schedule:
+    - cron: "17 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    uses: paxel/gates/.github/workflows/fuzz.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+    with:
+      stack: rust
+      targets: |
+        database
+        savegame
+        stash
+        text_archive

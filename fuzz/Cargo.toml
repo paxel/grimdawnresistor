@@ -1,0 +1,64 @@
+# The fuzz targets of gdr, run weekly by .github/workflows/fuzz.yml through
+# cargo-fuzz: one target for each reader of outside files (the savegame, the
+# shared stash, the text archives and the database of the game).
+[package]
+name = "grimdawnresistor-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+grimdawnresistor = { path = ".." }
+
+# Not part of a workspace of the crate above.
+[workspace]
+members = ["."]
+
+# The lint set of the crate above.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+arithmetic_side_effects = "deny"
+dbg_macro = "deny"
+allow_attributes = "deny"
+
+[[bin]]
+name = "savegame"
+path = "fuzz_targets/savegame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stash"
+path = "fuzz_targets/stash.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_archive"
+path = "fuzz_targets/text_archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "database"
+path = "fuzz_targets/database.rs"
+test = false
+doc = false
+bench = false
