@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Grim Dawn Resistor</title>
+<meta name="description" content="Finds the best gear your Grim Dawn character can wear from what you already own.">
+<link rel="icon" href="icon.png">
+<style>
+:root{color-scheme:dark;--bg:#1a1c23;--deep:#12141a;--ink:#ece7da;--dim:#b3b0a7;--gold:#f2b441}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Hanken Grotesk",system-ui,sans-serif}
+header,section,footer{padding:clamp(32px,5vw,72px) max(5vw,16px)}
+header,section:nth-of-type(even),footer{background:var(--deep)}
+header>*,section>*,footer>*{max-width:1100px;margin-inline:auto}
+h1{font-size:clamp(34px,6vw,52px);line-height:1.05;margin-block:0 20px}
+h2{font-size:clamp(26px,4vw,34px);line-height:1.15;margin-block:0 16px}
+h3{font-size:20px;margin:28px 0 6px}
+p,li{max-width:68ch}
+header>p,section>p,section>h3,section>ol,section>ul{margin-inline:max(0px,(100% - 1100px)/2)}
+header p{font-size:20px}
+a{color:var(--gold)}
+nav{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:36px}
+nav a{padding-block:8px}
+img{display:block;width:100%;height:auto;border-radius:8px;border:1px solid #3a3d48;margin-block:28px}
+pre{background:#000;padding:16px;border-radius:8px;overflow-x:auto;font-size:15px}
+b{color:var(--gold)}
+.two,.lists{display:grid;gap:8px 48px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.two ol{padding-left:1.3em}li{margin-bottom:8px}
+.lists h3{margin-top:16px}.lists p{margin-top:0}
+footer{color:var(--dim)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+</style>
+</head>
+<body>
+<header>
+<nav aria-label="On this page"><a href="#install">Install</a><a href="#first">Your first search</a><a href="#build">Plan your build</a><a href="#lists">More lists</a><a href="#help">If something is missing</a></nav>
+<h1>Grim Dawn Resistor</h1>
+<p id="p-what">Grim Dawn Resistor is a free program for your computer. It finds the best gear your Grim Dawn character can wear, from what you already own. It looks through all your characters' bags and stashes and the shared stash. Then it tells you what to swap and where each new piece lies.</p>
+<p id="p-safe">Grim Dawn Resistor never changes your game. It only reads your savegames, and you make every swap yourself in the game.</p>
+<img src="gear.png" width="1012" height="712" alt="A finished gear search: for each slot what to swap, the new item and where it lies, and below it the resistances before and after">
+</header>
+
+<section id="install">
+<h2>Install</h2>
+<div class="two">
+<div>
+<h3>Linux</h3>
+<ol id="p-linux">
+<li>Open the <a href="https://github.com/paxel/grimdawnresistor/releases/latest">download page</a> and click the file whose name ends in "linux.tar.gz".</li>
+<li>Right-click the downloaded file and choose to extract it. You get a folder.</li>
+<li>Open that folder and double-click the file "gdr". The window opens. From then on you also find "Grim Dawn Resistor" in your application menu, as long as the folder stays where it is.</li>
+</ol>
+<p id="p-brew">If you followed the steps above, you are done. Only for people who already use Homebrew, a program that installs other programs: this command installs Grim Dawn Resistor too.</p>
+<pre>brew install paxel/tap/gdr</pre>
+</div>
+<div>
+<h3>Windows</h3>
+<ol id="p-windows">
+<li>Open the <a href="https://github.com/paxel/grimdawnresistor/releases/latest">download page</a> and click the file whose name ends in "windows.zip".</li>
+<li>Right-click the downloaded file and choose "Extract All". You get a folder.</li>
+<li>Open that folder and double-click "gdr-window". This starts Grim Dawn Resistor, not the game. If Windows warns that it does not know the program, click "More info", then "Run anyway".</li>
+</ol>
+<p id="p-untried">The Windows version is new and no player has tried it yet, so something may not work. If that happens to you, please tell us on our <a href="https://github.com/paxel/grimdawnresistor/issues/new">page for problems</a>. The page asks you to sign in to GitHub, the website where this program is made; an account is free.</p>
+<p id="p-scoop">If you followed the steps above, you are done. Only for people who already use Scoop, a program that installs other programs: these commands install Grim Dawn Resistor too.</p>
+<pre>scoop install git
+scoop bucket add paxel https://github.com/paxel/scoop-bucket
+scoop install paxel/gdr</pre>
+</div>
+</div>
+</section>
+
+<section id="first">
+<h2>Your first search</h2>
+<ol id="p-first">
+<li>Start Grim Dawn Resistor. It finds your characters by itself.</li>
+<li>Choose your character at the top left.</li>
+<li>Click <b>Gear search</b>, then <b>Search</b>. After half a minute at most you see the best set it found.</li>
+</ol>
+<img src="main.png" width="1264" height="632" loading="lazy" alt="The main page: on the left the character and its build, on the right large buttons, the first one Gear search">
+<h3>Read the answer</h3>
+<p id="p-rows">Each row is one gear slot. Where you see a yellow <b>swap</b>, put on the item named next to it. The end of the row says where it lies, for example "shared stash tab 1". Leave the grey rows as they are.</p>
+<h3>What counts as best</h3>
+<p id="p-best">First, the gear search brings as many of your resistances as possible to 80 percent, the usual limit in the game, even if that costs damage. After that it adds as much resistance as it can while you keep at least 95 percent of the damage you do now.</p>
+<h3>Keep an item, or never use one</h3>
+<p id="p-lock">Click <b>Lock</b> in a row to keep what you wear in that slot. Click <b>Rule out</b> if you do not want the suggested item. Then click <b>Search</b> again to get a new answer that respects both.</p>
+</section>
+
+<section id="build">
+<h2>Plan your build</h2>
+<p id="p-describe">When Grim Dawn Resistor opens, the left side describes your build, such as your main attack and your damage types. It is filled in from your character. Correct what is wrong there, because the program goes by it when it picks gear and plans points.</p>
+<p id="p-wizard">Grim Dawn Resistor can plan your next skill and devotion points. Choose your character on its main page, click <b>Build wizard</b>, then <b>Plan</b>. You get one line for every level up to 100 that says where its points go, and one line for every devotion point.</p>
+<img src="build.png" width="1000" height="610" loading="lazy" alt="A build plan: the skills at level 100, then one line for each level with the skills its points go to">
+</section>
+
+<section id="lists">
+<h2>More lists</h2>
+<div class="lists">
+<div><h3>Shrines</h3><p id="p-shrines">Shows which devotion shrines your character still has to restore, what each one asks for, and how to get there from the nearest riftgate.</p></div>
+<div><h3>Duplicates</h3><p id="p-duplicates">Shows the blue (epic) items you own more than once, and which character or stash holds each copy. The copy with the best stats comes first, so you know which ones you can sell.</p></div>
+<div><h3>Item database</h3><p id="p-items">Searches all epic and legendary items and sets of the game, also those you do not own. You can filter them, for example rings with fire resistance up to level 50.</p></div>
+<div><h3>Quests</h3><p id="p-quests">Shows your character's open quests and what the quest journal says to do next.</p></div>
+<div><h3>Locked places</h3><p id="p-locked">Shows the doors in the game that need an item, such as a Skeleton Key, and which of your characters or stash tabs holds that item.</p></div>
+</div>
+<img src="shrines.png" width="850" height="620" loading="lazy" alt="The shrine list: each shrine with its act and area, then the way to the open ones from the nearest riftgate">
+</section>
+
+<section id="help">
+<h2>If something is missing</h2>
+<p id="p-folders">If Grim Dawn Resistor does not find your characters, tell it where they are. At the bottom left of its main page, enter the two folders below, then click <b>Use these folders</b>.</p>
+<ul id="p-where">
+<li>The game folder: in Steam, right-click Grim Dawn, then choose "Manage" and "Browse local files". The folder that opens is the one.</li>
+<li>The folder with your savegames: on Windows, open "Documents", then "My Games", "Grim Dawn" and "save".</li>
+</ul>
+<p id="p-cloud">Is there no "save" folder in your documents, or is it empty? Then Steam keeps your savegames in its own folder. On Windows that is usually "Program Files (x86)", then "Steam", on drive C. In it, open "userdata", then the folder with a number as its name, then "219990" (the number of Grim Dawn), "remote" and "save". If "userdata" holds several numbers, yours is the one that has a "219990" in it.</p>
+</section>
+
+<footer>
+<p>The characters and items in the pictures are made up. All options, and the version for the terminal, are described in the <a href="https://github.com/paxel/grimdawnresistor#readme">README</a>. Not made by the makers of Grim Dawn.</p>
+</footer>
+</body>
+</html>

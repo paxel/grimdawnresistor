@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - In mode `skills` the gear search counts no levels for skills the stance switches off: none for a skill that fires with a default weapon attack in a form, none for a form without one ([gdr-1128](https://github.com/paxel/grimdawnresistor/issues/130)).
 - Install with Homebrew on Linux: `brew install paxel/tap/gdr` ([gdr-1148](https://github.com/paxel/grimdawnresistor/issues/150)).
 - A version for Windows, installed with Scoop, with an entry in the Start menu ([gdr-1148](https://github.com/paxel/grimdawnresistor/issues/150), [gdr-1145](https://github.com/paxel/grimdawnresistor/issues/147)).
+- A [guide with pictures](https://paxel.github.io/grimdawnresistor/) shows how to install the program and find your first set ([gdr-1137](https://github.com/paxel/grimdawnresistor/issues/139)).
 
 ### Changed
 - Damage of a type the build does not name counts too: main types 200 %, second types 150 %, every other type 100 % ([gdr-1130](https://github.com/paxel/grimdawnresistor/issues/132)).

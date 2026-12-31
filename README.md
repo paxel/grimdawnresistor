@@ -19,6 +19,9 @@ resistances always come first, then damage or the character's skills.
 
 It only reads. Nothing in the game or the savegames is changed.
 
+New here? The [guide with pictures](https://paxel.github.io/grimdawnresistor/) shows how to install
+it and find your first set. This page describes every option.
+
 ## Install
 
 On Linux (x86_64) with [Homebrew](https://brew.sh):
@@ -39,8 +42,8 @@ scoop install paxel/gdr
 ```
 
 This gives you the command `gdr` and "Grim Dawn Resistor" in the Start menu. Scoop needs git to add
-a bucket. The Windows version
-is built and tested on GitHub's Windows machines, but nobody has run it on a player's computer yet.
+a bucket. The Windows version is built and tested on GitHub's Windows machines, but nobody has
+run it on a player's computer yet.
 If something does not work there, please [say so](https://github.com/paxel/grimdawnresistor/issues).
 
 Without either, download the archive for your system from the
