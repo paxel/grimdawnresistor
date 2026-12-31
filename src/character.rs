@@ -208,8 +208,8 @@ fn read_skills(reader: &mut SaveReader, extended: bool, end: usize) -> Result<Ve
         let _transition = reader.bool()?;
         let power = reader.string()?;
         let _controller = reader.string()?;
-        // A devotion power that is bound to no skill is switched off, and
-        // its star is held all the same.
+        // The game keeps a devotion power switched off at times, also one
+        // that is bound to a skill; its star is held all the same.
         let star = record
             .to_ascii_lowercase()
             .starts_with("records/skills/devotion/");

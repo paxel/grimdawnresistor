@@ -90,11 +90,11 @@ fn reads_every_installed_character() {
 }
 
 #[test]
-fn a_devotion_star_whose_power_is_bound_to_no_skill_is_held() {
+fn a_devotion_star_the_savegame_keeps_switched_off_is_held() {
     let mut c = character("Hero");
     c.skills = vec![
         ("records/skills/devotion/tier1_01a.dbr".to_string(), 1, true),
-        // Its power is bound to no skill: the game keeps it switched off.
+        // A power the game keeps switched off.
         (
             "records/skills/devotion/tier1_01b_skill.dbr".to_string(),
             1,
