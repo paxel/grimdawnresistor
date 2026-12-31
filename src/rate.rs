@@ -589,6 +589,21 @@ impl Weighting {
 
     /// The job of a skill that is pressed; `None` for one that is simply
     /// there: a passive, an aura, a modifier, a form, a buff kept up.
+    /// Whether what these values deal most of is a damage type the
+    /// answers name, by itself or by what the gear turns it into. True
+    /// for values that deal nothing by themselves.
+    fn named(&self, stats: &Stats) -> bool {
+        let most = DamageType::ALL
+            .iter()
+            .map(|kind| (kind.flat(stats), *kind))
+            .filter(|(flat, _)| *flat > 0.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match most {
+            Some((_, kind)) => self.flat_share(kind) > OTHER_TYPE,
+            None => true,
+        }
+    }
+
     pub fn job(&self, node: &SkillNode) -> Option<Job> {
         let node = &*self.fitted(node, None);
         let top = node.max_level.saturating_sub(1) as usize;
@@ -612,11 +627,15 @@ impl Weighting {
                     Source::Spells => !swings,
                     Source::Pets => false,
                 };
-                // What reaches around its target is for the area.
-                Some(match wanted && node.cooldown < 1.0 && node.radius <= 0.0 {
-                    true => Job::Main,
-                    false => Job::Second,
-                })
+                // What reaches around its target is for the area, and
+                // the attack that is held down deals a type the build
+                // names: a skill of another type is an attack beside it.
+                Some(
+                    match wanted && node.cooldown < 1.0 && node.radius <= 0.0 && self.named(stats) {
+                        true => Job::Main,
+                        false => Job::Second,
+                    },
+                )
             }
             SkillKind::Buff if !node.gives.is_empty() => None,
             SkillKind::Buff if node.duration >= KEPT_UP || (node.duration == 0.0 && node.cooldown == 0.0) => {
@@ -1018,7 +1037,7 @@ impl Weighting {
                 && asked.iter().all(|kind| kind.flat(stats) <= 0.0)
             {
                 odds.push(format!(
-                    "it deals {} damage, the build is about {}",
+                    "it deals {} damage, which counts half: the build is about {}",
                     kind.name(),
                     self.answers.damage_names()
                 ));

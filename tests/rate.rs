@@ -236,7 +236,7 @@ fn what_is_at_odds_with_the_answers_is_said_in_words() {
         [
             "it is a spell, which is no damage source of this build",
             "it waits 6 s between two uses",
-            "it deals vitality damage, the build is about physical"
+            "it deals vitality damage, which counts half: the build is about physical"
         ]
     );
     // A skill for a weapon the build does not hold.
@@ -592,4 +592,28 @@ fn damage_counts_by_how_often_it_is_dealt() {
     let on_spam = weights.parts_on(&more, Some(&spam), 1).pressed;
     let on_wait = weights.parts_on(&more, Some(&waits), 1).pressed;
     assert!((on_spam - 8.0 * on_wait).abs() < 1e-3);
+}
+
+#[test]
+fn the_attack_that_is_held_down_deals_a_named_damage_type() {
+    use grimdawnresistor::rate::Job;
+    let physical = weighting(|_| {});
+    let swing = |field: &str| {
+        let mut attack = node(SkillKind::Attack, &[&[(field, 10.0)]]);
+        attack.weapon_damage = vec![120.0];
+        attack
+    };
+    assert_eq!(physical.job(&swing("offensivePhysicalMin")), Some(Job::Main));
+    // An attack of another type is an attack beside it, and worth less.
+    let fire = swing("offensiveFireMin");
+    assert_eq!(physical.job(&fire), Some(Job::Second));
+    assert!(physical.skill(&fire, 1) > 0.0);
+    assert!(physical.skill(&fire, 1) < physical.skill(&swing("offensivePhysicalMin"), 1));
+    // Named as a second type it can be held down.
+    let both = weighting(|q| q.second_damage = "fire".to_string());
+    assert_eq!(both.job(&fire), Some(Job::Main));
+    // A swing that deals nothing but the weapon's damage can, too.
+    let mut bare = node(SkillKind::Attack, &[&[]]);
+    bare.weapon_damage = vec![120.0];
+    assert_eq!(physical.job(&bare), Some(Job::Main));
 }

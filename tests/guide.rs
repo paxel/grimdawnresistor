@@ -378,7 +378,7 @@ fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
     assert!(
         after[0].starts_with(
             "    why Swing goes: it hits with the weapon, which is no damage source of this build; \
-             it deals physical damage, the build is about fire. Its 10 points are worth "
+             it deals physical damage, which counts half: the build is about fire. Its 10 points are worth "
         ),
         "{}",
         after[0]
@@ -545,11 +545,8 @@ fn a_named_item_counts_from_the_level_it_can_be_worn() {
     let scarce = guide(&few, &answers, &standing).unwrap();
     let bare = guide(&few, &answers, &Standing::default()).unwrap();
     let has = |plan: &Guide, skill: &str| ends(plan).iter().any(|line| line.starts_with(skill));
-    assert!(
-        has(&bare, "Sparks 10/10") && !has(&bare, "Swing"),
-        "{:?}",
-        ends(&bare)
-    );
+    // The swing deals physical damage: it is an attack beside the sparks.
+    assert!(has(&bare, "Sparks 10/10"), "{:?}", ends(&bare));
     assert!(
         has(&scarce, "Swing 10/10") && !has(&scarce, "Sparks"),
         "{:?}",
