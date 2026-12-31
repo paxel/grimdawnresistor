@@ -42,6 +42,7 @@ fn options(character: &str) -> Options {
         excluded: Vec::new(),
         second_set: None,
         second_weapons: None,
+        stance: None,
         time_limit: Duration::from_secs(10),
         threads: 1,
     }

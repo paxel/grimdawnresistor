@@ -62,6 +62,8 @@ pub struct Options {
     pub second_set: Option<Mode>,
     /// The weapon setup of the second set; `None` keeps the one it holds.
     pub second_weapons: Option<WeaponSetup>,
+    /// The form the build fights in; `None`: with its weapons.
+    pub stance: Option<String>,
     pub time_limit: Duration,
     /// How many threads search.
     pub threads: usize,
@@ -462,7 +464,7 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     // Without the skills of the character the skills mode has nothing to
     // go by; the damage mode only loses its last goal.
     let skills = match data.skill_goal(&hero)? {
-        Some(skills) => skills,
+        Some(skills) => skills.in_stance(options.stance.as_deref()),
         None if options.mode == Mode::Skills => {
             return Err(Error::Input(format!(
                 "the savegame of {} does not tell its skills in a layout this tool knows; the skills mode needs them",

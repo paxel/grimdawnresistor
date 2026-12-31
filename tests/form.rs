@@ -258,3 +258,28 @@ fn a_pick_field_keeps_the_ticked_names_as_a_list_the_options_understand() {
     }
     form.options("Hero").unwrap();
 }
+
+#[test]
+fn the_stance_of_the_build_decides_which_skill_levels_the_gear_search_counts() {
+    use grimdawnresistor::skills::SkillGoal;
+    // The gear search is told the stance of the description.
+    let mut form = Form::default();
+    assert_eq!(form.options("Hero").unwrap().stance, None);
+    form.build.stance = "Wolf".to_string();
+    assert_eq!(form.options("Hero").unwrap().stance.as_deref(), Some("Wolf"));
+    // A form, a skill that fires with a default weapon attack, and one
+    // that is neither.
+    let mut goal = SkillGoal::of(&[
+        ("records/skills/wolf.dbr", "Wolf", 10, 4),
+        ("records/skills/bite.dbr", "Bite", 10, 4),
+        ("records/skills/howl.dbr", "Howl", 10, 4),
+    ]);
+    goal.skills[0].form = true;
+    goal.skills[1].pool = true;
+    let names =
+        |goal: SkillGoal| -> Vec<String> { goal.skills.into_iter().map(|skill| skill.name).collect() };
+    // In a form nothing fires with a default weapon attack.
+    assert_eq!(names(goal.clone().in_stance(Some("Wolf"))), ["Wolf", "Howl"]);
+    // A build that fights with its weapons has nothing of a form.
+    assert_eq!(names(goal.in_stance(None)), ["Bite", "Howl"]);
+}
