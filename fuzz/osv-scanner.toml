@@ -13,3 +13,25 @@ the permissive licence of LLVM's libFuzzer it bundles, and it is not on the \
 gates allowlist. cargo-fuzz needs it for the fuzz targets of this folder, \
 which are built only by the weekly Fuzz workflow and never go into a \
 release; the tarball and the zip do not contain it."""
+
+# The crates of the program itself: the reasons are in ../osv-scanner.toml.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+ignoreUntil = 2027-05-10
+reason = "ttf-parser is unmaintained; no vulnerability is described."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-05-10
+reason = "zvariant is unmaintained; no vulnerability is described."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-05-10
+reason = "zbus_names is unmaintained; no vulnerability is described."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-05-10
+reason = "zvariant_derive is unmaintained; no vulnerability is described."

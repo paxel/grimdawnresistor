@@ -32,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The devotion plan no longer offers a star with a celestial power that the character holds ([gdr-1138](https://github.com/paxel/grimdawnresistor/issues/140)).
 - The build wizard takes no skill that fires with a default weapon attack for a build in a form, which has no such attack ([gdr-1125](https://github.com/paxel/grimdawnresistor/issues/127)).
 
+### Security
+- The library behind the window's screen reader support is updated past three known vulnerabilities ([gdr-1143](https://github.com/paxel/grimdawnresistor/issues/145)).
+
 ---
 
 Historical changes have been moved to [OLDER_CHANGES.md](OLDER_CHANGES.md).
