@@ -33,11 +33,13 @@ This puts the command `gdr` on your `PATH` and "Grim Dawn Resistor" into your ap
 On Windows (x86_64) with [Scoop](https://scoop.sh):
 
 ```powershell
+scoop install git
 scoop bucket add paxel https://github.com/paxel/scoop-bucket
 scoop install paxel/gdr
 ```
 
-This gives you the command `gdr` and "Grim Dawn Resistor" in the Start menu. The Windows version
+This gives you the command `gdr` and "Grim Dawn Resistor" in the Start menu. Scoop needs git to add
+a bucket. The Windows version
 is built and tested on GitHub's Windows machines, but nobody has run it on a player's computer yet.
 If something does not work there, please [say so](https://github.com/paxel/grimdawnresistor/issues).
 
