@@ -5,7 +5,7 @@ on:
     tags:
       - "v*"
 
-# The build runs third-party build scripts: it only gets a read-only token.
+# Build jobs run third-party build scripts: they only get a read-only token.
 permissions:
   contents: read
 
@@ -13,12 +13,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
+  version:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check tag matches Cargo.toml version
         id: version
@@ -33,47 +33,192 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Release notes from CHANGELOG.md
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: packaging/release-notes.sh "$VERSION" > release-notes.md
+  # The release gate of paxel/gates: every open code-scanning, secret-scanning and SonarQube
+  # Cloud finding not accepted in code-scanning-ignores.toml, a known vulnerability or a licence
+  # outside the allowlist stops the release, and so does a missing CHANGELOG section. A tag on
+  # a pull request's branch is judged by that open pull request, and every check summer's
+  # ruleset requires must have passed on the tagged commit.
+  gate:
+    needs: version
+    uses: paxel/gates/.github/workflows/release-gate.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+    permissions:
+      contents: read
+      security-events: read
+      pull-requests: read
+      checks: read
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      alerts-token: ${{ secrets.GATES_ALERTS_TOKEN }}
+
+  linux:
+    needs: [version, gate]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build
         run: cargo build --release --locked --target x86_64-unknown-linux-gnu
 
       - name: Package
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           name="gdr-$VERSION-x86_64-linux"
           mkdir "$name"
           cp target/x86_64-unknown-linux-gnu/release/gdr README.md CHANGELOG.md LICENSE "$name/"
+          # What the Homebrew formula puts into the application menu.
+          cp packaging/linux/install-icon.sh packaging/linux/io.github.paxel.gdr.desktop assets/icon_256.png "$name/"
           tar -czf "$name.tar.gz" "$name"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux
-          path: |
-            gdr-*.tar.gz
-            release-notes.md
+          path: gdr-*.tar.gz
+
+  windows:
+    needs: [version, gate]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Both programs: gdr.exe is the command, gdr-window.exe the window
+      # without a console for the Start menu.
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $name = "gdr-$env:VERSION-x86_64-windows"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/gdr.exe, target/x86_64-pc-windows-msvc/release/gdr-window.exe $name
+          Copy-Item README.md, CHANGELOG.md, LICENSE $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows
+          path: gdr-*.zip
+
+  # A source SBOM, a build provenance attestation for every file and its Sigstore bundle; it
+  # hands every file back as the artifact release-files.
+  provenance:
+    needs: [linux, windows]
+    uses: paxel/gates/.github/workflows/provenance.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      name: gdr
+      tag: ${{ github.ref_name }}
+      artifacts: dist-*
 
   publish:
-    needs: linux
+    needs: [version, provenance]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: packaging/release-notes.sh "$VERSION" > release-notes.md
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist-linux
+          name: release-files
           path: dist
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.linux.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/gdr-*.tar.gz \
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --title "gdr $VERSION" \
-            --notes-file dist/release-notes.md
+            --notes-file release-notes.md
+
+  # Only after the release exists: the formula points at its tarball. Needs
+  # the repository secret CHANNEL_PAT, a token that may push to
+  # paxel/homebrew-tap.
+  homebrew:
+    name: Homebrew tap
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Render the formula with the checksum of the tarball
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: packaging/render-channels.sh "$VERSION" dist out
+
+      - name: Push to the tap
+        env:
+          GH_TOKEN: ${{ secrets.CHANNEL_PAT }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git config --global user.name "gdr-release-bot"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/paxel/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp out/gdr-formula.rb tap/Formula/gdr.rb
+          git -C tap add Formula/gdr.rb
+          git -C tap diff --cached --quiet || git -C tap commit -m "gdr $VERSION"
+          git -C tap push
+
+  # Like the tap: after the release exists, the manifest points at its zip.
+  # CHANNEL_PAT must be allowed to push to paxel/scoop-bucket as well.
+  scoop:
+    name: Scoop bucket
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Render the manifest with the zip's checksum
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: packaging/render-channels.sh "$VERSION" dist out
+
+      - name: Push to the bucket
+        env:
+          GH_TOKEN: ${{ secrets.CHANNEL_PAT }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git config --global user.name "gdr-release-bot"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/paxel/scoop-bucket.git" bucket
+          mkdir -p bucket/bucket
+          cp out/gdr-scoop.json bucket/bucket/gdr.json
+          git -C bucket add bucket/gdr.json
+          git -C bucket diff --cached --quiet || git -C bucket commit -m "gdr $VERSION"
+          git -C bucket push
