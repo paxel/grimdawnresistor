@@ -169,6 +169,10 @@ struct Cli {
     #[arg(long)]
     keep: Option<String>,
 
+    /// Wizard: the form the character fights in, or none
+    #[arg(long, value_name = "FORM")]
+    stance: Option<String>,
+
     /// Wizard: items or sets the build is made around, separated by commas
     #[arg(long, value_name = "LIST")]
     build_around: Option<String>,
@@ -212,6 +216,7 @@ fn run(cli: &Cli) -> Result<String> {
         (FieldId::BuildFocus, &cli.focus),
         (FieldId::BuildContent, &cli.content),
         (FieldId::BuildKeep, &cli.keep),
+        (FieldId::BuildStance, &cli.stance),
         (FieldId::BuildAround, &cli.build_around),
     ]
     .into_iter()

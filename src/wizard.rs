@@ -152,6 +152,10 @@ pub struct Questions {
     /// has none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub second_weapons: String,
+    /// The form the character fights in, by name; empty when it fights
+    /// with its weapons.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stance: String,
     /// The damage types the build is about, with commas between them:
     /// those the gear search knows, without the pets; `elemental` is
     /// fire, cold and lightning.
@@ -205,6 +209,7 @@ impl Default for Questions {
             second_source: String::new(),
             weapons: "two-hand".to_string(),
             second_weapons: String::new(),
+            stance: String::new(),
             damage: "physical".to_string(),
             second_damage: String::new(),
             survive: "armor".to_string(),
@@ -232,6 +237,9 @@ pub struct Answers {
     pub weapons: WeaponSetup,
     /// The weapons of the second set, when the build has one.
     pub second_weapons: Option<WeaponSetup>,
+    /// The form the character fights in, as typed; `None` when it
+    /// fights with its weapons.
+    pub stance: Option<String>,
     /// The damage types the build is about: each counts full.
     pub damage: Vec<DamageType>,
     /// The damage types that come along: each counts half.
@@ -359,7 +367,14 @@ impl Questions {
             &self.second_survive,
             SECOND_SURVIVE,
         )?;
+        let stance = self.stance.trim();
+        if stance.contains(',') {
+            return Err(Error::Input(format!(
+                "stance: one form or none, not several: {stance}"
+            )));
+        }
         Ok(Answers {
+            stance: (!stance.is_empty() && !stance.eq_ignore_ascii_case("none")).then(|| stance.to_string()),
             around: self
                 .around
                 .split(',')

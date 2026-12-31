@@ -762,6 +762,21 @@ pub fn skill_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<Str
     Ok(names)
 }
 
+/// The names of the forms a build can be in: those of the masteries
+/// [`skill_names`] takes the skills of.
+pub fn form_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<String>> {
+    let skills = skill_names(paths, character)?;
+    let mut names: Vec<String> = Vec::new();
+    for mastery in GameData::open(paths)?.masteries()? {
+        for node in &mastery.skills {
+            if !node.gives.is_empty() && skills.contains(&node.name) && !names.contains(&node.name) {
+                names.push(node.name.clone());
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
@@ -846,6 +861,25 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         Some((_, build)) => build,
         None => return Err(Error::Input("the plan has no level to start at".to_string())),
     };
+    if let Some(name) = &answers.stance {
+        let forms: Vec<&str> = masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .filter(|node| !node.gives.is_empty())
+            .map(|node| node.name.as_str())
+            .collect();
+        if !forms.iter().any(|form| form.eq_ignore_ascii_case(name)) {
+            let of: Vec<&str> = masteries.iter().map(|mastery| mastery.name.as_str()).collect();
+            return Err(Error::Input(match forms.is_empty() {
+                true => format!("stance: {} has no form; choose none", of.join(" + ")),
+                false => format!(
+                    "stance: {} has no form {name}; its forms: {}",
+                    of.join(" + "),
+                    forms.join(", ")
+                ),
+            }));
+        }
+    }
     for name in &answers.keep {
         let known = |node: &crate::tree::SkillNode| node.name.eq_ignore_ascii_case(name);
         if !masteries.iter().any(|mastery| mastery.skills.iter().any(known)) {

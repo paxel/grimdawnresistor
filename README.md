@@ -323,6 +323,7 @@ wizard plans for a character that exists: create it in the game first.
 | Second damage source  | `--second-source`  | the same, or none                                  |
 | Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
 | Second weapons        | `--second-weapons` | the same for the second weapon set, or none        |
+| Stance                | `--stance`         | the form the character fights in, or `none`        |
 | Main damage types     | `--main-damage`    | one or more damage types, e.g. `fire,burn`         |
 | Second damage types   | `--second-damage`  | the same, or none                                  |
 | Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
@@ -358,6 +359,12 @@ item, and what it converts and adds.
 Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
 that fires when the health is low counts most.
+
+"Stance" says how the build attacks: in a form, such as a werewolf, or with its weapons. The
+form that is the stance always has a point, and how many more is decided by what they are worth.
+The plan takes no other form, and with `none` it takes no form at all and moves the points out
+of one. A build in a form takes no skill that fires with a default weapon attack, because a form
+has no such attack.
 
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the

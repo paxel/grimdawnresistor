@@ -288,7 +288,7 @@ pub const SHOP_FIELDS: [Field; 7] = [
 ];
 
 /// The questions of the build wizard, in the order they are asked.
-pub const WIZARD_FIELDS: [Field; 14] = [
+pub const WIZARD_FIELDS: [Field; 15] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
@@ -318,6 +318,12 @@ pub const WIZARD_FIELDS: [Field; 14] = [
         label: "Second weapons",
         hint: "what the second weapon set holds, if the build has one",
         kind: Kind::Choice(wizard::SECOND_WEAPONS),
+    },
+    Field {
+        id: FieldId::BuildStance,
+        label: "Stance",
+        hint: "the form the character fights in, such as a werewolf; none: it fights with its weapons",
+        kind: Kind::Pick(List::Forms),
     },
     Field {
         id: FieldId::BuildDamage,
@@ -499,6 +505,7 @@ pub enum FieldId {
     BuildFocus,
     BuildContent,
     BuildKeep,
+    BuildStance,
     BuildAround,
     ShopQuery,
     ShopKind,
@@ -537,6 +544,9 @@ pub enum List {
     /// The skills of the masteries a plan can take; only the session
     /// knows them.
     Skills,
+    /// The forms of those masteries, of which one is picked; only the
+    /// session knows them.
+    Forms,
     /// The items and sets a build can be made around; only the session
     /// knows them.
     Items,
@@ -559,7 +569,7 @@ impl List {
                 .into_iter()
                 .map(|feature| feature.name())
                 .collect(),
-            Self::Mules | Self::Skills | Self::Items => Vec::new(),
+            Self::Mules | Self::Skills | Self::Forms | Self::Items => Vec::new(),
         }
     }
 }
@@ -714,6 +724,7 @@ impl Form {
             FieldId::BuildFocus => &self.build.focus,
             FieldId::BuildContent => &self.build.content,
             FieldId::BuildKeep => &self.build.keep,
+            FieldId::BuildStance => &self.build.stance,
             FieldId::BuildAround => &self.build.around,
             FieldId::ShopQuery => &self.shop.query,
             FieldId::ShopKind => &self.shop.kind,
@@ -760,6 +771,7 @@ impl Form {
             FieldId::BuildFocus => &mut self.build.focus,
             FieldId::BuildContent => &mut self.build.content,
             FieldId::BuildKeep => &mut self.build.keep,
+            FieldId::BuildStance => &mut self.build.stance,
             FieldId::BuildAround => &mut self.build.around,
             FieldId::ShopQuery => &mut self.shop.query,
             FieldId::ShopKind => &mut self.shop.kind,
@@ -826,6 +838,8 @@ impl Form {
             Some(at) => {
                 picked.remove(at);
             }
+            // A build has one stance: the name takes the place of the other.
+            None if id == FieldId::BuildStance => picked = vec![name.to_string()],
             None => picked.push(name.to_string()),
         }
         if let Some(text) = self.text_mut(id) {

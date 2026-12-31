@@ -628,7 +628,12 @@ fn a_form_and_the_attack_it_gives_each_carry_a_power() {
         ],
         ..Standing::default()
     };
-    let answers = Questions::default().answers().unwrap();
+    let answers = Questions {
+        stance: "Wolf".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
     // Nothing bound: the attack power goes to the claws, by their name.
     let unbound = guide(&tables, &answers, &standing).unwrap();
     assert_eq!(

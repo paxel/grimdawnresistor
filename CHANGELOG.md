@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.7.0]
 
+### Added
+- The description of a build has a stance: the form the character fights in, or none. The plan keeps a point in that form, takes no other, and with none moves the points out of a form; on the command line it is `--stance` ([gdr-1126](https://github.com/paxel/grimdawnresistor/issues/128)).
+
 ### Changed
 - The build plan, the shrines, the duplicates, the quests, the locked places and the item database are made in the background: the page opens at once and counts the seconds it waits, and going back works at any time ([gdr-1123](https://github.com/paxel/grimdawnresistor/issues/125)).
 - The build of a character is read in the background, with the seconds counting on the main page ([gdr-1124](https://github.com/paxel/grimdawnresistor/issues/126)).

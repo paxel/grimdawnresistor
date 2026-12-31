@@ -224,8 +224,11 @@ pub struct Build<'a> {
     limits: [usize; 6],
     /// The most skills the build presses.
     buttons: usize,
-    /// The most forms the build has; one, or the ones the player named.
-    forms: usize,
+    /// The forms the build may be in: its stance, and the ones the
+    /// player named among the skills to keep.
+    forms: Vec<Place>,
+    /// The form the build fights in; it has a point.
+    stance: Option<Place>,
     /// The attribute of each level's point, the one of level 2 first.
     attributes: Vec<Attribute>,
     /// The skills the player wants kept and filled.
@@ -349,9 +352,27 @@ impl<'a> Build<'a> {
         let buttons = answers.buttons as usize;
         let mut limits = [1, buttons.saturating_sub(4).max(1), 1, 1, 1, 1];
         let mut named = [0usize; 6];
-        let mut forms = 0;
+        let stance = answers.stance.as_ref().and_then(|name| {
+            masteries.iter().enumerate().find_map(|(m, mastery)| {
+                let s = mastery
+                    .skills
+                    .iter()
+                    .position(|node| !node.gives.is_empty() && node.name.eq_ignore_ascii_case(name))?;
+                Some(Place {
+                    mastery: m,
+                    skill: Some(s),
+                })
+            })
+        });
+        let mut forms: Vec<Place> = stance.into_iter().collect();
         for (m, s) in &pressed {
-            forms += usize::from(!masteries[*m].skills[*s].gives.is_empty());
+            let place = Place {
+                mastery: *m,
+                skill: Some(*s),
+            };
+            if !masteries[*m].skills[*s].gives.is_empty() && !forms.contains(&place) {
+                forms.push(place);
+            }
             for job in &jobs[*m][*s] {
                 named[*job as usize] += 1;
             }
@@ -367,7 +388,8 @@ impl<'a> Build<'a> {
             jobs,
             limits,
             buttons: buttons.max(named.iter().sum()),
-            forms: forms.max(1),
+            forms,
+            stance,
             attributes: attributes(attribute_shares(answers)),
             keep,
             weights: weights.clone(),
@@ -407,6 +429,18 @@ impl<'a> Build<'a> {
                 next = self.with(&now, place.mastery, skill, levels);
             }
             if self.allowed(&next) {
+                now = next;
+            }
+        }
+        // The form the build fights in is on: one point in it.
+        if let Some(Place {
+            mastery,
+            skill: Some(skill),
+        }) = self.stance
+            && now.skills[mastery][skill] == 0
+        {
+            let next = self.with(&now, mastery, skill, 1);
+            if next.spent() <= budget && self.allowed(&next) {
                 now = next;
             }
         }
@@ -479,16 +513,12 @@ impl<'a> Build<'a> {
         // The jobs it would fill, and who has them.
         let mut taken: Vec<(Job, &str)> = Vec::new();
         let mut pressed = 0;
-        let mut form = None;
         for (m, other) in self.masteries.iter().enumerate() {
             for (s, held) in other.skills.iter().enumerate() {
                 if (m == place.mastery && s == skill) || target.skills[m][s] == 0 {
                     continue;
                 }
                 pressed += self.jobs[m][s].len();
-                if !held.gives.is_empty() {
-                    form = Some(held.name.as_str());
-                }
                 taken.extend(self.jobs[m][s].iter().map(|job| (*job, held.name.as_str())));
             }
         }
@@ -511,28 +541,21 @@ impl<'a> Build<'a> {
         if !own.is_empty() && odds.is_empty() && pressed + own.len() > self.buttons {
             odds.push(format!("the build presses {} skills and has them", self.buttons));
         }
-        if !node.gives.is_empty()
-            && let Some(form) = form
-        {
-            odds.push(format!("only one form can be on, and that is {form}"));
+        // The build fights in its stance, or with its weapons.
+        let forms: Vec<&str> = self.forms.iter().map(|form| self.name(*form)).collect();
+        if !node.gives.is_empty() && !self.forms.contains(&place) {
+            odds.push(match forms.is_empty() {
+                true => "the stance of the build is none: it fights with its weapons".to_string(),
+                false => format!("the stance of the build is {}", forms.join(", ")),
+            });
         }
         // A form attacks with what it gives: nothing fires with a default
         // weapon attack.
-        if !node.share_of_hits.is_empty()
-            && let Some(form) = form
-        {
+        if !node.share_of_hits.is_empty() && !forms.is_empty() {
             odds.push(format!(
-                "it fires with a default weapon attack, and the build is in the form of {form}, which has none"
+                "it fires with a default weapon attack, and the build is in the form of {}, which has none",
+                forms.join(", ")
             ));
-        }
-        if !node.gives.is_empty() {
-            let pool = others(&|held| !held.share_of_hits.is_empty());
-            if !pool.is_empty() {
-                odds.push(format!(
-                    "a form has no default weapon attack, and the build has {} for it",
-                    pool.join(", ")
-                ));
-            }
         }
         if node.exclusive {
             let other = others(&|held| held.exclusive);
@@ -604,7 +627,6 @@ impl<'a> Build<'a> {
     fn allowed(&self, allocation: &Allocation) -> bool {
         let mut exclusive = 0;
         let mut filled = [0usize; 6];
-        let mut forms = 0;
         // Skills that fire with a default weapon attack: a form has none.
         let mut pool = 0;
         for (m, mastery) in self.masteries.iter().enumerate() {
@@ -623,7 +645,14 @@ impl<'a> Build<'a> {
                     return false;
                 }
                 exclusive += usize::from(node.exclusive);
-                forms += usize::from(!node.gives.is_empty());
+                // A form that is neither the stance nor named is not taken.
+                let place = Place {
+                    mastery: m,
+                    skill: Some(s),
+                };
+                if !node.gives.is_empty() && !self.forms.contains(&place) {
+                    return false;
+                }
                 pool += usize::from(!node.share_of_hits.is_empty());
                 for job in &self.jobs[m][s] {
                     filled[*job as usize] += 1;
@@ -631,8 +660,7 @@ impl<'a> Build<'a> {
             }
         }
         exclusive <= 1
-            && (forms == 0 || pool == 0)
-            && forms <= self.forms
+            && (self.forms.is_empty() || pool == 0)
             && filled.iter().sum::<usize>() <= self.buttons
             && filled
                 .iter()

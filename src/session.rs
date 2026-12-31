@@ -177,6 +177,8 @@ pub struct Session {
     planned: Option<(Questions, Option<String>)>,
     /// The skills the menu of "Skills to keep" offers, and for whom.
     skill_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
+    /// The forms the menu of "Stance" offers, and for whom.
+    form_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
     /// The names of the items a build can be made around, once read.
     item_names: std::cell::RefCell<Option<Vec<String>>>,
     /// What is typed into the open menu of items: only names with it show.
@@ -266,6 +268,7 @@ impl Session {
             shrine_areas: Vec::new(),
             planned: None,
             skill_names: std::cell::RefCell::new(None),
+            form_names: std::cell::RefCell::new(None),
             item_names: std::cell::RefCell::new(None),
             menu_filter: String::new(),
             proposal: None,
@@ -939,6 +942,19 @@ impl Session {
                         .paths
                         .as_ref()
                         .and_then(|paths| guide::skill_names(paths, who.as_deref()).ok())
+                        .unwrap_or_default();
+                    *known = Some((who, names));
+                }
+                known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
+            }
+            Kind::Pick(List::Forms) => {
+                let who = self.planned_for();
+                let mut known = self.form_names.borrow_mut();
+                if known.as_ref().is_none_or(|(of, _)| *of != who) {
+                    let names = self
+                        .paths
+                        .as_ref()
+                        .and_then(|paths| guide::form_names(paths, who.as_deref()).ok())
                         .unwrap_or_default();
                     *known = Some((who, names));
                 }

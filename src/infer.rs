@@ -114,6 +114,7 @@ impl Questions {
             FieldId::BuildFocus => &mut self.focus,
             FieldId::BuildContent => &mut self.content,
             FieldId::BuildKeep => &mut self.keep,
+            FieldId::BuildStance => &mut self.stance,
             FieldId::BuildAround => &mut self.around,
             _ => return None,
         })

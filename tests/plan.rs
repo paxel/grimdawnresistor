@@ -575,7 +575,13 @@ fn beast() -> Mastery {
 fn a_build_has_one_skill_for_a_job_and_one_form() {
     let beast = beast();
     let masteries = vec![&beast];
-    let answers = Questions::default().answers().unwrap();
+    // The build fights in the form of the wolf.
+    let answers = Questions {
+        stance: "Wolf".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
     let weights = Weighting::of(&answers);
     use grimdawnresistor::rate::Job;
     let jobs: Vec<Option<Job>> = beast.skills.iter().map(|node| weights.job(node)).collect();
@@ -622,8 +628,36 @@ fn a_build_has_one_skill_for_a_job_and_one_form() {
     assert!(
         build
             .odds(&target, place("Raven"))
-            .contains(&"only one form can be on, and that is Wolf".to_string())
+            .contains(&"the stance of the build is Wolf".to_string())
     );
+
+    // Without a stance the build fights with its weapons: no form, and
+    // the better attack is the main one.
+    let open = Questions::default().answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&open), &open);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let at = |name: &str| beast.skills.iter().position(|node| node.name == name).unwrap();
+    assert_eq!(
+        (target.skills[0][at("Wolf")], target.skills[0][at("Raven")]),
+        (0, 0)
+    );
+    assert_eq!(target.skills[0][at("Strike")], 10);
+    assert!(
+        build
+            .odds(&target, place("Wolf"))
+            .contains(&"the stance of the build is none: it fights with its weapons".to_string())
+    );
+    // The stance has its point also when the other form is worth more.
+    let raven = Questions {
+        stance: "Raven".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&raven), &raven);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    assert!(target.skills[0][at("Raven")] >= 1);
+    assert_eq!(target.skills[0][at("Wolf")], 0);
 
     // A skill the player names has the job, whatever else could do it.
     let named = Questions {
