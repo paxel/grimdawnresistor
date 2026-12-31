@@ -303,7 +303,7 @@ in the top border of the proposal. The terminal front end copies through the ter
 and, for a terminal that ignores that, through `wl-copy`, `xclip` or `xsel` when one of them is
 installed.
 
-On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
+On Linux the window writes a menu entry, "Grim Dawn Resistor", and its icon into `~/.local/share` on every start, so
 it can be started from the application menu wherever `gdr` was unpacked.
 
 ### The build wizard

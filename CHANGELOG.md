@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build plan, the shrines, the duplicates, the quests, the locked places and the item database are made in the background: the page opens at once and counts the seconds it waits, and going back works at any time ([gdr-1123](https://github.com/paxel/grimdawnresistor/issues/125)).
 - The build of a character is read in the background, with the seconds counting on the main page ([gdr-1124](https://github.com/paxel/grimdawnresistor/issues/126)).
 - In the terminal front end the build wizard, the shrines, the duplicates and the locked places take the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).
+- The entry in the application menu is called "Grim Dawn Resistor" ([gdr-1146](https://github.com/paxel/grimdawnresistor/issues/148)).
 
 ### Fixed
 - A proposal no longer has two components change places between two items for no gain ([gdr-1140](https://github.com/paxel/grimdawnresistor/issues/142)).
