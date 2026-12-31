@@ -299,8 +299,9 @@ proposal, and a second click on a chosen line acts like `Enter`. The wheel scrol
 the pointer. In a menu a click ticks a name, and a click beside the menu closes it. In front of
 each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `start screen`,
 `other half` and `quit` on the bottom line can be clicked, and so can `Copy tasks` and `Copy all`
-in the top border of the proposal. The terminal front end copies through the terminal (OSC 52);
-a terminal that does not allow that ignores it.
+in the top border of the proposal. The terminal front end copies through the terminal (OSC 52)
+and, for a terminal that ignores that, through `wl-copy`, `xclip` or `xsel` when one of them is
+installed.
 
 On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
 it can be started from the application menu wherever `gdr` was unpacked.

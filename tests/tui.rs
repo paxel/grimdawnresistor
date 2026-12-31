@@ -894,3 +894,25 @@ fn the_locked_places_are_listed() {
     press(&mut tui, KeyCode::Esc);
     assert!(tui.session.start_screen);
 }
+
+#[test]
+fn the_text_goes_to_the_first_clipboard_tool_that_starts() {
+    use grimdawnresistor::tui::hand_to_tool;
+    let dir = common::temp_dir("tui-clip");
+    let file = dir.join("clip.txt");
+    let script = format!("cat > '{}'", file.display());
+    // The first tool is not installed; the second takes the text.
+    let tools: [&[&str]; 2] = [&["gdr-no-such-clipboard-tool"], &["sh", "-c", &script]];
+    assert!(hand_to_tool("Level 52: Oak Skin +1", &tools));
+    let mut text = String::new();
+    for _ in 0..100 {
+        text = std::fs::read_to_string(&file).unwrap_or_default();
+        if !text.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(text, "Level 52: Oak Skin +1");
+    // No tool at all: nothing is handed over.
+    assert!(!hand_to_tool("x", &[&["gdr-no-such-clipboard-tool"]]));
+}

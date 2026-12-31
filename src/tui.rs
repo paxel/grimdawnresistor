@@ -1183,6 +1183,45 @@ pub fn clipboard_sequence(text: &str) -> String {
     format!("\x1b]52;c;{coded}\x07")
 }
 
+/// The clipboard tools of a desktop, each reading the text from its input.
+pub const CLIPBOARD_TOOLS: [&[&str]; 3] = [
+    &["wl-copy"],
+    &["xclip", "-selection", "clipboard"],
+    &["xsel", "--clipboard", "--input"],
+];
+
+/// Hands `text` to the first of `tools` that starts; false when none
+/// does. Not every terminal takes OSC 52, and a desktop has such a tool.
+pub fn hand_to_tool(text: &str, tools: &[&[&str]]) -> bool {
+    use std::process::{Command, Stdio};
+    for tool in tools {
+        let Some((program, arguments)) = tool.split_first() else {
+            continue;
+        };
+        let started = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = started else {
+            continue;
+        };
+        let written = child
+            .stdin
+            .take()
+            .is_some_and(|mut input| input.write_all(text.as_bytes()).is_ok());
+        // The tool goes on by itself; the front end only takes its end.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        if written {
+            return true;
+        }
+    }
+    false
+}
+
 /// Runs the terminal front end until the user leaves it.
 pub fn run(given: PathSettings) -> io::Result<()> {
     let mut tui = Tui::new(Session::start(Environment::current(), given));
@@ -1209,6 +1248,7 @@ pub fn run(given: PathSettings) -> io::Result<()> {
                 let mut out = io::stdout();
                 out.write_all(clipboard_sequence(&text).as_bytes())?;
                 out.flush()?;
+                hand_to_tool(&text, &CLIPBOARD_TOOLS);
             }
             if event::poll(FRAME)? {
                 match event::read()? {
