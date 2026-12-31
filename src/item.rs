@@ -1,5 +1,11 @@
 //! Items as the optimizer sees them: a name, a kind, and summed values.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "the three attributes and points counted against each other"
+)]
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 

@@ -2,6 +2,12 @@
 //! to search by what it gives, and to look at. What the savegames hold of
 //! it is marked with where it lies.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "places in the list of entries this module filters"
+)]
+
 use std::collections::BTreeMap;
 
 use crate::character::Character;

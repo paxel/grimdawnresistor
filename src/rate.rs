@@ -417,7 +417,7 @@ impl Weighting {
     /// What a pet of the skill is worth, and how many of them there are
     /// at once at this level.
     fn pet(&self, node: &SkillNode, level: u32) -> (f32, f32) {
-        let at = (level as usize).min(node.pets.len().max(1)) - 1;
+        let at = (level as usize).min(node.pets.len().max(1)).saturating_sub(1);
         let limit = node.pets.get(at).copied().unwrap_or(1.0);
         // One that lasts some seconds is there as often as it is called.
         let kept = match node.lasts > 0.0 && node.cooldown > 0.0 {
@@ -427,7 +427,7 @@ impl Weighting {
         // What a level gives the creature, where the game says it.
         let own = match node
             .creature
-            .get((level as usize).min(node.creature.len().max(1)) - 1)
+            .get((level as usize).min(node.creature.len().max(1)).saturating_sub(1))
         {
             Some(stats) => {
                 let mut own = Stats::default();
@@ -821,8 +821,8 @@ impl Weighting {
             return parts;
         }
         // The levels of the gear come on top of the points.
-        let level = level + self.gear.levels(&node.record);
-        let at = (level as usize).min(node.stats.len().max(1)) - 1;
+        let level = level.saturating_add(self.gear.levels(&node.record));
+        let at = (level as usize).min(node.stats.len().max(1)).saturating_sub(1);
         let Some(stats) = node.stats.get(at) else {
             return parts;
         };
@@ -906,7 +906,9 @@ impl Weighting {
                 if base.is_some_and(|base| base.kind == SkillKind::Attack) =>
             {
                 let full = base.map_or(0.0, |base| {
-                    let top = (base.max_level as usize).min(base.stats.len().max(1)) - 1;
+                    let top = (base.max_level as usize)
+                        .min(base.stats.len().max(1))
+                        .saturating_sub(1);
                     let weapon = base.weapon_damage.get(top).copied().unwrap_or(0.0);
                     base.stats
                         .get(top)
@@ -935,7 +937,9 @@ impl Weighting {
                 // The character has it while the attack is used: it counts
                 // by how the attack fits the build.
                 let used = base.map_or(1.0, |base| {
-                    let top = (base.max_level as usize).min(base.weapon_damage.len().max(1)) - 1;
+                    let top = (base.max_level as usize)
+                        .min(base.weapon_damage.len().max(1))
+                        .saturating_sub(1);
                     self.fit(base.weapon_damage.get(top).copied().unwrap_or(0.0) > 0.0)
                 });
                 parts.bonus = used * self.damage(&rest);

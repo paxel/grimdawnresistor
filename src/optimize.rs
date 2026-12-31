@@ -8,6 +8,12 @@
 //! is a depth-first branch and bound: a branch is cut as soon as even the
 //! best items still to come cannot beat the best set found so far.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index and count comes from the tables this module builds from the pool"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

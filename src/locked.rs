@@ -289,7 +289,7 @@ pub fn locate(doors: &mut [Place], game: &GameData, pieces: &HashMap<String, (St
             .strip_prefix(AREAS)
             .and_then(|rest| rest.chars().next())
             .and_then(|page| pages.iter().position(|have| *have == page))
-            .map(|at| at as u32 + 1);
+            .map(|at| (at as u32).saturating_add(1));
     }
     doors.sort_by(|a, b| {
         let key = |door: &Place| {

@@ -2,6 +2,12 @@
 //! lies and how it ranks among the others. Nothing is changed: the player
 //! drops what is too much in the game.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "copies numbered by the group that holds them"
+)]
+
 use std::collections::BTreeMap;
 
 use crate::character::Character;

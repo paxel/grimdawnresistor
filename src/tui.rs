@@ -2,6 +2,12 @@
 //! proposal on the right. It drives the same [`Session`] as the window;
 //! only drawing and keys live here.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "rows and columns of the screen, and entries of the lists drawn on it"
+)]
+
 use std::io::{self, Write};
 use std::time::Duration;
 

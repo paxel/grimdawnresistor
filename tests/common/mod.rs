@@ -1463,7 +1463,6 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
 }
 
 /// Waits until the open page of the session has its content.
-#[allow(dead_code)]
 pub fn settle(session: &mut grimdawnresistor::session::Session) {
     let started = std::time::Instant::now();
     while session.loading().is_some() {
@@ -1477,7 +1476,6 @@ pub fn settle(session: &mut grimdawnresistor::session::Session) {
 }
 
 /// A session whose character has been read.
-#[allow(dead_code)]
 pub fn started(
     env: grimdawnresistor::paths::Environment,
     given: grimdawnresistor::paths::PathSettings,

@@ -4,6 +4,12 @@
 //! staying alive. Every reading comes with the reason for it, words
 //! first, then the numbers.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "skills and sources numbered by this module; a skill in use has a point"
+)]
+
 use crate::character::Character;
 use crate::damage::DamageType;
 use crate::form::FieldId;

@@ -410,7 +410,10 @@ impl Session {
     /// Takes the form that is kept for a character. One that is seen for
     /// the first time has its build read from its skills, devotion and gear.
     fn load_form(&mut self, index: usize) {
-        self.form = self.settings.form(&self.characters[index]);
+        let Some(character) = self.characters.get(index) else {
+            return;
+        };
+        self.form = self.settings.form(character);
         // Answers a plan was made from are the player's.
         if !self.form.build.described && !self.form.build.planned {
             self.read_build();

@@ -149,8 +149,21 @@ impl Character {
 
     /// The weapon set in hand.
     pub fn weapons(&self) -> &WeaponSet {
-        &self.weapon_sets[self.active_weapon_set.min(1)]
+        let [first, second] = &self.weapon_sets;
+        match self.active_weapon_set {
+            0 => first,
+            _ => second,
+        }
     }
+}
+
+/// A list of ids with its length in front.
+fn read_ids(reader: &mut SaveReader) -> Result<Vec<ObjectId>> {
+    let mut ids = Vec::new();
+    for _ in 0..reader.u32()? {
+        ids.extend(reader.bytes(16)?.first_chunk::<16>().copied());
+    }
+    Ok(ids)
 }
 
 /// Two lists of shrines for each difficulty: the restored ones, then the
@@ -158,16 +171,9 @@ impl Character {
 fn read_shrines(reader: &mut SaveReader) -> Result<[Vec<ObjectId>; 3]> {
     let _version = reader.u32()?;
     let mut restored: [Vec<ObjectId>; 3] = Default::default();
-    for list in 0..6 {
-        let count = reader.u32()?;
-        for _ in 0..count {
-            let bytes = reader.bytes(16)?;
-            let mut id = [0u8; 16];
-            id.copy_from_slice(&bytes);
-            if list % 2 == 0 {
-                restored[list / 2].push(id);
-            }
-        }
+    for list in &mut restored {
+        *list = read_ids(reader)?;
+        read_ids(reader)?;
     }
     Ok(restored)
 }

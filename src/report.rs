@@ -1,5 +1,12 @@
 //! One run of the tool: read everything, search, and say what to move.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    reason = "choices are indices of the pool they were made from, and lines are cut where a word was found"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -641,7 +648,10 @@ fn number(value: f32) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call, which hands over what the search was made of"
+)]
 fn render(
     hero: &Character,
     options: &Options,

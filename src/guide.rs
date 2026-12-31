@@ -3,6 +3,12 @@
 //! level, the devotion points one by one, the turning points, and the
 //! skill each celestial power is bound to.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index comes from the build and the sky the plan was made for"
+)]
+
 use crate::character::Character;
 use crate::devote::{DevotionStep, Sky, StarRef, Taken};
 use crate::devotion::{Constellation, Trigger};

@@ -2,6 +2,41 @@
 
 use crate::{Error, Result};
 
+/// The little-endian number at `at`; `None` when the data ends before it does.
+pub(crate) fn number_at(data: &[u8], at: usize) -> Option<u32> {
+    data.get(at..)?.first_chunk().copied().map(u32::from_le_bytes)
+}
+
+/// The sixteen bytes of an id at `at`; `None` when the data ends before.
+pub(crate) fn id_at(data: &[u8], at: usize) -> Option<[u8; 16]> {
+    data.get(at..)?.first_chunk().copied()
+}
+
+/// Every record name in `data` that starts with `start`, whatever its case,
+/// with the id of its object and the place behind the name. In front of a
+/// name stand the id, sixteen bytes, and the length of the name.
+pub(crate) fn named_objects(data: &[u8], start: &[u8]) -> Vec<([u8; 16], String, usize)> {
+    let mut found = Vec::new();
+    let mut from = 20usize;
+    while let Some(hit) = data.get(from..).and_then(|rest| {
+        rest.windows(start.len().max(1))
+            .position(|window| window.eq_ignore_ascii_case(start))
+    }) {
+        let at = from.saturating_add(hit);
+        from = at.saturating_add(start.len().max(1));
+        let object = || {
+            let len = number_at(data, at.checked_sub(4)?)? as usize;
+            let end = at.checked_add(len)?;
+            let name = data.get(at..end)?;
+            (len <= 200 && name.ends_with(b".dbr")).then_some(())?;
+            let id = id_at(data, at.checked_sub(20)?)?;
+            Some((id, String::from_utf8_lossy(name).to_lowercase(), end))
+        };
+        found.extend(object());
+    }
+    found
+}
+
 /// Reads little-endian values from a slice and reports the file name on overrun.
 pub(crate) struct Cursor<'a> {
     data: &'a [u8],
@@ -15,7 +50,7 @@ impl<'a> Cursor<'a> {
     }
 
     pub(crate) fn remaining(&self) -> usize {
-        self.data.len() - self.pos
+        self.data.len().saturating_sub(self.pos)
     }
 
     pub(crate) fn seek(&mut self, pos: usize) -> Result<()> {
@@ -30,24 +65,21 @@ impl<'a> Cursor<'a> {
     }
 
     pub(crate) fn bytes(&mut self, len: usize) -> Result<&'a [u8]> {
-        let end = self
-            .pos
-            .checked_add(len)
-            .filter(|end| *end <= self.data.len())
+        let slice = self
+            .data
+            .get(self.pos..self.pos.saturating_add(len))
             .ok_or_else(|| Error::format(self.file, format!("unexpected end at offset {}", self.pos)))?;
-        let slice = &self.data[self.pos..end];
-        self.pos = end;
+        self.pos = self.pos.saturating_add(len);
         Ok(slice)
     }
 
     pub(crate) fn u16(&mut self) -> Result<u16> {
-        let b = self.bytes(2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
+        let bytes = self.bytes(2)?;
+        Ok(bytes.first_chunk().copied().map_or(0, u16::from_le_bytes))
     }
 
     pub(crate) fn u32(&mut self) -> Result<u32> {
-        let b = self.bytes(4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        Ok(number_at(self.bytes(4)?, 0).unwrap_or(0))
     }
 
     pub(crate) fn usize(&mut self) -> Result<usize> {

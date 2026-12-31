@@ -82,8 +82,7 @@ pub struct Listing {
 }
 
 fn number(data: &[u8], at: usize) -> Option<u32> {
-    let bytes = data.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    crate::bytes::number_at(data, at)
 }
 
 /// The text of the journal without the marks of the game for colours
@@ -167,13 +166,13 @@ struct Walk<'a> {
 impl Walk<'_> {
     fn number(&mut self) -> Option<u32> {
         let value = number(self.data, self.at)?;
-        self.at += 4;
+        self.at = self.at.checked_add(4)?;
         Some(value)
     }
 
     fn byte(&mut self) -> Option<u8> {
         let value = *self.data.get(self.at)?;
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         Some(value)
     }
 
@@ -249,7 +248,7 @@ impl Walk<'_> {
     /// the step is taken. `None` unless the walk ends at `end`.
     fn steps(&mut self, count: usize, end: usize) -> Option<(Vec<Owned>, usize)> {
         // The heading and the title come first.
-        let mut texts = 2;
+        let mut texts = 2usize;
         let mut steps = Vec::new();
         for _ in 0..count {
             let _id = self.number()?;
@@ -269,7 +268,9 @@ impl Walk<'_> {
             self.byte()?;
             self.byte()?;
             steps.push((name, taken, goals));
-            texts += 2 + taken + goals + done;
+            for more in [2, taken, goals, done] {
+                texts = texts.checked_add(more)?;
+            }
         }
         (self.at == end).then_some((steps, texts))
     }
@@ -293,15 +294,16 @@ pub fn parse_quest(data: &[u8]) -> Option<Quest> {
         return None;
     }
     // The first language is the one of the game files that are read.
-    let name = number(data, at + 4)? as usize;
+    let name = number(data, at.checked_add(4)?)? as usize;
     at = at.checked_add(8)?.checked_add(name)?;
     let count = number(data, at)? as usize;
-    at += 4;
+    at = at.checked_add(4)?;
     let mut texts = Vec::new();
     for _ in 0..count {
         let len = number(data, at)? as usize;
-        let end = at.checked_add(4)?.checked_add(len)?;
-        texts.push(plain(&String::from_utf8_lossy(data.get(at + 4..end)?)));
+        let start = at.checked_add(4)?;
+        let end = start.checked_add(len)?;
+        texts.push(plain(&String::from_utf8_lossy(data.get(start..end)?)));
         at = end;
     }
     let text = |at: usize| texts.get(at).cloned().unwrap_or_default();
@@ -315,9 +317,9 @@ pub fn parse_quest(data: &[u8]) -> Option<Quest> {
             .into_iter()
             .map(|(name, taken, goals)| Step {
                 name: text(name),
-                text: text(name + 1),
+                text: text(name.saturating_add(1)),
                 goals: (0..goals)
-                    .map(|goal| text(name + 2 + taken + goal))
+                    .map(|goal| text(name.saturating_add(2).saturating_add(taken).saturating_add(goal)))
                     .filter(|goal| !goal.is_empty())
                     .collect(),
             })
@@ -403,7 +405,7 @@ pub fn parse_saved(data: &[u8], file: &str) -> Result<Vec<(u32, Vec<u32>)>> {
 /// has exactly one step that is active, with the done ones before it.
 fn state(steps: &[u32]) -> State {
     match steps.iter().position(|step| *step == ACTIVE) {
-        Some(at) => State::Active(at + 1),
+        Some(at) => State::Active(at.saturating_add(1)),
         None if !steps.is_empty() && steps.iter().all(|step| *step == DONE) => State::Done,
         None => State::NotStarted,
     }
@@ -413,7 +415,7 @@ fn state(steps: &[u32]) -> State {
 fn saved_file(character: &Path, difficulty: usize) -> std::path::PathBuf {
     character
         .with_file_name("levels_world001.map")
-        .join(DIFFICULTIES[difficulty])
+        .join(DIFFICULTIES.get(difficulty).copied().unwrap_or_default())
         .join("quests.gdd")
 }
 
@@ -493,7 +495,7 @@ fn wrapped(text: &str, indent: &str) -> String {
     let mut out = String::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
-        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > WIDTH {
+        if !line.is_empty() && line.chars().count().saturating_add(word.chars().count()) >= WIDTH {
             out += &format!("{indent}{line}\n");
             line.clear();
         }
@@ -513,7 +515,11 @@ fn wrapped(text: &str, indent: &str) -> String {
 /// has begun; the tasks the factions give again and again are left out.
 /// With `all`, every quest with its state.
 pub fn report(name: &str, listing: &Listing, all: bool) -> String {
-    let difficulty = DIFFICULTIES[listing.difficulty].to_lowercase();
+    let difficulty = DIFFICULTIES
+        .get(listing.difficulty)
+        .copied()
+        .unwrap_or_default()
+        .to_lowercase();
     let mut out = format!("Quests of {name}, {difficulty}\n");
     let begun = |heading: &str| {
         listing
@@ -543,7 +549,7 @@ pub fn report(name: &str, listing: &Listing, all: bool) -> String {
             kind(quest),
             quest.steps
         );
-        match quest.tasks.get(step - 1) {
+        match quest.tasks.get(step.saturating_sub(1)) {
             Some(task) => {
                 out += &format!(": {}\n", task.name);
                 out += &wrapped(&task.text, "      ");

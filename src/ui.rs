@@ -1,6 +1,12 @@
 //! The window: the form on the left, the proposal on the right. It only
 //! draws the [`Session`] and passes on what the user does.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "columns made here, points on the screen and entries of the lists drawn on it"
+)]
+
 use std::time::Duration;
 
 use egui::containers::menu::{MenuButton, MenuConfig};

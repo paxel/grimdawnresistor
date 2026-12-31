@@ -1,5 +1,10 @@
 //! Everything the optimizer may choose from, and where each item lies.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "places counted from one for the player"
+)]
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -221,7 +226,7 @@ impl Plan {
                 .filter(|_| !(self.make && book.contains_key(ingredient.record.as_str())));
             let taken = stored.as_ref().map_or(0, |stored| wanted.min(**stored));
             if let Some(stored) = stored {
-                *stored -= taken;
+                *stored = stored.saturating_sub(taken);
             }
             if taken > 0 {
                 match self
@@ -229,11 +234,11 @@ impl Plan {
                     .iter_mut()
                     .find(|(record, _)| *record == ingredient.record)
                 {
-                    Some((_, count)) => *count += taken,
+                    Some((_, count)) => *count = count.saturating_add(taken),
                     None => self.takes.push((ingredient.record.clone(), taken)),
                 }
             }
-            let short = wanted - taken;
+            let short = wanted.saturating_sub(taken);
             if short == 0 {
                 continue;
             }
@@ -453,7 +458,8 @@ impl Pool {
                 continue;
             }
             let record = &crate::arz::normalize(record);
-            *self.stock.entry(record.clone()).or_default() += stored;
+            let count = self.stock.entry(record.clone()).or_default();
+            *count = count.saturating_add(*stored);
             let saved = crate::save::SavedItem {
                 base: record.clone(),
                 component_parts: u32::MAX,
@@ -499,7 +505,10 @@ impl Pool {
             let times = |plan: &Plan| {
                 plan.takes
                     .iter()
-                    .map(|(record, count)| self.stock.get(record).copied().unwrap_or(0) / (*count).max(1))
+                    .map(|(record, count)| {
+                        let stock = self.stock.get(record).copied().unwrap_or(0);
+                        stock.checked_div(*count).unwrap_or(stock)
+                    })
                     .min()
                     .unwrap_or(0)
             };
@@ -565,7 +574,7 @@ impl Pool {
         }
         match data.resolve(saved)? {
             Some(item) => self.add_item(data, item, location)?,
-            None if !data.db.contains(&saved.base) => self.unknown += 1,
+            None if !data.db.contains(&saved.base) => self.unknown = self.unknown.saturating_add(1),
             None => {
                 if let Some(component) = data.loose_component(saved)? {
                     self.components.push(LooseComponent {
@@ -585,7 +594,9 @@ impl Pool {
     pub fn worn_sets(&self, chosen: &[usize]) -> Vec<(&SetBonus, usize)> {
         let mut pieces: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for index in chosen {
-            let item = &self.items[*index].item;
+            let Some(item) = self.items.get(*index).map(|placed| &placed.item) else {
+                continue;
+            };
             if let Some(set) = &item.set {
                 let bases = pieces.entry(set).or_default();
                 if !bases.iter().any(|b| b.eq_ignore_ascii_case(&item.saved.base)) {

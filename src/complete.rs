@@ -17,7 +17,7 @@ pub struct Completion {
 /// nothing matches or the folder cannot be read.
 pub fn complete(typed: &str, folders_only: bool) -> Option<Completion> {
     let (folder, start) = match typed.rfind('/') {
-        Some(at) => (&typed[..=at], &typed[at + 1..]),
+        Some(at) => typed.split_at(at.saturating_add(1)),
         None => ("", typed),
     };
     let listed = std::fs::read_dir(if folder.is_empty() {
@@ -43,7 +43,7 @@ pub fn complete(typed: &str, folders_only: bool) -> Option<Completion> {
     let first = matches.first()?;
     // As far as all matches agree, cut at a character boundary.
     let mut common = first.len();
-    for name in &matches[1..] {
+    for name in matches.iter().skip(1) {
         common = first
             .char_indices()
             .zip(name.chars())
@@ -51,7 +51,7 @@ pub fn complete(typed: &str, folders_only: bool) -> Option<Completion> {
             .map_or(common.min(name.len()), |((at, _), _)| common.min(at));
     }
     Some(Completion {
-        text: format!("{folder}{}", &first[..common]),
+        text: format!("{folder}{}", first.get(..common).unwrap_or_default()),
         matches,
     })
 }

@@ -4,6 +4,12 @@
 //! The plan is made for the bare character: bonus levels from items are
 //! not counted, and no skill goes above the most points it takes.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index and count comes from the skill tree and the tables built beside it"
+)]
+
 use crate::damage::DamageType;
 use crate::rate::Job;
 use crate::rate::{Parts, Weighting};

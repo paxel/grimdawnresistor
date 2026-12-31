@@ -102,30 +102,27 @@ impl<'a> SaveReader<'a> {
     }
 
     fn take(&mut self, len: usize) -> Result<&'a [u8]> {
-        let end = self
-            .pos
-            .checked_add(len)
-            .filter(|end| *end <= self.data.len())
+        let slice = self
+            .data
+            .get(self.pos..self.pos.saturating_add(len))
             .ok_or_else(|| self.error(format!("unexpected end at offset {}", self.pos)))?;
-        let slice = &self.data[self.pos..end];
-        self.pos = end;
+        self.pos = self.pos.saturating_add(len);
         Ok(slice)
     }
 
     fn raw_u32(&mut self) -> Result<u32> {
-        let b = self.take(4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        Ok(crate::bytes::number_at(self.take(4)?, 0).unwrap_or(0))
     }
 
     fn advance(&mut self, encrypted: &[u8]) {
         for byte in encrypted {
-            self.state ^= self.table[*byte as usize];
+            self.state ^= self.table.get(usize::from(*byte)).copied().unwrap_or(0);
         }
     }
 
     pub(crate) fn u32(&mut self) -> Result<u32> {
         let bytes = self.take(4)?;
-        let value = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) ^ self.state;
+        let value = crate::bytes::number_at(bytes, 0).unwrap_or(0) ^ self.state;
         self.advance(bytes);
         Ok(value)
     }
@@ -136,7 +133,7 @@ impl<'a> SaveReader<'a> {
 
     pub(crate) fn u8(&mut self) -> Result<u8> {
         let bytes = self.take(1)?;
-        let value = bytes[0] ^ (self.state as u8);
+        let value = bytes.first().copied().unwrap_or(0) ^ (self.state as u8);
         self.advance(bytes);
         Ok(value)
     }
@@ -146,7 +143,7 @@ impl<'a> SaveReader<'a> {
     }
 
     pub(crate) fn bytes(&mut self, len: usize) -> Result<Vec<u8>> {
-        if len > self.data.len() - self.pos {
+        if len > self.data.len().saturating_sub(self.pos) {
             return Err(self.error(format!("unexpected end at offset {}", self.pos)));
         }
         let mut out = Vec::with_capacity(len);
@@ -179,7 +176,10 @@ impl<'a> SaveReader<'a> {
     pub(crate) fn checksum(&mut self) -> Result<()> {
         let stored = self.raw_u32()?;
         if stored != self.state {
-            return Err(self.error(format!("checksum mismatch at offset {}", self.pos - 4)));
+            return Err(self.error(format!(
+                "checksum mismatch at offset {}",
+                self.pos.saturating_sub(4)
+            )));
         }
         Ok(())
     }
@@ -218,7 +218,7 @@ impl<'a> SaveReader<'a> {
         if end < self.pos {
             return Err(self.error(format!("read past the end of a block at offset {}", self.pos)));
         }
-        self.bytes(end - self.pos).map(|_| ())
+        self.bytes(end.saturating_sub(self.pos)).map(|_| ())
     }
 
     pub(crate) fn at_end(&self) -> bool {
@@ -247,7 +247,8 @@ impl<'a> SaveReader<'a> {
     /// Reads the unused tail of a container block; anything but a few zero
     /// values there means the items were read with the wrong layout.
     pub(crate) fn zero_tail(&mut self, end: usize) -> Result<()> {
-        if end < self.pos || end - self.pos > 20 || !(end - self.pos).is_multiple_of(4) {
+        let left = end.checked_sub(self.pos);
+        if !left.is_some_and(|left| left <= 20 && left.is_multiple_of(4)) {
             return Err(self.error(format!("item list does not end where its block ends ({end})")));
         }
         while self.pos < end {

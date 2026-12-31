@@ -148,7 +148,10 @@ impl Database {
     /// Reads one record; `None` when the database has no record of that name.
     pub fn record(&self, name: &str) -> Result<Option<Record>> {
         match self.index.get(&normalize(name)) {
-            Some((file_no, entry_no)) => self.files[*file_no].read(*entry_no).map(Some),
+            Some((file_no, entry_no)) => match self.files.get(*file_no) {
+                Some(file) => file.read(*entry_no).map(Some),
+                None => Ok(None),
+            },
             None => Ok(None),
         }
     }
@@ -194,7 +197,7 @@ impl ArzFile {
                 .ok_or_else(|| Error::format(&label, "record name outside the string table"))?;
             names.push(normalize(name));
             let _record_type = cursor.string()?;
-            let offset = cursor.u32()? as u64 + HEADER_SIZE as u64;
+            let offset = u64::from(cursor.u32()?).saturating_add(HEADER_SIZE as u64);
             let compressed = cursor.usize()?;
             let decompressed = cursor.usize()?;
             cursor.bytes(8)?;
@@ -216,7 +219,10 @@ impl ArzFile {
 
     fn read(&self, entry_no: usize) -> Result<Record> {
         let label = self.path.display().to_string();
-        let entry = &self.entries[entry_no];
+        let entry = self
+            .entries
+            .get(entry_no)
+            .ok_or_else(|| Error::format(&label, "record outside the record table"))?;
         let compressed = {
             let mut file = self
                 .file
@@ -224,7 +230,7 @@ impl ArzFile {
                 .map_err(|_| Error::format(&label, "database file lock is poisoned"))?;
             read_at(&mut file, &self.path, entry.offset, entry.compressed)?
         };
-        let data = lz4_flex::block::decompress(&compressed, entry.decompressed)
+        let data = crate::arc::unpack(&compressed, entry.decompressed)
             .map_err(|e| Error::format(&label, format!("cannot decompress record: {e}")))?;
 
         let mut cursor = Cursor::new(&data, &label);

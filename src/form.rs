@@ -898,9 +898,11 @@ impl Form {
                     .position(|(value, _)| value.eq_ignore_ascii_case(&now))
                     .unwrap_or(0);
                 let next = if forward {
-                    (at + 1) % values.len()
+                    Some(at.saturating_add(1))
+                        .filter(|next| *next < values.len())
+                        .unwrap_or(0)
                 } else {
-                    (at + values.len() - 1) % values.len()
+                    at.checked_sub(1).unwrap_or(values.len().saturating_sub(1))
                 };
                 if let (Some(text), Some((value, _))) = (self.text_mut(field.id), values.get(next)) {
                     *text = (*value).to_string();
