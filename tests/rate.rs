@@ -49,8 +49,13 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
     // type counts three quarters.
     let near = |left: f32, right: f32| assert!((left - right).abs() < 1e-3, "{left} is not {right}");
     let both = weighting(|q| q.second_damage = "fire".to_string());
-    near(both.stats(&other), physical.stats(&bonus) * 0.75 * 1.5 / 3.5);
-    near(both.stats(&bonus), physical.stats(&bonus) * 2.0 / 3.5);
+    // A bonus to all damage counts once for a main type and three
+    // quarters for a second one: 1.75 here, spread by the shares.
+    near(
+        both.stats(&other),
+        physical.stats(&bonus) * 1.75 * 0.75 * 1.5 / 3.5,
+    );
+    near(both.stats(&bonus), physical.stats(&bonus) * 1.75 * 2.0 / 3.5);
     // Flat damage counts whatever its type: half for one that is not named.
     let flat = |field: &str| physical.stats(&stats(&[(field, 10.0)]));
     assert_eq!(flat("offensiveFireMin"), flat("offensivePhysicalMin") / 2.0);
@@ -63,9 +68,9 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
         q.damage = "physical,fire".to_string();
         q.second_damage = "elemental".to_string();
     });
-    near(many.stats(&other), physical.stats(&bonus) * 2.0 / 7.0);
+    near(many.stats(&other), physical.stats(&bonus) * 3.5 * 2.0 / 7.0);
     let cold = stats(&[("offensiveColdModifier", 50.0)]);
-    near(many.stats(&cold), physical.stats(&bonus) * 0.75 * 1.5 / 7.0);
+    near(many.stats(&cold), physical.stats(&bonus) * 3.5 * 0.75 * 1.5 / 7.0);
     // A bonus to all damage counts for every build.
     let all = stats(&[("offensiveTotalDamageModifier", 50.0)]);
     assert_eq!(physical.stats(&all), physical.stats(&bonus));

@@ -37,8 +37,9 @@ fn only_bonuses_of_the_named_damage_types_count() {
     ]);
     // Fire: 40 + elemental 10 + total 5. Burn: 25 + total 5.
     assert_eq!(profile(&["fire"]).goal().unwrap().score(&set), 55.0);
-    // Two types share what the build deals: half of each.
-    assert_eq!(profile(&["fire", "burn"]).goal().unwrap().score(&set), 42.5);
+    // Two types share what the build deals, half each, and a bonus to
+    // all damage counts once for each: 55 + 30.
+    assert_eq!(profile(&["fire", "burn"]).goal().unwrap().score(&set), 85.0);
     // What the build is measured to deal decides, when it is known.
     let measured = DamageGoal {
         dealt: Dealt {

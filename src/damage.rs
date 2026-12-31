@@ -417,7 +417,15 @@ impl DamageGoal {
     /// main attack does, whatever the type.
     pub fn percent_factor(&self, kind: DamageType) -> f32 {
         let held = self.held(kind).min(self.share(kind));
-        self.factor(kind) * (self.share(kind) - held) + MAIN_ATTACK * held
+        self.scale() * (self.factor(kind) * (self.share(kind) - held) + MAIN_ATTACK * held)
+    }
+
+    /// What a bonus to all damage counted before the shares were there:
+    /// once for every main type, three quarters for every second one.
+    /// The bonuses in percent keep that weight beside flat damage and
+    /// staying alive; the shares say how it lies on the types.
+    fn scale(&self) -> f32 {
+        (self.types.len() as f32 + SECOND_TYPE * self.second.len() as f32).max(1.0)
     }
 
     /// What flat damage of a type counts when it is added to every hit,
