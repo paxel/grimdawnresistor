@@ -617,3 +617,16 @@ fn the_attack_that_is_held_down_deals_a_named_damage_type() {
     bare.weapon_damage = vec![120.0];
     assert_eq!(physical.job(&bare), Some(Job::Main));
 }
+
+#[test]
+fn every_way_of_staying_alive_counts_and_the_named_ones_count_more() {
+    // Healing counts for every build; the two named ways count twice
+    // and one and a half times what any other way counts.
+    let heal = stats(&[("characterLifeRegen", 10.0)]);
+    let other = weighting(|_| {}).stats(&heal);
+    let main = weighting(|q| q.survive = "regeneration".to_string()).stats(&heal);
+    let second = weighting(|q| q.second_survive = "regeneration".to_string()).stats(&heal);
+    assert!(other > 0.0);
+    assert!((main - 2.0 * other).abs() < 1e-3, "{main} {other}");
+    assert!((second - 1.5 * other).abs() < 1e-3, "{second} {other}");
+}

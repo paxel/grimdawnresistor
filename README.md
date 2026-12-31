@@ -360,7 +360,8 @@ A named item counts from the level it can be worn. Up to that level the plan is 
 the character wears; a line "From level 94: wear ..." marks where the plan goes on with the
 item, and what it converts and adds.
 
-Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
+Every plan counts all ways of staying alive, healing included; the main one named weighs
+twice and the second one and a half times what any other way does. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
 that fires when the health is low counts most.
 
