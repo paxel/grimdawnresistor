@@ -396,6 +396,38 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
         ),
     }
 
+    // What the attack of the stance deals by itself: the attack the form
+    // gives that is held down, at the level of the form.
+    let mut stance_deals: Vec<(DamageType, f32, String)> = Vec::new();
+    if let Some((name, spent)) = forms.first()
+        && let Some(form) = tables
+            .masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .find(|node| node.name == *name)
+        && let Some(attack) = form
+            .gives
+            .iter()
+            .find(|given| given.cooldown < 1.0 && given.weapon_damage.iter().any(|share| *share > 0.0))
+        && let Some(stats) = attack.stats.get(*spent as usize - 1).or(attack.stats.last())
+    {
+        for kind in DamageType::ALL {
+            let flat = kind.flat(stats);
+            if flat > 0.0 && kind != DamageType::Pets {
+                stance_deals.push((
+                    kind,
+                    flat,
+                    format!(
+                        "{} deals {} {} damage at level {spent}",
+                        attack.name,
+                        whole(flat),
+                        kind.name()
+                    ),
+                ));
+            }
+        }
+    }
+
     // The weapons: what the two sets hold.
     let first = setup(&evidence.hands);
     if let Some(weapons) = first {
@@ -611,18 +643,24 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
             Some(next) => format!("; next is {}", said(&[*next])),
             None => String::new(),
         };
-        match second.is_empty() {
-            false => add(
-                FieldId::BuildSecondDamage,
-                names(&second),
-                format!("the types that come next: {}{after}", said(&second)),
-            ),
-            true => add(
-                FieldId::BuildSecondDamage,
-                String::new(),
-                format!("no other type comes close to the main ones{after}"),
-            ),
+        // What the attack of the stance deals belongs to the build, also
+        // without a bonus gathered for it.
+        let named = |kind: DamageType| main.iter().chain(&second).any(|have| have.kind == kind);
+        let of_stance: Vec<&(DamageType, f32, String)> =
+            stance_deals.iter().filter(|(kind, ..)| !named(*kind)).collect();
+        let mut value = names(&second);
+        let mut reason = match second.is_empty() {
+            false => format!("the types that come next: {}{after}", said(&second)),
+            true => format!("no other type comes close to the main ones{after}"),
+        };
+        for (kind, _, why) in of_stance {
+            if !value.is_empty() {
+                value.push(',');
+            }
+            value.push_str(kind.name());
+            reason.push_str(&format!("; {}: the attack of the stance, {why}", kind.name()));
         }
+        add(FieldId::BuildSecondDamage, value, reason);
     }
 
     // The ways of staying alive: what the character has gathered for each.

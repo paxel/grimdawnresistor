@@ -319,3 +319,33 @@ fn the_command_line_works_from_the_kept_description_and_saves_nothing() {
     let error = described(Some(&file), &paths, "Nobody", &[]).unwrap_err();
     assert!(error.to_string().contains("Nobody"), "{error}");
 }
+
+#[test]
+fn what_the_attack_of_the_stance_deals_is_a_damage_type_of_the_build() {
+    // The character has gathered a bonus for fire alone; the claws of
+    // its form deal physical damage.
+    let evidence = Evidence {
+        skills: points(&[("beast", 8), ("bolt", 2)]),
+        gear: stats(&[("offensiveFireModifier", 50.0)]),
+        ..Evidence::default()
+    };
+    let read = readings(&tables(), &evidence);
+    assert_eq!(of(&read, FieldId::BuildStance).0, "Beast");
+    assert_eq!(of(&read, FieldId::BuildDamage).0, "fire");
+    let (second, reason) = of(&read, FieldId::BuildSecondDamage);
+    assert_eq!(second, "physical");
+    assert!(
+        reason.ends_with("; physical: the attack of the stance, Claws deals 8 physical damage at level 8"),
+        "{reason}"
+    );
+    // Without the form nothing of it is read.
+    let evidence = Evidence {
+        skills: points(&[("bolt", 2)]),
+        gear: stats(&[("offensiveFireModifier", 50.0)]),
+        ..Evidence::default()
+    };
+    assert_eq!(
+        of(&readings(&tables(), &evidence), FieldId::BuildSecondDamage).0,
+        ""
+    );
+}

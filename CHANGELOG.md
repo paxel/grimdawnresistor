@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - The description of a build has a stance: the form the character fights in, or none. The plan keeps a point in that form, takes no other, and with none moves the points out of a form; on the command line it is `--stance` ([gdr-1126](https://github.com/paxel/grimdawnresistor/issues/128)).
 - The stance is read from the character: the form it has points in. A description kept from an earlier version has it read once ([gdr-1127](https://github.com/paxel/grimdawnresistor/issues/129)).
+- With a form as the stance, the damage its attack deals is read as a damage type of the build ([gdr-1129](https://github.com/paxel/grimdawnresistor/issues/131)).
 - In mode `skills` the gear search counts no levels for skills the stance switches off: none for a skill that fires with a default weapon attack in a form, none for a form without one ([gdr-1128](https://github.com/paxel/grimdawnresistor/issues/130)).
 
 ### Changed
