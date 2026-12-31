@@ -306,7 +306,9 @@ fn a_build_that_was_planned_is_not_read_until_the_player_asks_for_it() {
     .unwrap();
     let mut session = started(env, folders);
     assert_eq!(session.message, None);
-    assert!(session.form.build.read.is_empty());
+    // Only the stance, which 0.5.0 did not know, is read once.
+    assert_eq!(session.form.build.read.keys().collect::<Vec<_>>(), ["stance"]);
+    assert!(session.form.build.stance_known && !session.form.build.described);
     assert_eq!(session.form.build.second_weapons, "shield");
     // "Read from character" overwrites what the savegame shows.
     session.read_build();

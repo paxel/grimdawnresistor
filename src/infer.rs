@@ -69,12 +69,13 @@ pub struct Evidence {
 }
 
 /// The fields of the description that are read from a character.
-pub const READ: [FieldId; 9] = [
+pub const READ: [FieldId; 10] = [
     FieldId::BuildMasteries,
     FieldId::BuildSource,
     FieldId::BuildSecondSource,
     FieldId::BuildWeapons,
     FieldId::BuildSecondWeapons,
+    FieldId::BuildStance,
     FieldId::BuildDamage,
     FieldId::BuildSecondDamage,
     FieldId::BuildSurvive,
@@ -89,6 +90,7 @@ pub fn key(id: FieldId) -> Option<&'static str> {
         FieldId::BuildSecondSource => "second_source",
         FieldId::BuildWeapons => "weapons",
         FieldId::BuildSecondWeapons => "second_weapons",
+        FieldId::BuildStance => "stance",
         FieldId::BuildDamage => "damage",
         FieldId::BuildSecondDamage => "second_damage",
         FieldId::BuildSurvive => "survive",
@@ -145,6 +147,31 @@ impl Questions {
             );
         }
         self.described = true;
+        self.stance_known = true;
+    }
+
+    /// Takes only the stance of what was read, for answers kept from
+    /// before there was a stance; the other answers stay as they are.
+    pub fn take_stance(&mut self, readings: &[Reading]) {
+        for reading in readings
+            .iter()
+            .filter(|reading| reading.id == FieldId::BuildStance)
+        {
+            self.stance = reading.value.clone();
+            self.read.insert(
+                "stance".to_string(),
+                Read {
+                    value: reading.value.clone(),
+                    reason: reading.reason.clone(),
+                },
+            );
+        }
+        self.stance_known = true;
+    }
+
+    /// True for answers kept from before there was a stance.
+    pub fn lacks_stance(&self) -> bool {
+        (self.described || self.planned) && !self.stance_known
     }
 
     /// The text of a question that can be read from a character.
@@ -156,6 +183,7 @@ impl Questions {
             FieldId::BuildSecondSource => &self.second_source,
             FieldId::BuildWeapons => &self.weapons,
             FieldId::BuildSecondWeapons => &self.second_weapons,
+            FieldId::BuildStance => &self.stance,
             FieldId::BuildDamage => &self.damage,
             FieldId::BuildSecondDamage => &self.second_damage,
             FieldId::BuildSurvive => &self.survive,
@@ -209,6 +237,8 @@ pub fn described(
     // from are those of a character that is seen for the first time.
     if !build.described && !build.planned {
         build.take(&read(paths, name)?);
+    } else if build.lacks_stance() {
+        build.take_stance(&read(paths, name)?);
     }
     for (id, value) in given {
         build.set(*id, value);
@@ -337,6 +367,34 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
         ),
     };
     add(FieldId::BuildMasteries, value, reason);
+
+    // The stance: the form with points, the one with more of them.
+    let mut forms: Vec<(&str, u32)> = tables
+        .masteries
+        .iter()
+        .flat_map(|mastery| &mastery.skills)
+        .filter(|node| !node.gives.is_empty())
+        .map(|node| (node.name.as_str(), points(evidence, &node.record)))
+        .filter(|(_, points)| *points > 0)
+        .collect();
+    forms.sort_by_key(|(_, points)| std::cmp::Reverse(*points));
+    match forms.as_slice() {
+        [] => add(
+            FieldId::BuildStance,
+            String::new(),
+            "the character has no point in a form".to_string(),
+        ),
+        [(name, points), rest @ ..] => add(
+            FieldId::BuildStance,
+            (*name).to_string(),
+            match rest.first() {
+                None => format!("the form the character has points in: {name} with {points} points"),
+                Some((other, less)) => format!(
+                    "the form with the most points: {name} with {points} points, before {other} with {less}"
+                ),
+            },
+        ),
+    }
 
     // The weapons: what the two sets hold.
     let first = setup(&evidence.hands);

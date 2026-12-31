@@ -188,6 +188,10 @@ pub struct Questions {
     /// seen for the first time is read.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub described: bool,
+    /// True once the stance was read from the character or looked at:
+    /// answers kept from before there was a stance have it read once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stance_known: bool,
     /// What was read from the character, by the name of the question.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub read: BTreeMap<String, Read>,
@@ -221,6 +225,7 @@ impl Default for Questions {
             around: String::new(),
             planned: false,
             described: false,
+            stance_known: false,
             read: BTreeMap::new(),
         }
     }

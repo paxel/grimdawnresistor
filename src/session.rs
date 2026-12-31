@@ -63,6 +63,8 @@ struct BuildReading {
     /// What the character shows, with whose it is and the description
     /// as it stood when the reading began.
     result: Receiver<(Result<Vec<crate::infer::Reading>>, String, Box<Questions>)>,
+    /// True when only the stance is taken of it.
+    stance_only: bool,
     started: Instant,
 }
 
@@ -409,6 +411,9 @@ impl Session {
         // Answers a plan was made from are the player's.
         if !self.form.build.described && !self.form.build.planned {
             self.read_build();
+        } else if self.form.build.lacks_stance() {
+            // Answers kept from before there was a stance.
+            self.read(true);
         }
     }
 
@@ -417,6 +422,12 @@ impl Session {
     /// does not show stays, and so does a field the player changes
     /// while the character is read.
     pub fn read_build(&mut self) {
+        self.read(false);
+    }
+
+    /// Reads the build of the chosen character in the background; with
+    /// `stance_only` only its stance is taken.
+    fn read(&mut self, stance_only: bool) {
         let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
             return;
         };
@@ -434,6 +445,7 @@ impl Session {
             Ok(_) => {
                 self.reading = Some(BuildReading {
                     result,
+                    stance_only,
                     started: Instant::now(),
                 });
             }
@@ -443,7 +455,13 @@ impl Session {
 
     /// Takes in the build that was read of a character, when that one
     /// is still the chosen one.
-    fn take_build(&mut self, read: Result<Vec<crate::infer::Reading>>, name: &str, before: &Questions) {
+    fn take_build(
+        &mut self,
+        read: Result<Vec<crate::infer::Reading>>,
+        name: &str,
+        before: &Questions,
+        stance_only: bool,
+    ) {
         if self.character() != Some(name) {
             return;
         }
@@ -454,7 +472,10 @@ impl Session {
                     .into_iter()
                     .filter(|reading| self.form.build.answer(reading.id) == before.answer(reading.id))
                     .collect();
-                self.form.build.take(&untouched);
+                match stance_only {
+                    true => self.form.build.take_stance(&untouched),
+                    false => self.form.build.take(&untouched),
+                }
             }
             Err(error) => self.message = Some(format!("cannot read the build of {name}: {error}")),
         }
@@ -1231,9 +1252,9 @@ impl Session {
             None => None,
         };
         if let Some(read) = read {
-            self.reading = None;
+            let stance_only = self.reading.take().is_some_and(|reading| reading.stance_only);
             if let Some((read, name, before)) = read {
-                self.take_build(read, &name, &before);
+                self.take_build(read, &name, &before, stance_only);
             }
             changed = true;
         }
