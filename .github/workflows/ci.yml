@@ -1,17 +1,61 @@
 name: CI
 
+# The gates every pull request and every push to summer runs, from paxel/gates (the standard:
+# its standard.toml). Sonar waits for the Rust job because it reads the coverage it measured.
+# A branch gets its run through its pull request; SonarQube Cloud analyses only the default
+# branch and pull requests.
 on:
   push:
+    branches: [summer]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  vulns:
+    uses: paxel/gates/.github/workflows/vulns.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+
+  rust:
+    uses: paxel/gates/.github/workflows/rust.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+    with:
+      also-on: '["windows-latest"]'
+      # The gear searches of the tests take minutes when instrumented, past tarpaulin's 60 s.
+      coverage: rust --workspace --timeout 900
+
+  # The gate above only lints on Windows; the release ships there, so the tests run there too.
+  windows:
+    name: Tests (Windows)
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Tests
+        run: cargo test --locked
+
+  # The icon tool the Windows build uses.
+  tools:
+    name: Tools (Python unit tests)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Icon tool
+        working-directory: tool
+        run: python3 -m unittest test_make_ico
+
+  sonar:
+    needs: [rust]
+    uses: paxel/gates/.github/workflows/sonar.yml@88697f427610f1c7c74d8842666aec8960d4f3fe # v1.8.0
+    permissions:
+      contents: read
+      id-token: write
