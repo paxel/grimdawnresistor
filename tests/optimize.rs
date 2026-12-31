@@ -1490,25 +1490,26 @@ fn an_inserted_component_is_replaced_only_on_request_and_only_by_a_better_one() 
 #[test]
 fn two_components_do_not_change_places_for_nothing() {
     // An amulet with fire in its socket and a medal with cold in its
-    // socket; the storage holds the same two components.
-    let holding = |name: &str, kind: ItemKind, slot: Slot, field: &str| {
-        let mut item = make(name, kind, &[(field, 20.0)]);
+    // socket; the storage holds the same two components. Cold is at its
+    // cap with one of them, and the search tries the stronger one first.
+    let holding = |name: &str, kind: ItemKind, slot: Slot, field: &str, amount: f32| {
+        let mut item = make(name, kind, &[(field, amount), ("defensiveCold", 25.0)]);
         item.component = Some("Old Dust".to_string());
-        item.inserted.add(field, 20.0);
+        item.inserted.add(field, amount);
         item.saved.component = "records/dust.dbr".to_string();
         worn(item, slot)
     };
     let pool = Pool {
         items: vec![
-            holding("Amulet", ItemKind::Amulet, Slot::Amulet, "defensiveFire"),
-            holding("Medal", ItemKind::Medal, Slot::Medal, "defensiveCold"),
+            holding("Amulet", ItemKind::Amulet, Slot::Amulet, "defensiveFire", 20.0),
+            holding("Medal", ItemKind::Medal, Slot::Medal, "defensiveCold", 30.0),
         ],
         unknown: 0,
         stock: Default::default(),
         sets: Default::default(),
         components: vec![
             loose("Ember", &["amulet", "medal"], 1, &[("defensiveFire", 20.0)]),
-            loose("Frost", &["amulet", "medal"], 1, &[("defensiveCold", 20.0)]),
+            loose("Frost", &["amulet", "medal"], 1, &[("defensiveCold", 30.0)]),
         ],
     };
     let resist = resist_goal(&[Resistance::Fire, Resistance::Cold]);
