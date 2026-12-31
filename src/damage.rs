@@ -301,6 +301,7 @@ impl Profile {
         Ok(DamageGoal {
             types,
             second: Vec::new(),
+            shares: Vec::new(),
             weights: self.weights,
         })
     }
@@ -323,6 +324,10 @@ pub struct DamageGoal {
     /// The damage types that come along: they count three quarters. Every
     /// type named in neither list counts half.
     pub second: Vec<DamageType>,
+    /// The share each damage type has in what the build deals; they add
+    /// up to 1. A bonus in percent to a type counts by this share, since
+    /// it multiplies only what is dealt. Empty: the named types stand in.
+    pub shares: Vec<(DamageType, f32)>,
     pub weights: Weights,
 }
 
@@ -381,12 +386,39 @@ impl DamageGoal {
             .sum()
     }
 
-    /// What a bonus in percent to a damage type counts: as the type
-    /// itself for one that is named, nothing for any other, since it
-    /// multiplies only what is dealt.
+    /// What a bonus in percent to a damage type counts: what the type
+    /// counts, times its share of what the build deals, since a bonus in
+    /// percent multiplies only what is dealt.
     pub fn percent_factor(&self, kind: DamageType) -> f32 {
-        match self.types.contains(&kind) || self.second.contains(&kind) {
-            true => self.factor(kind),
+        self.factor(kind) * self.share(kind)
+    }
+
+    /// The share a damage type has in what the build deals. For a build
+    /// that is not measured the named types stand in: a main one with 2
+    /// parts, a second one with 1.5.
+    pub fn share(&self, kind: DamageType) -> f32 {
+        if self.types.contains(&DamageType::Pets) {
+            return if kind == DamageType::Pets { 1.0 } else { 0.0 };
+        }
+        if !self.shares.is_empty() {
+            return self
+                .shares
+                .iter()
+                .find(|(have, _)| *have == kind)
+                .map_or(0.0, |(_, share)| *share);
+        }
+        let parts = |kind: DamageType| {
+            if self.types.contains(&kind) {
+                2.0
+            } else if self.second.contains(&kind) {
+                1.5
+            } else {
+                0.0
+            }
+        };
+        let all: f32 = DamageType::ALL.iter().map(|kind| parts(*kind)).sum();
+        match all > 0.0 {
+            true => parts(kind) / all,
             false => 0.0,
         }
     }

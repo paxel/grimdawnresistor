@@ -349,3 +349,43 @@ fn what_the_attack_of_the_stance_deals_is_a_damage_type_of_the_build() {
         ""
     );
 }
+
+#[test]
+fn what_a_build_deals_is_measured_from_its_skills_and_the_weapon() {
+    use grimdawnresistor::damage::DamageType;
+    use grimdawnresistor::gear::Gear;
+    use grimdawnresistor::infer::shares;
+    let tables = tables();
+    // Nothing is dealt without points.
+    assert!(shares(&tables, &[], &Gear::default()).is_empty());
+    // A spell alone deals its own type.
+    let bolt = points(&[("bolt", 3)]);
+    assert_eq!(
+        shares(&tables, &bolt, &Gear::default()),
+        [(DamageType::Fire, 1.0)]
+    );
+    // An attack with the weapon deals what the gear gives it, too.
+    let both = points(&[("swing", 10), ("bolt", 3)]);
+    let bare = shares(&tables, &both, &Gear::default());
+    let armed = Gear {
+        stats: stats(&[("offensivePhysicalMin", 300.0), ("offensiveColdMin", 30.0)]),
+        ..Gear::default()
+    };
+    let worn = shares(&tables, &both, &armed);
+    let part = |shares: &[(DamageType, f32)], kind: DamageType| {
+        shares
+            .iter()
+            .find(|(have, _)| *have == kind)
+            .map_or(0.0, |(_, share)| *share)
+    };
+    assert!((worn.iter().map(|(_, share)| share).sum::<f32>() - 1.0).abs() < 1e-5);
+    assert!(part(&worn, DamageType::Physical) > part(&bare, DamageType::Physical));
+    assert!(part(&worn, DamageType::Cold) > 0.0);
+    assert_eq!(part(&bare, DamageType::Cold), 0.0);
+    // What the gear converts is dealt as the type it becomes.
+    let mut turned = armed.clone();
+    turned.convert(DamageType::Physical, DamageType::Chaos, 100.0);
+    let turned = shares(&tables, &both, &turned);
+    assert_eq!(part(&turned, DamageType::Physical), 0.0);
+    assert!((part(&turned, DamageType::Chaos) - part(&worn, DamageType::Physical)).abs() < 1e-5);
+}

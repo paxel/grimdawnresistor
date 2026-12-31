@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::character::Character;
-use crate::damage::DamageGoal;
+use crate::damage::{DamageGoal, DamageType};
 use crate::game::GameData;
 use crate::item::{ATTRIBUTE_NAMES, Points, Rarity, Slot};
 use crate::optimize::{
@@ -473,10 +473,23 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
         }
         None => SkillGoal::default(),
     };
+    // What the character deals with the skills it has and the set it
+    // wears, measured once: the search does not move it.
+    let damage = DamageGoal {
+        shares: match options.damage.types.contains(&DamageType::Pets) {
+            true => Vec::new(),
+            false => crate::infer::shares(
+                &crate::guide::Tables::read(&data)?,
+                &crate::guide::Standing::of(&hero)?.skills,
+                &data.worn(&hero)?,
+            ),
+        },
+        ..options.damage.clone()
+    };
     let problem = Problem {
         pool: &pool,
         resist: &options.resist,
-        damage: &options.damage,
+        damage: &damage,
         toughness: options.toughness,
         skills: &skills,
         wearer: Wearer {

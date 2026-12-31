@@ -274,6 +274,69 @@ pub fn read(paths: &GamePaths, name: &str) -> Result<Vec<Reading>> {
     Ok(readings(&tables, &evidence))
 }
 
+/// The share each damage type has in what a build with these points
+/// and this gear deals: the flat damage of its skills, and the flat
+/// damage of the gear by the weapon damage of the attack it has the most
+/// points in, after what the gear converts. Empty when it deals nothing.
+pub fn shares(tables: &Tables, skills: &[(String, u32)], gear: &crate::gear::Gear) -> Vec<(DamageType, f32)> {
+    let spent = |record: &str| {
+        skills
+            .iter()
+            .find(|(have, _)| have == record)
+            .map_or(0, |(_, points)| *points)
+    };
+    let mut dealt = Stats::default();
+    // The weapon damage of the attack with the most points, in percent.
+    let mut swing: (u32, f32) = (0, 0.0);
+    for node in tables.masteries.iter().flat_map(|mastery| &mastery.skills) {
+        let points = spent(&node.record);
+        if points == 0 {
+            continue;
+        }
+        let level = points as usize - 1;
+        // The attacks a form gives have the level of the form.
+        for attack in std::iter::once(node).chain(&node.gives) {
+            if let Some(stats) = attack.stats.get(level).or(attack.stats.last()) {
+                dealt.add_all(stats);
+            }
+            let weapon = attack
+                .weapon_damage
+                .get(level)
+                .or(attack.weapon_damage.last())
+                .copied()
+                .unwrap_or(0.0);
+            if attack.kind == SkillKind::Attack && weapon > 0.0 && points > swing.0 {
+                swing = (points, weapon);
+            }
+        }
+    }
+    let kinds = || {
+        DamageType::ALL
+            .into_iter()
+            .filter(|kind| *kind != DamageType::Pets)
+    };
+    let raw: Vec<(DamageType, f32)> = kinds()
+        .map(|kind| (kind, kind.flat(&dealt) + swing.1 / 100.0 * kind.flat(&gear.stats)))
+        .collect();
+    let amount = |kind: DamageType| -> f32 {
+        raw.iter()
+            .map(|(from, flat)| match *from == kind {
+                true => flat * (1.0 - gear.leaves(kind)),
+                false => flat * gear.becomes(*from, kind),
+            })
+            .sum::<f32>()
+            .max(0.0)
+    };
+    let total: f32 = kinds().map(amount).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    kinds()
+        .map(|kind| (kind, amount(kind) / total))
+        .filter(|(_, share)| *share > 0.0)
+        .collect()
+}
+
 /// The points the character has in a record.
 fn points(evidence: &Evidence, record: &str) -> u32 {
     evidence

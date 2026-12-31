@@ -53,6 +53,7 @@ pub fn fire_goal() -> DamageGoal {
     DamageGoal {
         types: vec![DamageType::Fire],
         second: Vec::new(),
+        shares: Vec::new(),
         weights: Weights {
             percent_damage: 1.0,
             flat_damage: 0.0,

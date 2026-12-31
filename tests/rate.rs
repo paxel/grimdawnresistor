@@ -43,9 +43,14 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
     let other = stats(&[("offensiveFireModifier", 50.0)]);
     assert!(physical.stats(&bonus) > 0.0);
     assert_eq!(physical.stats(&other), 0.0);
-    // A second damage type counts three quarters.
+    // A bonus in percent counts by the share its type has in what the
+    // build deals. Nothing is measured here, so the named types stand
+    // in: the main one with 2 parts, the second with 1.5, and a second
+    // type counts three quarters.
+    let near = |left: f32, right: f32| assert!((left - right).abs() < 1e-3, "{left} is not {right}");
     let both = weighting(|q| q.second_damage = "fire".to_string());
-    assert_eq!(both.stats(&other), physical.stats(&bonus) * 0.75);
+    near(both.stats(&other), physical.stats(&bonus) * 0.75 * 1.5 / 3.5);
+    near(both.stats(&bonus), physical.stats(&bonus) * 2.0 / 3.5);
     // Flat damage counts whatever its type: half for one that is not named.
     let flat = |field: &str| physical.stats(&stats(&[(field, 10.0)]));
     assert_eq!(flat("offensiveFireMin"), flat("offensivePhysicalMin") / 2.0);
@@ -53,15 +58,14 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
         both.stats(&stats(&[("offensiveFireMin", 10.0)])),
         flat("offensivePhysicalMin") * 0.75
     );
-    // Several main types count full each, several second ones three
-    // quarters each.
+    // Several main types share what one alone would count.
     let many = weighting(|q| {
         q.damage = "physical,fire".to_string();
         q.second_damage = "elemental".to_string();
     });
-    assert_eq!(many.stats(&other), physical.stats(&bonus));
+    near(many.stats(&other), physical.stats(&bonus) * 2.0 / 7.0);
     let cold = stats(&[("offensiveColdModifier", 50.0)]);
-    assert_eq!(many.stats(&cold), physical.stats(&bonus) * 0.75);
+    near(many.stats(&cold), physical.stats(&bonus) * 0.75 * 1.5 / 7.0);
     // A bonus to all damage counts for every build.
     let all = stats(&[("offensiveTotalDamageModifier", 50.0)]);
     assert_eq!(physical.stats(&all), physical.stats(&bonus));

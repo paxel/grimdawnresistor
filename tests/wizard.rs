@@ -166,8 +166,10 @@ fn main_and_second_damage_hold_several_types_and_the_second_count_less() {
         stats.add(field, 10.0);
         goal.score(&stats)
     };
-    assert_eq!(only("offensiveFireModifier"), 10.0);
-    assert_eq!(only("offensiveChaosModifier"), 7.5);
+    // In percent each by its share: 2 parts for each of the two main
+    // types, 1.5 for each of the three second ones.
+    assert!((only("offensiveFireModifier") - 10.0 * 2.0 / 8.5).abs() < 1e-3);
+    assert!((only("offensiveChaosModifier") - 7.5 * 1.5 / 8.5).abs() < 1e-3);
     assert_eq!(only("offensiveAetherModifier"), 0.0);
     assert_eq!(only("offensiveAetherMin"), only("offensiveFireMin") / 2.0);
 }

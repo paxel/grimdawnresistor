@@ -300,6 +300,7 @@ impl Weighting {
         let goal = |kinds: &[DamageType], second: &[DamageType]| DamageGoal {
             types: kinds.to_vec(),
             second: second.to_vec(),
+            shares: Vec::new(),
             weights,
         };
         Self {

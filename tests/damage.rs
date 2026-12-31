@@ -1,6 +1,6 @@
 mod common;
 
-use grimdawnresistor::damage::{DamageType, Profile, Weights, parse_types};
+use grimdawnresistor::damage::{DamageGoal, DamageType, Profile, Weights, parse_types};
 use grimdawnresistor::item::Stats;
 
 fn stats(values: &[(&str, f32)]) -> Stats {
@@ -37,7 +37,16 @@ fn only_bonuses_of_the_named_damage_types_count() {
     ]);
     // Fire: 40 + elemental 10 + total 5. Burn: 25 + total 5.
     assert_eq!(profile(&["fire"]).goal().unwrap().score(&set), 55.0);
-    assert_eq!(profile(&["fire", "burn"]).goal().unwrap().score(&set), 85.0);
+    // Two types share what the build deals: half of each.
+    assert_eq!(profile(&["fire", "burn"]).goal().unwrap().score(&set), 42.5);
+    // What the build is measured to deal decides, when it is known.
+    let measured = DamageGoal {
+        shares: vec![(DamageType::Fire, 0.2), (DamageType::Cold, 0.8)],
+        ..profile(&["fire"]).goal().unwrap()
+    };
+    // Fire 55 by a fifth; cold 114 by four fifths, and half as a type
+    // that is not named.
+    assert!((measured.score(&set) - (11.0 + 45.6)).abs() < 1e-3);
     assert_eq!(profile(&["chaos"]).goal().unwrap().score(&set), 5.0);
 }
 
