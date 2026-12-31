@@ -80,6 +80,16 @@ impl Attribute {
     }
 }
 
+/// True for an attack that stands in for the default weapon attack: it
+/// swings the weapon, has no wait and carries the character nowhere. A
+/// form has its own attacks in the place of that one.
+fn stands_in(node: &crate::tree::SkillNode) -> bool {
+    node.kind == crate::tree::SkillKind::Attack
+        && !node.moves
+        && node.cooldown < 1.0
+        && node.weapon_damage.iter().any(|share| *share > 0.0)
+}
+
 /// The share of the attribute points each attribute gets, in the order of
 /// [`Attribute::ALL`]: what the skills of such a build live on. Physique
 /// keeps every build alive; cunning carries physical, pierce, bleeding and
@@ -557,6 +567,12 @@ impl<'a> Build<'a> {
                 forms.join(", ")
             ));
         }
+        if stands_in(node) && !forms.is_empty() {
+            odds.push(format!(
+                "it stands in for the default weapon attack, and the build is in the form of {}, which has none",
+                forms.join(", ")
+            ));
+        }
         if node.exclusive {
             let other = others(&|held| held.exclusive);
             if let Some(other) = other.first() {
@@ -653,7 +669,7 @@ impl<'a> Build<'a> {
                 if !node.gives.is_empty() && !self.forms.contains(&place) {
                     return false;
                 }
-                pool += usize::from(!node.share_of_hits.is_empty());
+                pool += usize::from(!node.share_of_hits.is_empty() || stands_in(node));
                 for job in &self.jobs[m][s] {
                     filled[*job as usize] += 1;
                 }

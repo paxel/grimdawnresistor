@@ -619,7 +619,10 @@ fn a_build_has_one_skill_for_a_job_and_one_form() {
     };
     assert_eq!(
         build.odds(&target, place("Strike")),
-        ["it would be a main attack of the build, and that is Wolf"]
+        [
+            "it would be a main attack of the build, and that is Wolf",
+            "it stands in for the default weapon attack, and the build is in the form of Wolf, which has none"
+        ]
     );
     assert_eq!(
         build.odds(&target, place("Growl")),
@@ -812,6 +815,10 @@ fn a_build_in_a_form_takes_no_skill_that_fires_with_a_default_weapon_attack() {
     bite.weapon_damage = vec![200.0; 10];
     bite.share_of_hits = vec![0.3; 10];
     beast.skills.push(bite);
+    // And an attack that stands in for the default weapon attack.
+    let mut slash = skill("Slash", SkillKind::Attack, 1, 10, "offensivePhysicalMin", 30.0);
+    slash.weapon_damage = vec![150.0; 10];
+    beast.skills.push(slash);
     let masteries = vec![&beast];
     let named = Questions {
         keep: "Wolf".to_string(),
@@ -824,6 +831,21 @@ fn a_build_in_a_form_takes_no_skill_that_fires_with_a_default_weapon_attack() {
     let at = |name: &str| beast.skills.iter().position(|node| node.name == name).unwrap();
     assert_eq!(target.skills[0][at("Wolf")], 10);
     assert_eq!(target.skills[0][at("Bite")], 0);
+    assert_eq!(target.skills[0][at("Slash")], 0);
+    assert!(
+        build
+            .odds(
+                &target,
+                Place {
+                    mastery: 0,
+                    skill: Some(at("Slash"))
+                }
+            )
+            .contains(
+                &"it stands in for the default weapon attack, and the build is in the form of Wolf, which has none"
+                    .to_string()
+            )
+    );
     assert!(
         build
             .odds(
