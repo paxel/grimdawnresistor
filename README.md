@@ -8,9 +8,29 @@ It only reads. Nothing in the game or the savegames is changed.
 
 ## Install
 
-Download `gdr-<version>-x86_64-linux.tar.gz` from the
-[releases](https://github.com/paxel/grimdawnresistor/releases), unpack it and put `gdr` on your
-`PATH`. Or build it yourself:
+On Linux (x86_64) with [Homebrew](https://brew.sh):
+
+```sh
+brew install paxel/tap/gdr
+```
+
+This puts the command `gdr` on your `PATH` and "Grim Dawn Resistor" into your application menu.
+`gdr-install-icon --uninstall` takes the menu entry out again before `brew uninstall`.
+
+On Windows (x86_64) with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add paxel https://github.com/paxel/scoop-bucket
+scoop install paxel/gdr
+```
+
+This gives you the command `gdr` and "Grim Dawn Resistor" in the Start menu. The Windows version
+is built and tested on GitHub's Windows machines, but nobody has run it on a player's computer yet.
+If something does not work there, please [say so](https://github.com/paxel/grimdawnresistor/issues).
+
+Without either, download the archive for your system from the
+[releases](https://github.com/paxel/grimdawnresistor/releases), unpack it and start `gdr`. Or
+build it yourself:
 
 ```sh
 cargo install --git https://github.com/paxel/grimdawnresistor

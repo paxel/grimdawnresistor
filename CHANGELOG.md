@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - With a form as the stance, the damage its attack deals is read as a damage type of the build ([gdr-1129](https://github.com/paxel/grimdawnresistor/issues/131)).
 - A field "Main attack" in the description of the build names the attack the build holds down; it is read from the character, and on the command line it is `--main-attack` ([gdr-1135](https://github.com/paxel/grimdawnresistor/issues/137)).
 - In mode `skills` the gear search counts no levels for skills the stance switches off: none for a skill that fires with a default weapon attack in a form, none for a form without one ([gdr-1128](https://github.com/paxel/grimdawnresistor/issues/130)).
+- Install with Homebrew on Linux: `brew install paxel/tap/gdr` ([gdr-1148](https://github.com/paxel/grimdawnresistor/issues/150)).
+- A version for Windows, installed with Scoop, with an entry in the Start menu ([gdr-1148](https://github.com/paxel/grimdawnresistor/issues/150), [gdr-1145](https://github.com/paxel/grimdawnresistor/issues/147)).
 
 ### Changed
 - Damage of a type the build does not name counts too: main types 200 %, second types 150 %, every other type 100 % ([gdr-1130](https://github.com/paxel/grimdawnresistor/issues/132)).
