@@ -64,6 +64,9 @@ pub struct Options {
     pub second_weapons: Option<WeaponSetup>,
     /// The form the build fights in; `None`: with its weapons.
     pub stance: Option<String>,
+    /// The attack the build holds down; `None`: the attack the
+    /// character has the most points in.
+    pub main_attack: Option<String>,
     pub time_limit: Duration,
     /// How many threads search.
     pub threads: usize,
@@ -461,10 +464,26 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     };
     pool.add_recipes(&data, &recipes)?;
 
+    // What the character deals with the skills it has and the set it
+    // wears, measured once: the search does not move it.
+    let damage = DamageGoal {
+        dealt: match options.damage.types.contains(&DamageType::Pets) {
+            true => crate::damage::Dealt::default(),
+            false => crate::infer::dealt(
+                &crate::guide::Tables::read(&data)?,
+                &crate::guide::Standing::of(&hero)?.skills,
+                &data.worn(&hero)?,
+                options.main_attack.as_deref(),
+            ),
+        },
+        ..options.damage.clone()
+    };
     // Without the skills of the character the skills mode has nothing to
     // go by; the damage mode only loses its last goal.
     let skills = match data.skill_goal(&hero)? {
-        Some(skills) => skills.in_stance(options.stance.as_deref()),
+        Some(skills) => skills
+            .in_stance(options.stance.as_deref())
+            .holding(damage.dealt.attack.as_deref()),
         None if options.mode == Mode::Skills => {
             return Err(Error::Input(format!(
                 "the savegame of {} does not tell its skills in a layout this tool knows; the skills mode needs them",
@@ -472,19 +491,6 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
             )));
         }
         None => SkillGoal::default(),
-    };
-    // What the character deals with the skills it has and the set it
-    // wears, measured once: the search does not move it.
-    let damage = DamageGoal {
-        shares: match options.damage.types.contains(&DamageType::Pets) {
-            true => Vec::new(),
-            false => crate::infer::shares(
-                &crate::guide::Tables::read(&data)?,
-                &crate::guide::Standing::of(&hero)?.skills,
-                &data.worn(&hero)?,
-            ),
-        },
-        ..options.damage.clone()
     };
     let problem = Problem {
         pool: &pool,

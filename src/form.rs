@@ -473,6 +473,7 @@ impl Form {
             second_set: answers.second_weapons.map(|_| second_mode),
             second_weapons: answers.second_weapons,
             stance: answers.stance.clone(),
+            main_attack: answers.main_attack.clone(),
             time_limit: Duration::from_secs(seconds),
             threads,
         })

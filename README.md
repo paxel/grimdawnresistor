@@ -378,6 +378,12 @@ character" fills it with the attack the stance gives, or the attack the characte
 points in. The plan names its main attack at the top. A build that deals its damage through
 pets has none, and the field is passed over.
 
+What makes the main attack stronger counts 250 %, where a main damage type counts 200 %: its
+own points and what hangs on it in the skill tree, a level an item gives to it, and every bonus
+by the part it has in the main attack. A bonus to chaos damage is worth that much for the part
+of the main attack that is chaos once the gear has converted it, and flat damage and attack
+speed for the hits the main attack deals with the weapon.
+
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the
 build is about when the wizard would spend their points elsewhere. In the front ends the names

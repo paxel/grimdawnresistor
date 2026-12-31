@@ -584,14 +584,16 @@ fn damage_counts_by_how_often_it_is_dealt() {
     waits.cooldown = 4.0;
     let mut long = spam.clone();
     long.cooldown = 8.0;
-    // Used every half second against once in four: eight times the damage.
-    assert!((weights.skill(&spam, 1) - 8.0 * weights.skill(&waits, 1)).abs() < 1e-3);
+    // Used every half second against once in four: eight times the
+    // damage, and a quarter more as the attack that is held down.
+    assert!((weights.skill(&spam, 1) - 1.25 * 8.0 * weights.skill(&waits, 1)).abs() < 1e-3);
     assert!((weights.skill(&waits, 1) - 2.0 * weights.skill(&long, 1)).abs() < 1e-3);
     // What a modifier adds is dealt as often as its attack is used.
     let more = node(SkillKind::Modifier, hit);
     let on_spam = weights.parts_on(&more, Some(&spam), 1).pressed;
     let on_wait = weights.parts_on(&more, Some(&waits), 1).pressed;
-    assert!((on_spam - 8.0 * on_wait).abs() < 1e-3);
+    // And counts a quarter more on the attack that is held down.
+    assert!((on_spam - 1.25 * 8.0 * on_wait).abs() < 1e-3);
 }
 
 #[test]
@@ -667,4 +669,24 @@ fn the_attack_the_player_names_is_the_one_that_is_held_down() {
         ..Questions::default()
     };
     assert!(two.answers().is_err());
+}
+
+#[test]
+fn the_attack_that_is_held_down_counts_more_than_any_other() {
+    let swing = |name: &str, field: &str| {
+        let mut attack = node(SkillKind::Attack, &[&[(field, 10.0)]]);
+        attack.name = name.to_string();
+        attack.weapon_damage = vec![120.0];
+        attack
+    };
+    let slash = swing("Slash", "offensivePhysicalMin");
+    let burn = swing("Burn", "offensiveFireMin");
+    let proposed = weighting(|_| {});
+    let named = weighting(|q| q.main_attack = "burn".to_string());
+    // Held down, the fire attack counts with all it deals, whatever the
+    // build names, and as much as the physical one does when it is held.
+    assert!(named.skill(&burn, 1) > 1.25 * proposed.skill(&burn, 1));
+    assert!((named.skill(&burn, 1) - proposed.skill(&slash, 1)).abs() < 1e-3);
+    // An attack that is not held down counts a fifth less.
+    assert!((named.skill(&slash, 1) - proposed.skill(&slash, 1) / 1.25).abs() < 1e-3);
 }

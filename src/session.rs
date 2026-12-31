@@ -641,6 +641,7 @@ impl Session {
                 self.shrine_list = Some(Guide {
                     lines,
                     ends: Vec::new(),
+                    main_attack: None,
                 });
             }
             Err(error) => self.message = Some(error.to_string()),
@@ -827,6 +828,7 @@ impl Session {
                 self.shrine_list = Some(Guide {
                     lines,
                     ends: Vec::new(),
+                    main_attack: None,
                 });
             }
             Err(error) => self.message = Some(error.to_string()),
@@ -855,6 +857,7 @@ impl Session {
                 self.shrine_list = Some(Guide {
                     lines,
                     ends: Vec::new(),
+                    main_attack: None,
                 });
             }
             Err(error) => self.message = Some(error.to_string()),
@@ -886,6 +889,7 @@ impl Session {
                 self.shrine_list = Some(Guide {
                     lines,
                     ends: Vec::new(),
+                    main_attack: None,
                 });
             }
             Err(error) => self.message = Some(error.to_string()),

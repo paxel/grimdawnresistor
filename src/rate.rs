@@ -13,6 +13,7 @@ use crate::wizard::{Answers, Content, Focus, Source, Survive};
 const SECOND: f32 = crate::damage::SECOND;
 const SECOND_TYPE: f32 = crate::damage::SECOND_TYPE;
 const OTHER_TYPE: f32 = crate::damage::OTHER_TYPE;
+const MAIN_ATTACK: f32 = crate::damage::MAIN_ATTACK;
 /// What every way of staying alive counts that the answers did not name:
 /// a build needs all of them, the answers say which it leans on.
 const OTHER: f32 = 0.5;
@@ -300,7 +301,7 @@ impl Weighting {
         let goal = |kinds: &[DamageType], second: &[DamageType]| DamageGoal {
             types: kinds.to_vec(),
             second: second.to_vec(),
-            shares: Vec::new(),
+            dealt: Default::default(),
             weights,
         };
         Self {
@@ -314,8 +315,8 @@ impl Weighting {
 
     /// The same weights for a build that deals its damage in these
     /// shares of the damage types; none: the named types stand in.
-    pub fn measured(mut self, shares: &[(DamageType, f32)]) -> Self {
-        self.main.shares = shares.to_vec();
+    pub fn measured(mut self, dealt: &crate::damage::Dealt) -> Self {
+        self.main.dealt = dealt.clone();
         self
     }
 
@@ -753,7 +754,11 @@ impl Weighting {
 
     /// The same for an attack that waits `wait` seconds between two uses.
     fn attack_every(&self, node: &SkillNode, wait: f32, stats: &Stats, weapon: f32) -> f32 {
-        let flat = self.flat(stats);
+        self.pressed(node, wait, self.flat(stats), weapon)
+    }
+
+    /// The same for flat damage that is counted already.
+    fn pressed(&self, node: &SkillNode, wait: f32, flat: f32, weapon: f32) -> f32 {
         let fit = self.fit(weapon > 0.0);
         let reach = match (self.answers.focus, node.radius > 0.0) {
             (Focus::Area, true) => 1.0 + node.radius.min(8.0) / 8.0,
@@ -945,6 +950,15 @@ impl Weighting {
                     parts.pressed = pressed;
                 }
             }
+        }
+        // The attack that is held down counts more than anything else,
+        // whatever damage type it deals, and so does what hangs on it.
+        let held = |attack: &SkillNode| self.job(attack) == Some(Job::Main);
+        if node.kind == SkillKind::Attack && held(node) {
+            let every: f32 = DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum();
+            parts.pressed = MAIN_ATTACK * self.pressed(node, node.cooldown, every, weapon);
+        } else if base.is_some_and(held) {
+            parts.pressed *= MAIN_ATTACK;
         }
         // What a pressed skill gives while it lasts is there for the share
         // of the time it lasts; what it heals at once is not.

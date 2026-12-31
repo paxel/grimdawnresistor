@@ -30,7 +30,7 @@ fn options(character: &str) -> Options {
         damage: DamageGoal {
             types: vec![DamageType::Fire],
             second: Vec::new(),
-            shares: Vec::new(),
+            dealt: Default::default(),
             weights: Weights::default(),
         },
         toughness: grimdawnresistor::tough::Toughness::default(),
@@ -44,6 +44,7 @@ fn options(character: &str) -> Options {
         second_set: None,
         second_weapons: None,
         stance: None,
+        main_attack: None,
         time_limit: Duration::from_secs(10),
         threads: 1,
     }

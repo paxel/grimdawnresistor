@@ -75,6 +75,17 @@ pub static NO_SKILLS: SkillGoal = SkillGoal {
 };
 
 impl SkillGoal {
+    /// The goal for a build that holds this attack down: a level to it
+    /// counts 250 % where a level to another skill counts 200 %.
+    pub fn holding(mut self, attack: Option<&str>) -> Self {
+        for skill in &mut self.skills {
+            if attack.is_some_and(|name| skill.name.eq_ignore_ascii_case(name)) {
+                skill.weight *= crate::damage::MAIN_ATTACK;
+            }
+        }
+        self
+    }
+
     /// The goal for a build in this stance: a form has no default weapon
     /// attack, so what fires with one counts for nothing in a form, and a
     /// build that fights with its weapons has nothing of a form.

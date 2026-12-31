@@ -339,7 +339,7 @@ impl Answers {
         DamageGoal {
             types,
             second,
-            shares: Vec::new(),
+            dealt: Default::default(),
             weights: Weights::default(),
         }
     }

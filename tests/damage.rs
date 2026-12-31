@@ -1,6 +1,6 @@
 mod common;
 
-use grimdawnresistor::damage::{DamageGoal, DamageType, Profile, Weights, parse_types};
+use grimdawnresistor::damage::{DamageGoal, DamageType, Dealt, Profile, Weights, parse_types};
 use grimdawnresistor::item::Stats;
 
 fn stats(values: &[(&str, f32)]) -> Stats {
@@ -41,12 +41,30 @@ fn only_bonuses_of_the_named_damage_types_count() {
     assert_eq!(profile(&["fire", "burn"]).goal().unwrap().score(&set), 42.5);
     // What the build is measured to deal decides, when it is known.
     let measured = DamageGoal {
-        shares: vec![(DamageType::Fire, 0.2), (DamageType::Cold, 0.8)],
+        dealt: Dealt {
+            shares: vec![(DamageType::Fire, 0.2), (DamageType::Cold, 0.8)],
+            ..Dealt::default()
+        },
         ..profile(&["fire"]).goal().unwrap()
     };
     // Fire 55 by a fifth; cold 114 by four fifths, and half as a type
     // that is not named.
     assert!((measured.score(&set) - (11.0 + 45.6)).abs() < 1e-3);
+    // The main attack deals three quarters of the cold with hits of the
+    // weapon: that part counts 250 % where a main type counts 200 %, and
+    // so does flat damage and attack speed that goes into those hits.
+    let held = DamageGoal {
+        dealt: Dealt {
+            held: vec![(DamageType::Cold, 0.6)],
+            hit: 0.6,
+            ..measured.dealt.clone()
+        },
+        ..measured.clone()
+    };
+    // Fire 55 by a fifth; cold 114: a fifth at half, three fifths at 1.25.
+    assert!((held.score(&set) - (11.0 + 11.4 + 85.5)).abs() < 1e-3);
+    assert_eq!(held.flat_factor(DamageType::Fire), 1.0 + 0.25 * 0.6);
+    assert_eq!(held.flat_factor(DamageType::Chaos), 0.5 + 0.75 * 0.6);
     assert_eq!(profile(&["chaos"]).goal().unwrap().score(&set), 5.0);
 }
 

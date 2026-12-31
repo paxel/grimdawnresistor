@@ -301,7 +301,7 @@ impl Profile {
         Ok(DamageGoal {
             types,
             second: Vec::new(),
-            shares: Vec::new(),
+            dealt: Default::default(),
             weights: self.weights,
         })
     }
@@ -317,6 +317,28 @@ pub const SECOND_TYPE: f32 = 0.75;
 /// to 200 %. A build is never about one type alone.
 pub const OTHER_TYPE: f32 = 0.5;
 
+/// What benefits the attack a build holds down counts beside a main
+/// damage type: 250 % to 200 %.
+pub const MAIN_ATTACK: f32 = 1.25;
+
+/// What a build deals, measured: by damage type, and by the attack it
+/// holds down.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Dealt {
+    /// The share each damage type has in what the build deals; they add
+    /// up to 1. Empty: nothing is measured.
+    pub shares: Vec<(DamageType, f32)>,
+    /// The part of all the build deals that the main attack deals in
+    /// each damage type, after what the gear converts.
+    pub held: Vec<(DamageType, f32)>,
+    /// The part of all the build deals that the main attack deals with
+    /// hits of the weapon: flat damage and attack speed of the gear go
+    /// into those.
+    pub hit: f32,
+    /// The name of the main attack.
+    pub attack: Option<String>,
+}
+
 /// What "DPS" means for one run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DamageGoal {
@@ -324,10 +346,11 @@ pub struct DamageGoal {
     /// The damage types that come along: they count three quarters. Every
     /// type named in neither list counts half.
     pub second: Vec<DamageType>,
-    /// The share each damage type has in what the build deals; they add
-    /// up to 1. A bonus in percent to a type counts by this share, since
-    /// it multiplies only what is dealt. Empty: the named types stand in.
-    pub shares: Vec<(DamageType, f32)>,
+    /// What the build deals. A bonus in percent to a type counts by the
+    /// share of that type, since it multiplies only what is dealt, and
+    /// what goes into the main attack counts more. Nothing measured: the
+    /// named types stand in.
+    pub dealt: Dealt,
     pub weights: Weights,
 }
 
@@ -345,7 +368,7 @@ impl DamageGoal {
         let get = |field: &str| stats.get(&format!("{prefix}{field}"));
         let total_speed = get("characterTotalSpeedModifier");
         self.typed(stats)
-            + w.attack_speed * (get("characterAttackSpeedModifier") + total_speed)
+            + self.held_up() * w.attack_speed * (get("characterAttackSpeedModifier") + total_speed)
             + w.cast_speed * (get("characterSpellCastSpeedModifier") + total_speed)
             + w.offensive_ability * get("characterOffensiveAbility")
             + w.offensive_ability_percent * get("characterOffensiveAbilityModifier")
@@ -381,7 +404,7 @@ impl DamageGoal {
             .iter()
             .map(|t| {
                 self.percent_factor(*t) * w.percent_damage * t.percent(stats)
-                    + self.factor(*t) * w.flat_damage * t.flat(stats)
+                    + self.flat_factor(*t) * w.flat_damage * t.flat(stats)
             })
             .sum()
     }
@@ -389,8 +412,41 @@ impl DamageGoal {
     /// What a bonus in percent to a damage type counts: what the type
     /// counts, times its share of what the build deals, since a bonus in
     /// percent multiplies only what is dealt.
+    ///
+    /// The part of the type that the main attack deals counts as the
+    /// main attack does, whatever the type.
     pub fn percent_factor(&self, kind: DamageType) -> f32 {
-        self.factor(kind) * self.share(kind)
+        let held = self.held(kind).min(self.share(kind));
+        self.factor(kind) * (self.share(kind) - held) + MAIN_ATTACK * held
+    }
+
+    /// What flat damage of a type counts when it is added to every hit,
+    /// as the gear and passive skills add it: the hits of the main
+    /// attack count as the main attack does.
+    pub fn flat_factor(&self, kind: DamageType) -> f32 {
+        let plain = self.factor(kind);
+        match kind == DamageType::Pets || self.types.contains(&DamageType::Pets) {
+            true => plain,
+            false => plain + (MAIN_ATTACK - plain) * self.dealt.hit.clamp(0.0, 1.0),
+        }
+    }
+
+    /// What attack speed counts more for the hits of the main attack.
+    fn held_up(&self) -> f32 {
+        match self.types.contains(&DamageType::Pets) {
+            true => 1.0,
+            false => 1.0 + (MAIN_ATTACK - 1.0) * self.dealt.hit.clamp(0.0, 1.0),
+        }
+    }
+
+    /// The part of all the build deals that the main attack deals in
+    /// this damage type.
+    fn held(&self, kind: DamageType) -> f32 {
+        self.dealt
+            .held
+            .iter()
+            .find(|(have, _)| *have == kind)
+            .map_or(0.0, |(_, part)| *part)
     }
 
     /// The share a damage type has in what the build deals. For a build
@@ -400,8 +456,9 @@ impl DamageGoal {
         if self.types.contains(&DamageType::Pets) {
             return if kind == DamageType::Pets { 1.0 } else { 0.0 };
         }
-        if !self.shares.is_empty() {
+        if !self.dealt.shares.is_empty() {
             return self
+                .dealt
                 .shares
                 .iter()
                 .find(|(have, _)| *have == kind)

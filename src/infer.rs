@@ -290,20 +290,27 @@ pub fn read(paths: &GamePaths, name: &str) -> Result<Vec<Reading>> {
     Ok(readings(&tables, &evidence))
 }
 
-/// The share each damage type has in what a build with these points
-/// and this gear deals: the flat damage of its skills, and the flat
-/// damage of the gear by the weapon damage of the attack it has the most
-/// points in, after what the gear converts. Empty when it deals nothing.
-pub fn shares(tables: &Tables, skills: &[(String, u32)], gear: &crate::gear::Gear) -> Vec<(DamageType, f32)> {
+/// What a build with these points and this gear deals: the flat damage
+/// of its skills, and the flat damage of the gear by the weapon damage
+/// of its main attack, after what the gear converts. The main attack is
+/// the one named, else the attack that is held down with the most
+/// points. Nothing is measured when the build deals nothing.
+pub fn dealt(
+    tables: &Tables,
+    skills: &[(String, u32)],
+    gear: &crate::gear::Gear,
+    named: Option<&str>,
+) -> crate::damage::Dealt {
     let spent = |record: &str| {
         skills
             .iter()
             .find(|(have, _)| have == record)
             .map_or(0, |(_, points)| *points)
     };
-    let mut dealt = Stats::default();
-    // The weapon damage of the attack with the most points, in percent.
-    let mut swing: (u32, f32) = (0, 0.0);
+    let mut all = Stats::default();
+    // The main attack: its name, its points, what it deals by itself and
+    // its weapon damage in percent.
+    let mut main: Option<(&str, u32, &Stats, f32)> = None;
     for node in tables.masteries.iter().flat_map(|mastery| &mastery.skills) {
         let points = spent(&node.record);
         if points == 0 {
@@ -312,17 +319,26 @@ pub fn shares(tables: &Tables, skills: &[(String, u32)], gear: &crate::gear::Gea
         let level = points as usize - 1;
         // The attacks a form gives have the level of the form.
         for attack in std::iter::once(node).chain(&node.gives) {
-            if let Some(stats) = attack.stats.get(level).or(attack.stats.last()) {
-                dealt.add_all(stats);
-            }
+            let Some(stats) = attack.stats.get(level).or(attack.stats.last()) else {
+                continue;
+            };
+            all.add_all(stats);
             let weapon = attack
                 .weapon_damage
                 .get(level)
                 .or(attack.weapon_damage.last())
                 .copied()
                 .unwrap_or(0.0);
-            if attack.kind == SkillKind::Attack && weapon > 0.0 && points > swing.0 {
-                swing = (points, weapon);
+            let flat: f32 = DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum();
+            let pressed =
+                attack.kind == SkillKind::Attack && attack.cooldown < 1.0 && (weapon > 0.0 || flat > 0.0);
+            let better = match (named, &main) {
+                (Some(name), _) => attack.kind == SkillKind::Attack && attack.name.eq_ignore_ascii_case(name),
+                (None, Some((_, most, ..))) => pressed && points > *most,
+                (None, None) => pressed,
+            };
+            if better {
+                main = Some((attack.name.as_str(), points, stats, weapon));
             }
         }
     }
@@ -331,26 +347,48 @@ pub fn shares(tables: &Tables, skills: &[(String, u32)], gear: &crate::gear::Gea
             .into_iter()
             .filter(|kind| *kind != DamageType::Pets)
     };
-    let raw: Vec<(DamageType, f32)> = kinds()
-        .map(|kind| (kind, kind.flat(&dealt) + swing.1 / 100.0 * kind.flat(&gear.stats)))
-        .collect();
-    let amount = |kind: DamageType| -> f32 {
-        raw.iter()
-            .map(|(from, flat)| match *from == kind {
-                true => flat * (1.0 - gear.leaves(kind)),
-                false => flat * gear.becomes(*from, kind),
+    let weapon = main.map_or(0.0, |(.., weapon)| weapon) / 100.0;
+    // What every type comes to after the gear turned it.
+    let turned = |raw: &dyn Fn(DamageType) -> f32, kind: DamageType| -> f32 {
+        kinds()
+            .map(|from| match from == kind {
+                true => raw(from) * (1.0 - gear.leaves(kind)),
+                false => raw(from) * gear.becomes(from, kind),
             })
             .sum::<f32>()
             .max(0.0)
     };
-    let total: f32 = kinds().map(amount).sum();
+    let whole = |kind: DamageType| kind.flat(&all) + weapon * kind.flat(&gear.stats);
+    let own = |kind: DamageType| match main {
+        Some((_, _, stats, _)) => kind.flat(stats) + weapon * kind.flat(&gear.stats),
+        None => 0.0,
+    };
+    let total: f32 = kinds().map(|kind| turned(&whole, kind)).sum();
     if total <= 0.0 {
-        return Vec::new();
+        return crate::damage::Dealt::default();
     }
-    kinds()
-        .map(|kind| (kind, amount(kind) / total))
-        .filter(|(_, share)| *share > 0.0)
-        .collect()
+    let parts = |raw: &dyn Fn(DamageType) -> f32| -> Vec<(DamageType, f32)> {
+        kinds()
+            .map(|kind| (kind, turned(raw, kind) / total))
+            .filter(|(_, share)| *share > 0.0)
+            .collect()
+    };
+    let held = parts(&own);
+    crate::damage::Dealt {
+        shares: parts(&whole),
+        hit: match weapon > 0.0 {
+            true => held.iter().map(|(_, part)| part).sum(),
+            false => 0.0,
+        },
+        held,
+        attack: main.map(|(name, ..)| name.to_string()),
+    }
+}
+
+/// The share each damage type has in what a build with these points
+/// and this gear deals. Empty when it deals nothing.
+pub fn shares(tables: &Tables, skills: &[(String, u32)], gear: &crate::gear::Gear) -> Vec<(DamageType, f32)> {
+    dealt(tables, skills, gear, None).shares
 }
 
 /// The points the character has in a record.

@@ -40,6 +40,8 @@ pub struct Guide {
     pub lines: Vec<Line>,
     /// The skill points the plan ends with: record and points.
     pub ends: Vec<(String, u32)>,
+    /// The attack the plan holds down.
+    pub main_attack: Option<String>,
 }
 
 impl Guide {
@@ -804,24 +806,24 @@ pub fn attack_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<St
 /// there is a build. The first plan counts the named types alone; the
 /// second counts what the first one ends with.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
-    let first = pass(tables, answers, standing, &[])?;
+    let first = pass(tables, answers, standing, &crate::damage::Dealt::default())?;
     let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
-    let shares = crate::infer::shares(tables, &first.ends, last);
-    match shares.is_empty() {
+    let dealt = crate::infer::dealt(tables, &first.ends, last, first.main_attack.as_deref());
+    match dealt.shares.is_empty() {
         true => Ok(first),
-        false => pass(tables, answers, standing, &shares),
+        false => pass(tables, answers, standing, &dealt),
     }
 }
 
-/// One plan, with these shares of the damage types in what the build
-/// deals; none: the named types stand in.
+/// One plan, with what the build is measured to deal; nothing measured:
+/// the named types stand in.
 fn pass(
     tables: &Tables,
     answers: &Answers,
     standing: &Standing,
-    shares: &[(crate::damage::DamageType, f32)],
+    dealt: &crate::damage::Dealt,
 ) -> Result<Guide> {
-    let weighting = || Weighting::of(answers).measured(shares);
+    let weighting = || Weighting::of(answers).measured(dealt);
     // The gear the build ends with decides the masteries and the stars.
     let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
     let weights = weighting().with(last);
@@ -1045,6 +1047,7 @@ fn pass(
         }
     }
     if answers.source != crate::wizard::Source::Pets {
+        guide.main_attack = held.map(str::to_string);
         guide.push(
             LineKind::Title,
             match (&answers.main_attack, held) {
@@ -1053,6 +1056,12 @@ fn pass(
                 (_, None) => "Main attack: none".to_string(),
             },
         );
+        if held.is_some() {
+            guide.push(
+                LineKind::Note,
+                "What makes the main attack stronger counts 250 %, a main damage type 200 %, a second one 150 %, any other 100 %.",
+            );
+        }
     }
 
     guide.push(
