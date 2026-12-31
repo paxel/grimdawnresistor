@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - In the terminal front end the build wizard, the shrines, the duplicates and the locked places take the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).
 
 ### Fixed
+- The devotion plan no longer offers a star the character holds when the power of that star is bound to no skill ([gdr-1138](https://github.com/paxel/grimdawnresistor/issues/140)).
 - The build wizard takes no skill that fires with a default weapon attack for a build in a form, which has no such attack ([gdr-1125](https://github.com/paxel/grimdawnresistor/issues/127)).
 
 ---

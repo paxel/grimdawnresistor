@@ -88,3 +88,35 @@ fn reads_every_installed_character() {
     }
     assert!(count > 0);
 }
+
+#[test]
+fn a_devotion_star_whose_power_is_bound_to_no_skill_is_held() {
+    let mut c = character("Hero");
+    c.skills = vec![
+        ("records/skills/devotion/tier1_01a.dbr".to_string(), 1, true),
+        // Its power is bound to no skill: the game keeps it switched off.
+        (
+            "records/skills/devotion/tier1_01b_skill.dbr".to_string(),
+            1,
+            false,
+        ),
+        // No point in it.
+        ("records/skills/devotion/tier1_01c.dbr".to_string(), 0, false),
+        // Another skill that is switched off stays out.
+        ("records/skills/aura.dbr".to_string(), 2, false),
+    ];
+    let parsed = Character::parse(&c.bytes(), "test").unwrap();
+    let held: Vec<&str> = parsed
+        .skills
+        .iter()
+        .flatten()
+        .map(|skill| skill.record.as_str())
+        .collect();
+    assert_eq!(
+        held,
+        [
+            "records/skills/devotion/tier1_01a.dbr",
+            "records/skills/devotion/tier1_01b_skill.dbr"
+        ]
+    );
+}
