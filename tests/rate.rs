@@ -630,3 +630,41 @@ fn every_way_of_staying_alive_counts_and_the_named_ones_count_more() {
     assert!((main - 2.0 * other).abs() < 1e-3, "{main} {other}");
     assert!((second - 1.5 * other).abs() < 1e-3, "{second} {other}");
 }
+
+#[test]
+fn the_attack_the_player_names_is_the_one_that_is_held_down() {
+    use grimdawnresistor::rate::Job;
+    let swing = |name: &str, field: &str| {
+        let mut attack = node(SkillKind::Attack, &[&[(field, 10.0)]]);
+        attack.name = name.to_string();
+        attack.weapon_damage = vec![120.0];
+        attack
+    };
+    let slash = swing("Slash", "offensivePhysicalMin");
+    let burn = swing("Burn", "offensiveFireMin");
+    // The plan proposes the attack of the named type.
+    let proposed = weighting(|_| {});
+    assert_eq!(proposed.job(&slash), Some(Job::Main));
+    assert_eq!(proposed.job(&burn), Some(Job::Second));
+    // A named attack wins over the damage types, and no other is held down.
+    let named = weighting(|q| q.main_attack = "burn".to_string());
+    assert_eq!(named.job(&burn), Some(Job::Main));
+    assert_eq!(named.job(&slash), Some(Job::Second));
+    // A pet build has no main attack; "propose" is none either.
+    let pets = Questions {
+        source: "pets".to_string(),
+        main_attack: "Burn".to_string(),
+        ..Questions::default()
+    };
+    assert_eq!(pets.answers().unwrap().main_attack, None);
+    let asked = Questions {
+        main_attack: "propose".to_string(),
+        ..Questions::default()
+    };
+    assert_eq!(asked.answers().unwrap().main_attack, None);
+    let two = Questions {
+        main_attack: "Slash,Burn".to_string(),
+        ..Questions::default()
+    };
+    assert!(two.answers().is_err());
+}

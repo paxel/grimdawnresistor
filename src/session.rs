@@ -63,8 +63,8 @@ struct BuildReading {
     /// What the character shows, with whose it is and the description
     /// as it stood when the reading began.
     result: Receiver<(Result<Vec<crate::infer::Reading>>, String, Box<Questions>)>,
-    /// True when only the stance is taken of it.
-    stance_only: bool,
+    /// The fields that are taken of it; none: all of them.
+    only: Vec<crate::form::FieldId>,
     started: Instant,
 }
 
@@ -181,6 +181,8 @@ pub struct Session {
     skill_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
     /// The forms the menu of "Stance" offers, and for whom.
     form_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
+    /// The same for the attacks of those masteries.
+    attack_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
     /// The names of the items a build can be made around, once read.
     item_names: std::cell::RefCell<Option<Vec<String>>>,
     /// What is typed into the open menu of items: only names with it show.
@@ -271,6 +273,7 @@ impl Session {
             planned: None,
             skill_names: std::cell::RefCell::new(None),
             form_names: std::cell::RefCell::new(None),
+            attack_names: std::cell::RefCell::new(None),
             item_names: std::cell::RefCell::new(None),
             menu_filter: String::new(),
             proposal: None,
@@ -411,9 +414,9 @@ impl Session {
         // Answers a plan was made from are the player's.
         if !self.form.build.described && !self.form.build.planned {
             self.read_build();
-        } else if self.form.build.lacks_stance() {
-            // Answers kept from before there was a stance.
-            self.read(true);
+        } else if !self.form.build.lacking().is_empty() {
+            // Answers kept from before a field was there.
+            self.read(self.form.build.lacking());
         }
     }
 
@@ -422,12 +425,12 @@ impl Session {
     /// does not show stays, and so does a field the player changes
     /// while the character is read.
     pub fn read_build(&mut self) {
-        self.read(false);
+        self.read(Vec::new());
     }
 
     /// Reads the build of the chosen character in the background; with
-    /// `stance_only` only its stance is taken.
-    fn read(&mut self, stance_only: bool) {
+    /// fields in `only`, only those are taken.
+    fn read(&mut self, only: Vec<crate::form::FieldId>) {
         let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
             return;
         };
@@ -445,7 +448,7 @@ impl Session {
             Ok(_) => {
                 self.reading = Some(BuildReading {
                     result,
-                    stance_only,
+                    only,
                     started: Instant::now(),
                 });
             }
@@ -460,7 +463,7 @@ impl Session {
         read: Result<Vec<crate::infer::Reading>>,
         name: &str,
         before: &Questions,
-        stance_only: bool,
+        only: &[crate::form::FieldId],
     ) {
         if self.character() != Some(name) {
             return;
@@ -472,9 +475,9 @@ impl Session {
                     .into_iter()
                     .filter(|reading| self.form.build.answer(reading.id) == before.answer(reading.id))
                     .collect();
-                match stance_only {
-                    true => self.form.build.take_stance(&untouched),
-                    false => self.form.build.take(&untouched),
+                match only.is_empty() {
+                    true => self.form.build.take(&untouched),
+                    false => self.form.build.take_only(&untouched, only),
                 }
             }
             Err(error) => self.message = Some(format!("cannot read the build of {name}: {error}")),
@@ -993,6 +996,19 @@ impl Session {
                 }
                 known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
             }
+            Kind::Pick(List::Attacks) => {
+                let who = self.planned_for();
+                let mut known = self.attack_names.borrow_mut();
+                if known.as_ref().is_none_or(|(of, _)| *of != who) {
+                    let names = self
+                        .paths
+                        .as_ref()
+                        .and_then(|paths| guide::attack_names(paths, who.as_deref()).ok())
+                        .unwrap_or_default();
+                    *known = Some((who, names));
+                }
+                known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
+            }
             Kind::Pick(List::Items) => {
                 let mut known = self.item_names.borrow_mut();
                 if known.is_none() {
@@ -1264,9 +1280,13 @@ impl Session {
             None => None,
         };
         if let Some(read) = read {
-            let stance_only = self.reading.take().is_some_and(|reading| reading.stance_only);
+            let only = self
+                .reading
+                .take()
+                .map(|reading| reading.only)
+                .unwrap_or_default();
             if let Some((read, name, before)) = read {
-                self.take_build(read, &name, &before, stance_only);
+                self.take_build(read, &name, &before, &only);
             }
             changed = true;
         }

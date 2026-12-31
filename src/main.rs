@@ -173,6 +173,10 @@ struct Cli {
     #[arg(long, value_name = "FORM")]
     stance: Option<String>,
 
+    /// Wizard: the attack the build holds down, or propose
+    #[arg(long, value_name = "ATTACK")]
+    main_attack: Option<String>,
+
     /// Wizard: items or sets the build is made around, separated by commas
     #[arg(long, value_name = "LIST")]
     build_around: Option<String>,
@@ -217,6 +221,7 @@ fn run(cli: &Cli) -> Result<String> {
         (FieldId::BuildContent, &cli.content),
         (FieldId::BuildKeep, &cli.keep),
         (FieldId::BuildStance, &cli.stance),
+        (FieldId::BuildMainAttack, &cli.main_attack),
         (FieldId::BuildAround, &cli.build_around),
     ]
     .into_iter()

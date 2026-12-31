@@ -147,6 +147,7 @@ fn the_plan_names_masteries_where_the_points_end_and_every_step() {
     assert_eq!(
         titles[1..],
         [
+            "Main attack: Swing (proposed)",
             "Skills at level 100: the points spent, without the levels of items",
             "Devotion at 55 points",
             "Skill points, level by level",
@@ -690,4 +691,59 @@ fn the_plan_is_measured_by_what_the_build_it_ends_with_deals() {
     // The same answers give the same plan.
     let again = guide(&tables, &answers, &Standing::default()).unwrap();
     assert_eq!(plan.lines, again.lines);
+}
+
+#[test]
+fn the_plan_holds_down_the_attack_the_player_names() {
+    let named = |attack: &str| Questions {
+        main_attack: attack.to_string(),
+        ..Questions::default()
+    };
+    let titles = |guide: &Guide| -> Vec<String> {
+        guide
+            .lines
+            .iter()
+            .filter(|line| line.kind == LineKind::Title)
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let plan = guide_of(&named("whirl"));
+    assert!(
+        titles(&plan).contains(&"Main attack: Whirl".to_string()),
+        "{:?}",
+        titles(&plan)
+    );
+    // An attack the masteries do not have is said, with the ones they have.
+    let error = guide(&tables(), &named("Stab").answers().unwrap(), &Standing::default())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        "main attack: Soldier + Rogue has no attack Stab; its attacks: Swing, Whirl"
+    );
+    // In a form the attack is one the form gives, or one that does not
+    // stand in for the default weapon attack.
+    let mut wild = tables();
+    let mut claws = skill("Claws", SkillKind::Attack, 1, 10, "offensivePierceMin", 5.0);
+    claws.weapon_damage = vec![120.0; 10];
+    let mut wolf = skill("Wolf", SkillKind::Buff, 1, 10, "characterLife", 10.0);
+    wolf.gives = vec![claws];
+    wild.masteries[0].skills.push(wolf);
+    let in_form = |attack: &str| {
+        let questions = Questions {
+            stance: "Wolf".to_string(),
+            ..named(attack)
+        };
+        guide(&wild, &questions.answers().unwrap(), &Standing::default())
+    };
+    assert_eq!(
+        in_form("Swing").unwrap_err().to_string(),
+        "main attack: Swing is or fires with a default weapon attack, and the form Wolf has none"
+    );
+    let plan = in_form("Claws").unwrap();
+    assert!(
+        titles(&plan).contains(&"Main attack: Claws".to_string()),
+        "{:?}",
+        titles(&plan)
+    );
 }

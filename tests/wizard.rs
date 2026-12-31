@@ -5,7 +5,7 @@ use grimdawnresistor::wizard::{Focus, Questions, Source, Survive};
 
 #[test]
 fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
-    assert_eq!(WIZARD_FIELDS.len(), 15);
+    assert_eq!(WIZARD_FIELDS.len(), 16);
     let answers = Questions::default().answers().unwrap();
     assert!(answers.masteries.is_empty());
     assert_eq!(answers.source, Source::Melee);
@@ -31,6 +31,7 @@ fn every_choice_of_every_question_is_an_answer() {
                     | FieldId::BuildSecondDamage
                     | FieldId::BuildKeep
                     | FieldId::BuildStance
+                    | FieldId::BuildMainAttack
                     | FieldId::BuildAround
             ));
             continue;

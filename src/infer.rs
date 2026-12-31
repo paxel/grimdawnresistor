@@ -69,13 +69,14 @@ pub struct Evidence {
 }
 
 /// The fields of the description that are read from a character.
-pub const READ: [FieldId; 10] = [
+pub const READ: [FieldId; 11] = [
     FieldId::BuildMasteries,
     FieldId::BuildSource,
     FieldId::BuildSecondSource,
     FieldId::BuildWeapons,
     FieldId::BuildSecondWeapons,
     FieldId::BuildStance,
+    FieldId::BuildMainAttack,
     FieldId::BuildDamage,
     FieldId::BuildSecondDamage,
     FieldId::BuildSurvive,
@@ -91,6 +92,7 @@ pub fn key(id: FieldId) -> Option<&'static str> {
         FieldId::BuildWeapons => "weapons",
         FieldId::BuildSecondWeapons => "second_weapons",
         FieldId::BuildStance => "stance",
+        FieldId::BuildMainAttack => "main_attack",
         FieldId::BuildDamage => "damage",
         FieldId::BuildSecondDamage => "second_damage",
         FieldId::BuildSurvive => "survive",
@@ -117,6 +119,7 @@ impl Questions {
             FieldId::BuildContent => &mut self.content,
             FieldId::BuildKeep => &mut self.keep,
             FieldId::BuildStance => &mut self.stance,
+            FieldId::BuildMainAttack => &mut self.main_attack,
             FieldId::BuildAround => &mut self.around,
             _ => return None,
         })
@@ -148,30 +151,41 @@ impl Questions {
         }
         self.described = true;
         self.stance_known = true;
+        self.main_attack_known = true;
     }
 
-    /// Takes only the stance of what was read, for answers kept from
-    /// before there was a stance; the other answers stay as they are.
-    pub fn take_stance(&mut self, readings: &[Reading]) {
-        for reading in readings
-            .iter()
-            .filter(|reading| reading.id == FieldId::BuildStance)
-        {
-            self.stance = reading.value.clone();
+    /// Takes only these fields of what was read, for answers kept from
+    /// before the fields were there; the other answers stay as they are.
+    pub fn take_only(&mut self, readings: &[Reading], fields: &[FieldId]) {
+        for reading in readings.iter().filter(|reading| fields.contains(&reading.id)) {
+            let (Some(name), Some(text)) = (key(reading.id), self.question(reading.id)) else {
+                continue;
+            };
+            *text = reading.value.clone();
             self.read.insert(
-                "stance".to_string(),
+                name.to_string(),
                 Read {
                     value: reading.value.clone(),
                     reason: reading.reason.clone(),
                 },
             );
         }
-        self.stance_known = true;
+        self.stance_known |= fields.contains(&FieldId::BuildStance);
+        self.main_attack_known |= fields.contains(&FieldId::BuildMainAttack);
     }
 
-    /// True for answers kept from before there was a stance.
-    pub fn lacks_stance(&self) -> bool {
-        (self.described || self.planned) && !self.stance_known
+    /// The fields that answers kept from an earlier version do not have
+    /// yet: each is read once from the character.
+    pub fn lacking(&self) -> Vec<FieldId> {
+        let kept = self.described || self.planned;
+        [
+            (FieldId::BuildStance, self.stance_known),
+            (FieldId::BuildMainAttack, self.main_attack_known),
+        ]
+        .into_iter()
+        .filter(|(_, known)| kept && !known)
+        .map(|(id, _)| id)
+        .collect()
     }
 
     /// The text of a question that can be read from a character.
@@ -184,6 +198,7 @@ impl Questions {
             FieldId::BuildWeapons => &self.weapons,
             FieldId::BuildSecondWeapons => &self.second_weapons,
             FieldId::BuildStance => &self.stance,
+            FieldId::BuildMainAttack => &self.main_attack,
             FieldId::BuildDamage => &self.damage,
             FieldId::BuildSecondDamage => &self.second_damage,
             FieldId::BuildSurvive => &self.survive,
@@ -237,8 +252,9 @@ pub fn described(
     // from are those of a character that is seen for the first time.
     if !build.described && !build.planned {
         build.take(&read(paths, name)?);
-    } else if build.lacks_stance() {
-        build.take_stance(&read(paths, name)?);
+    } else if !build.lacking().is_empty() {
+        let lacking = build.lacking();
+        build.take_only(&read(paths, name)?, &lacking);
     }
     for (id, value) in given {
         build.set(*id, value);
@@ -456,6 +472,60 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
                     "the form with the most points: {name} with {points} points, before {other} with {less}"
                 ),
             },
+        ),
+    }
+
+    // The main attack: the attack the stance gives that is held down,
+    // else the attack that is held down with the most points.
+    let pressed = |attack: &SkillNode, level: usize| {
+        let at = |list: &[f32]| list.get(level).or(list.last()).copied().unwrap_or(0.0);
+        let flat: f32 = attack
+            .stats
+            .get(level)
+            .or(attack.stats.last())
+            .map_or(0.0, |stats| {
+                DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum()
+            });
+        attack.kind == SkillKind::Attack
+            && attack.cooldown < 1.0
+            && (at(&attack.weapon_damage) > 0.0 || flat > 0.0)
+    };
+    let mut attacks: Vec<(&str, u32, Option<&str>)> = Vec::new();
+    for node in tables.masteries.iter().flat_map(|mastery| &mastery.skills) {
+        let spent = points(evidence, &node.record);
+        if spent == 0 {
+            continue;
+        }
+        let level = spent as usize - 1;
+        if pressed(node, level) {
+            attacks.push((node.name.as_str(), spent, None));
+        }
+        for given in node.gives.iter().filter(|given| pressed(given, level)) {
+            attacks.push((given.name.as_str(), spent, Some(node.name.as_str())));
+        }
+    }
+    attacks.sort_by_key(|(_, spent, _)| std::cmp::Reverse(*spent));
+    let of_stance = forms.first().and_then(|(form, _)| {
+        attacks
+            .iter()
+            .find(|(_, _, from)| *from == Some(*form))
+            .map(|(name, _, _)| (*name, *form))
+    });
+    match (of_stance, attacks.first()) {
+        (Some((name, form)), _) => add(
+            FieldId::BuildMainAttack,
+            name.to_string(),
+            format!("the attack the stance gives: {name} of {form}"),
+        ),
+        (None, Some((name, spent, _))) => add(
+            FieldId::BuildMainAttack,
+            (*name).to_string(),
+            format!("the attack that is held down with the most points: {name} with {spent} points"),
+        ),
+        (None, None) => add(
+            FieldId::BuildMainAttack,
+            String::new(),
+            "the character has no point in an attack that is held down".to_string(),
         ),
     }
 

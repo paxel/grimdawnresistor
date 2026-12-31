@@ -307,8 +307,12 @@ fn a_build_that_was_planned_is_not_read_until_the_player_asks_for_it() {
     let mut session = started(env, folders);
     assert_eq!(session.message, None);
     // Only the stance, which 0.5.0 did not know, is read once.
-    assert_eq!(session.form.build.read.keys().collect::<Vec<_>>(), ["stance"]);
-    assert!(session.form.build.stance_known && !session.form.build.described);
+    assert_eq!(
+        session.form.build.read.keys().collect::<Vec<_>>(),
+        ["main_attack", "stance"]
+    );
+    assert!(session.form.build.stance_known && session.form.build.main_attack_known);
+    assert!(!session.form.build.described);
     assert_eq!(session.form.build.second_weapons, "shield");
     // "Read from character" overwrites what the savegame shows.
     session.read_build();
@@ -644,7 +648,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels.len(), 15);
+    assert_eq!(labels.len(), 16);
     assert_eq!(labels[0], "Masteries");
     session.open(true);
     assert!(session.guide.is_none());

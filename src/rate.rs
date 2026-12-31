@@ -605,6 +605,12 @@ impl Weighting {
     }
 
     pub fn job(&self, node: &SkillNode) -> Option<Job> {
+        // The attack the player named is the one that is held down, and
+        // no other is.
+        let named = self.answers.main_attack.as_deref();
+        if node.kind == SkillKind::Attack && named.is_some_and(|name| node.name.eq_ignore_ascii_case(name)) {
+            return Some(Job::Main);
+        }
         let node = &*self.fitted(node, None);
         let top = node.max_level.saturating_sub(1) as usize;
         let stats = node.stats.get(top)?;
@@ -630,12 +636,11 @@ impl Weighting {
                 // What reaches around its target is for the area, and
                 // the attack that is held down deals a type the build
                 // names: a skill of another type is an attack beside it.
-                Some(
-                    match wanted && node.cooldown < 1.0 && node.radius <= 0.0 && self.named(stats) {
-                        true => Job::Main,
-                        false => Job::Second,
-                    },
-                )
+                let held = named.is_none() && wanted && node.cooldown < 1.0 && node.radius <= 0.0;
+                Some(match held && self.named(stats) {
+                    true => Job::Main,
+                    false => Job::Second,
+                })
             }
             SkillKind::Buff if !node.gives.is_empty() => None,
             SkillKind::Buff if node.duration >= KEPT_UP || (node.duration == 0.0 && node.cooldown == 0.0) => {

@@ -779,6 +779,23 @@ pub fn form_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<Stri
     Ok(names)
 }
 
+/// The names of the attacks a build can hold down: the attacks of the
+/// masteries of `character`, and those their forms give.
+pub fn attack_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<String>> {
+    let skills = skill_names(paths, character)?;
+    let mut names: Vec<String> = Vec::new();
+    for mastery in GameData::open(paths)?.masteries()? {
+        for node in mastery.skills.iter().filter(|node| skills.contains(&node.name)) {
+            for attack in std::iter::once(node).chain(&node.gives) {
+                if attack.kind == crate::tree::SkillKind::Attack && !names.contains(&attack.name) {
+                    names.push(attack.name.clone());
+                }
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
 ///
@@ -901,6 +918,39 @@ fn pass(
             }));
         }
     }
+    if let Some(name) = &answers.main_attack {
+        let attacks: Vec<&crate::tree::SkillNode> = masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .flat_map(|node| std::iter::once(node).chain(&node.gives))
+            .filter(|node| node.kind == crate::tree::SkillKind::Attack)
+            .collect();
+        let of: Vec<&str> = masteries.iter().map(|mastery| mastery.name.as_str()).collect();
+        let Some(attack) = attacks.iter().find(|node| node.name.eq_ignore_ascii_case(name)) else {
+            let names: Vec<&str> = attacks.iter().map(|node| node.name.as_str()).collect();
+            return Err(Error::Input(format!(
+                "main attack: {} has no attack {name}; its attacks: {}",
+                of.join(" + "),
+                names.join(", ")
+            )));
+        };
+        // A form has the attacks it gives in place of the default weapon
+        // attack: nothing that fires with one or stands in for it.
+        let given = masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .any(|node| node.gives.iter().any(|given| given.record == attack.record));
+        let swings = attack.cooldown < 1.0 && attack.weapon_damage.iter().any(|share| *share > 0.0);
+        if let Some(stance) = &answers.stance
+            && !given
+            && (!attack.share_of_hits.is_empty() || swings)
+        {
+            return Err(Error::Input(format!(
+                "main attack: {} is or fires with a default weapon attack, and the form {stance} has none",
+                attack.name
+            )));
+        }
+    }
     for name in &answers.keep {
         let known = |node: &crate::tree::SkillNode| node.name.eq_ignore_ascii_case(name);
         if !masteries.iter().any(|mastery| mastery.skills.iter().any(known)) {
@@ -979,12 +1029,30 @@ fn pass(
         Some((_, wanted, _)) => wanted.clone(),
         None => start.clone(),
     };
+    // The attack the build holds down: the one that is named, else the
+    // one the plan ends with.
+    let mut held: Option<&str> = None;
     for (m, mastery) in masteries.iter().enumerate() {
         for (s, node) in mastery.skills.iter().enumerate() {
             if target.skills[m][s] > 0 {
                 guide.ends.push((node.record.clone(), target.skills[m][s]));
+                for attack in std::iter::once(node).chain(&node.gives) {
+                    if held.is_none() && weights.job(attack) == Some(crate::rate::Job::Main) {
+                        held = Some(attack.name.as_str());
+                    }
+                }
             }
         }
+    }
+    if answers.source != crate::wizard::Source::Pets {
+        guide.push(
+            LineKind::Title,
+            match (&answers.main_attack, held) {
+                (Some(_), Some(name)) => format!("Main attack: {name}"),
+                (None, Some(name)) => format!("Main attack: {name} (proposed)"),
+                (_, None) => "Main attack: none".to_string(),
+            },
+        );
     }
 
     guide.push(

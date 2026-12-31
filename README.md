@@ -328,6 +328,7 @@ wizard plans for a character that exists: create it in the game first.
 | Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
 | Second weapons        | `--second-weapons` | the same for the second weapon set, or none        |
 | Stance                | `--stance`         | the form the character fights in, or `none`        |
+| Main attack           | `--main-attack`    | the attack the build holds down, or `propose`      |
 | Main damage types     | `--main-damage`    | one or more damage types, e.g. `fire,burn`         |
 | Second damage types   | `--second-damage`  | the same, or none                                  |
 | Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
@@ -370,6 +371,12 @@ form that is the stance always has a point, and how many more is decided by what
 The plan takes no other form, and with `none` it takes no form at all and moves the points out
 of one. A build in a form takes no skill that fires with a default weapon attack, because a form
 has no such attack.
+
+"Main attack" names the attack the build holds down. With `propose` the plan picks one that
+deals a damage type the build names; an attack you name is taken whatever it deals. "Read from
+character" fills it with the attack the stance gives, or the attack the character has the most
+points in. The plan names its main attack at the top. A build that deals its damage through
+pets has none, and the field is passed over.
 
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the

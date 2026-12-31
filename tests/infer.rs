@@ -205,6 +205,11 @@ fn the_source_is_where_the_points_are_and_a_form_fights_up_close() {
             "most skill points for dealing damage are in attacks with a melee weapon: 8 (Beast 8)"
         )
     );
+    // The attack the form gives is the one that is held down.
+    assert_eq!(
+        of(&read, FieldId::BuildMainAttack),
+        ("Claws", "the attack the stance gives: Claws of Beast")
+    );
     // And the form it has points in is its stance.
     assert_eq!(
         of(&read, FieldId::BuildStance),
@@ -230,7 +235,11 @@ fn a_character_that_shows_nothing_keeps_the_answers_it_has() {
         of(&read, FieldId::BuildStance),
         ("", "the character has no point in a form")
     );
-    assert_eq!(read.len(), 3);
+    assert_eq!(
+        of(&read, FieldId::BuildMainAttack),
+        ("", "the character has no point in an attack that is held down")
+    );
+    assert_eq!(read.len(), 4);
 }
 
 #[test]
@@ -296,10 +305,19 @@ fn the_command_line_works_from_the_kept_description_and_saves_nothing() {
     assert_eq!(build.damage, "fire,burn");
     assert_eq!(build.survive, "life");
     // Answers kept from before there was a stance have only that read.
-    assert_eq!(build.read.keys().collect::<Vec<_>>(), ["stance"]);
-    assert!(build.stance_known);
+    assert_eq!(build.read.keys().collect::<Vec<_>>(), ["main_attack", "stance"]);
+    assert!(build.stance_known && build.main_attack_known);
+    // Answers that have their stance get only the main attack read.
+    std::fs::write(&file, format!("{kept}stance_known = true\nstance = \"Bear\"\n")).unwrap();
+    let build = described(Some(&file), &paths, "hero", &[]).unwrap();
+    assert_eq!(build.read.keys().collect::<Vec<_>>(), ["main_attack"]);
+    assert_eq!(build.stance, "Bear");
     // Once the stance is known, nothing is read.
-    std::fs::write(&file, format!("{kept}stance_known = true\n")).unwrap();
+    std::fs::write(
+        &file,
+        format!("{kept}stance_known = true\nmain_attack_known = true\n"),
+    )
+    .unwrap();
     let build = described(Some(&file), &paths, "hero", &[]).unwrap();
     assert!(build.read.is_empty());
     std::fs::write(&file, kept).unwrap();
