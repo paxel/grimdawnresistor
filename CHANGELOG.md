@@ -35,7 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The build wizard no longer picks skills that only work with normal weapon attacks when your character fights in a form ([gdr-1125](https://github.com/paxel/grimdawnresistor/issues/127)).
 
 ### Security
-- Three known security holes in a library the window uses are closed ([gdr-1143](https://github.com/paxel/grimdawnresistor/issues/145)).
+- Four known security holes in libraries the window uses are closed ([gdr-1143](https://github.com/paxel/grimdawnresistor/issues/145)).
 
 ---
 
