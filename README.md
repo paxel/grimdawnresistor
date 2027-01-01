@@ -150,12 +150,13 @@ nothing is saved.
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
-`vitality-decay`; `elemental` is short for fire, cold and lightning. A main damage type counts
-full and a second one three quarters, for the skills, the devotion and the gear alike. Flat
-damage of any other type counts half: a build is never about one type alone, and against an
-enemy that resists the main types the rest is what deals the damage. A bonus in percent to a
-type counts by the share that type has in what the build deals, since it multiplies only what
-is dealt: the gear search measures the skills the character has points in and the set it wears.
+`vitality-decay`; `elemental` is short for fire, cold and lightning.
+
+When gdr compares gear or skills, a main damage type of your build weighs 200 %, a second type
+150 % and every other type 100 %. The others weigh in too, because an enemy that resists your main
+type still takes them. A bonus in percent, such as +50 % fire damage, weighs only as much as fire
+has a share in your damage. The gear search works that share out from the skills your character has
+points in and the gear it wears.
 
 Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
 `chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,
@@ -405,23 +406,23 @@ twice and the second one and a half times what any other way does. "Content" say
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
 that fires when the health is low counts most.
 
-"Stance" says how the build attacks: in a form, such as a werewolf, or with its weapons. The
-form that is the stance always has a point, and how many more is decided by what they are worth.
-The plan takes no other form, and with `none` it takes no form at all and moves the points out
-of one. A build in a form takes no skill that fires with a default weapon attack, because a form
-has no such attack.
+"Stance" says how the build attacks: in a form, such as a werewolf, or with its weapons (`none`).
+With a form as the stance, the plan puts at least one point into it, more when they bring more than
+elsewhere, and none into another form. With `none` it puts no point into any form and takes out
+those already there. In a form the plan also leaves out skills that only work when you hit with
+your weapon's normal attack, because a form replaces that attack.
 
-"Main attack" names the attack the build holds down. With `propose` the plan picks one that
-deals a damage type the build names; an attack you name is taken whatever it deals. "Read from
-character" fills it with the attack the stance gives, or the attack the character has the most
-points in. The plan names its main attack at the top. A build that deals its damage through
-pets has none, and the field is passed over.
+"Main attack" names the attack you hold down. With `propose` the plan picks one that deals one of
+the damage types you gave the build; an attack you name yourself is taken whatever it deals. "Read
+from character" fills in the attack of the form your character fights in, or without a form the
+attack it has the most points in. The top of the plan names the main attack. A build that deals its
+damage through pets has none and ignores the field.
 
-What makes the main attack stronger counts 250 %, where a main damage type counts 200 %: its
-own points and what hangs on it in the skill tree, a level an item gives to it, and every bonus
-by the part it has in the main attack. A bonus to chaos damage is worth that much for the part
-of the main attack that is chaos once the gear has converted it, and flat damage and attack
-speed for the hits the main attack deals with the weapon.
+When gdr compares gear or skills, whatever makes the main attack stronger weighs the most, 250 %:
+points in the attack and in the skills that branch off it in the skill tree, items that add levels
+to it, and, if the attack hits with the weapon, flat damage and attack speed. A bonus to one damage
+type weighs that much only for the part of the attack that deals this type, counted after your gear
+has converted damage from one type to another.
 
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the
