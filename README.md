@@ -444,7 +444,7 @@ The plan has these parts:
   around. Shrines give these points, so the level is an estimate.
 - **Turning points** are marked like the tasks of a proposal: `respec now: take out A; put in
   B`. A helper skill or a constellation taken for its affinity comes out when its points do
-  more elsewhere.
+  more elsewhere. An exclusive skill stays until the one that replaces it gets its first point.
 - **Celestial powers**: the line that brings a power names the skill to bind it to, and a later
   line says when it moves to a better skill. A power that fires on hits goes to the attack
   that is held down, or to the form that gives it. A power the savegame has bound stays on its

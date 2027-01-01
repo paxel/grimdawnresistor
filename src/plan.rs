@@ -1079,16 +1079,54 @@ impl<'a> Build<'a> {
             .unwrap_or(0)
     }
 
-    /// Takes out what holds more points than the build ends with, where
-    /// the build is worth more with these points on the way to the target;
-    /// with `force`, wherever the game allows it. Returns what came out and
-    /// where the points went.
+    /// True when the allocation holds an exclusive skill.
+    fn has_exclusive(&self, allocation: &Allocation) -> bool {
+        self.masteries
+            .iter()
+            .zip(&allocation.skills)
+            .any(|(mastery, points)| {
+                mastery
+                    .skills
+                    .iter()
+                    .zip(points)
+                    .any(|(node, points)| node.exclusive && *points > 0)
+            })
+    }
+
+    /// The turning point of a level, see [`Build::turn_over`]. An exclusive
+    /// skill stays until the one the build ends with has a point: a turn
+    /// that leaves the character without one is made again around it.
     fn turn(
         &self,
         now: &mut Allocation,
         target: &Allocation,
         level: u32,
         force: bool,
+        helpers: &mut Helpers,
+    ) -> (Vec<Spend>, Vec<Spend>) {
+        let (before, helped) = (now.clone(), helpers.clone());
+        let turned = self.turn_over(now, target, level, force, false, helpers);
+        let gap = self.has_exclusive(&before) && self.has_exclusive(target) && !self.has_exclusive(now);
+        if force || !gap {
+            return turned;
+        }
+        *now = before;
+        *helpers = helped;
+        self.turn_over(now, target, level, force, true, helpers)
+    }
+
+    /// Takes out what holds more points than the build ends with, where
+    /// the build is worth more with these points on the way to the target;
+    /// with `force`, wherever the game allows it. With `hold` an exclusive
+    /// skill stays unless another one has a point. Returns what came out and
+    /// where the points went.
+    fn turn_over(
+        &self,
+        now: &mut Allocation,
+        target: &Allocation,
+        level: u32,
+        force: bool,
+        hold: bool,
         helpers: &mut Helpers,
     ) -> (Vec<Spend>, Vec<Spend>) {
         let (mut out, mut put) = (Vec::new(), Vec::new());
@@ -1141,7 +1179,12 @@ impl<'a> Build<'a> {
                     continue;
                 }
                 let freed = held(now, place) - keep;
+                // Without this skill the points would break no rule any more.
+                let in_the_way = !self.allowed(now) && self.allowed(&without);
                 let spent = self.spend(&mut without, target, level, freed, None);
+                if hold && !in_the_way && self.has_exclusive(now) && !self.has_exclusive(&without) {
+                    continue;
+                }
                 if force || !self.allowed(now) || self.worth(&without) > self.worth(now) {
                     note(&mut out, place, freed, keep);
                     for spend in spent {
@@ -1170,7 +1213,8 @@ impl<'a> Build<'a> {
     ///
     /// Points that are spent move only at turning points: when the build
     /// is worth more with them on the way to the target, and at level 100
-    /// for what is still in the wrong place.
+    /// for what is still in the wrong place. An exclusive skill stays until
+    /// the one that replaces it has a point.
     pub fn steps(
         &self,
         start: &Allocation,

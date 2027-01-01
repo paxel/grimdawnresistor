@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The gear search no longer tells you to swap two components between two items when that gains nothing ([gdr-1140](https://github.com/paxel/grimdawnresistor/issues/142)).
 - Copying now works in more terminals when you use the terminal version, if `wl-copy`, `xclip` or `xsel` is installed ([gdr-1139](https://github.com/paxel/grimdawnresistor/issues/141)).
 - The devotion plan no longer offers you a star you already have when that star gives a celestial power ([gdr-1138](https://github.com/paxel/grimdawnresistor/issues/140)).
+- The build plan now keeps your old exclusive skill until the level where the new one gets its first point ([gdr-1149](https://github.com/paxel/grimdawnresistor/issues/152)).
 - The build wizard no longer picks skills that only work with normal weapon attacks when your character fights in a form ([gdr-1125](https://github.com/paxel/grimdawnresistor/issues/127)).
 
 ### Security
