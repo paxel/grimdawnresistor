@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The window no longer freezes while it reads the build of the character you chose ([gdr-1124](https://github.com/paxel/grimdawnresistor/issues/126)).
 - In the terminal version, the build wizard, the shrines, the duplicates and the locked places now use the full width ([gdr-1122](https://github.com/paxel/grimdawnresistor/issues/124)).
 - In your application menu the program is now called "Grim Dawn Resistor" ([gdr-1146](https://github.com/paxel/grimdawnresistor/issues/148)).
+- The program has a new icon: a shield with a rising sun ([gdr-1147](https://github.com/paxel/grimdawnresistor/issues/149)).
 
 ### Fixed
 - The gear search no longer tells you to swap two components between two items when that gains nothing ([gdr-1140](https://github.com/paxel/grimdawnresistor/issues/142)).
