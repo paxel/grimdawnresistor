@@ -410,7 +410,7 @@ that fires when the health is low counts most.
 With a form as the stance, the plan puts at least one point into it, more when they bring more than
 elsewhere, and none into another form. With `none` it puts no point into any form and takes out
 those already there. In a form the plan also leaves out skills that only work when you hit with
-your weapon's normal attack, because a form replaces that attack.
+your weapon's normal attack, because a form has no such attack.
 
 "Main attack" names the attack you hold down. With `propose` the plan picks one that deals one of
 the damage types you gave the build; an attack you name yourself is taken whatever it deals. "Read

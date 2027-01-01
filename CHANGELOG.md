@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A gear search set to favour your skills (mode `skills`) no longer counts bonuses to skills you cannot use in your stance ([gdr-1128](https://github.com/paxel/grimdawnresistor/issues/130)).
 - There is a Windows version, as a download or through Scoop, a program that installs other programs ([gdr-1148](https://github.com/paxel/grimdawnresistor/issues/150), [gdr-1145](https://github.com/paxel/grimdawnresistor/issues/147)).
 - On Linux you can install the program with Homebrew, a program that installs other programs: `brew install paxel/tap/gdr` ([gdr-1148](https://github.com/paxel/grimdawnresistor/issues/150)).
-- A [guide with pictures](https://paxel.github.io/grimdawnresistor/) shows how to install the program and find your first set ([gdr-1137](https://github.com/paxel/grimdawnresistor/issues/139)).
+- A guide with pictures on the web shows how to install the program and find your first set ([gdr-1137](https://github.com/paxel/grimdawnresistor/issues/139)).
 
 ### Changed
 - The gear search and the build plan now count all the damage you do, not only the types you named. The main damage types you chose count twice as much as a type you did not choose ([gdr-1130](https://github.com/paxel/grimdawnresistor/issues/132)).
