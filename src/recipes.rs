@@ -56,8 +56,7 @@ fn take<'a>(rest: &mut &'a [u8], len: usize, file: &str) -> Result<&'a [u8]> {
 }
 
 fn number(rest: &mut &[u8], file: &str) -> Result<u32> {
-    let bytes = take(rest, 4, file)?;
-    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    Ok(crate::bytes::number_at(take(rest, 4, file)?, 0).unwrap_or(0))
 }
 
 fn string(rest: &mut &[u8], file: &str) -> Result<String> {
@@ -132,7 +131,7 @@ impl GameData {
             let count = record.number(&format!("{field}Quantity")) as u32;
             let name = normalize(name);
             match ingredients.iter_mut().find(|i| i.record == name) {
-                Some(known) => known.count += count,
+                Some(known) => known.count = known.count.saturating_add(count),
                 None => ingredients.push(Ingredient {
                     name: self.item_name(&name)?,
                     record: name,

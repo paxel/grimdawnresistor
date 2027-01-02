@@ -13,7 +13,7 @@ pub const PLAYERS: [&[&str]; 3] = [&["pw-play"], &["paplay"], &["aplay", "-q"]];
 /// The tone as a WAV file: mono, 16 bit, fading out.
 pub fn wav() -> Vec<u8> {
     let count = (RATE as f32 * SECONDS) as u32;
-    let mut samples = Vec::with_capacity(count as usize * 2);
+    let mut samples = Vec::with_capacity((count as usize).saturating_mul(2));
     for n in 0..count {
         let time = n as f32 / RATE as f32;
         let fade = 1.0 - n as f32 / count as f32;
@@ -21,9 +21,9 @@ pub fn wav() -> Vec<u8> {
         samples.extend_from_slice(&((value * f32::from(i16::MAX)) as i16).to_le_bytes());
     }
     let data = samples.len() as u32;
-    let mut file = Vec::with_capacity(44 + samples.len());
+    let mut file = Vec::with_capacity(samples.len().saturating_add(44));
     file.extend_from_slice(b"RIFF");
-    file.extend_from_slice(&(36 + data).to_le_bytes());
+    file.extend_from_slice(&data.saturating_add(36).to_le_bytes());
     file.extend_from_slice(b"WAVEfmt ");
     file.extend_from_slice(&16u32.to_le_bytes());
     // PCM, one channel.

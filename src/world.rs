@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::arc::{read_pieces, read_start};
+use crate::bytes::{id_at, named_objects, number_at as number};
 use crate::character::ObjectId;
 use crate::paths::GamePaths;
 use crate::{Error, Result};
@@ -107,7 +108,10 @@ impl Spot {
         ];
         let angle = (other.south - self.south).atan2(self.east - other.east);
         let eighth = (angle / std::f32::consts::FRAC_PI_4).round() as i32;
-        NAMES[eighth.rem_euclid(8) as usize]
+        NAMES
+            .get(eighth.rem_euclid(8) as usize)
+            .copied()
+            .unwrap_or("east")
     }
 }
 
@@ -118,11 +122,6 @@ pub struct World {
     groups: Vec<u8>,
 }
 
-fn number(data: &[u8], at: usize) -> Option<u32> {
-    let bytes = data.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-}
-
 fn float(data: &[u8], at: usize) -> Option<f32> {
     number(data, at).map(f32::from_bits)
 }
@@ -130,8 +129,9 @@ fn float(data: &[u8], at: usize) -> Option<f32> {
 /// A text with its length in front; the place behind it.
 fn text(data: &[u8], at: usize) -> Option<(String, usize)> {
     let len = number(data, at)? as usize;
-    let end = at.checked_add(4)?.checked_add(len)?;
-    let bytes = data.get(at + 4..end)?;
+    let start = at.checked_add(4)?;
+    let end = start.checked_add(len)?;
+    let bytes = data.get(start..end)?;
     Some((String::from_utf8_lossy(bytes).to_string(), end))
 }
 
@@ -141,21 +141,24 @@ fn text(data: &[u8], at: usize) -> Option<(String, usize)> {
 fn levels(data: &[u8]) -> Option<HashMap<LevelId, Level>> {
     let count = number(data, 0)? as usize;
     let mut found = HashMap::new();
-    let mut at = 4;
+    let mut at = 4usize;
     for _ in 0..count {
         let mut origin = [0.0; 3];
-        for (n, value) in origin.iter_mut().enumerate() {
-            *value = number(data, at + 24 + 4 * n)? as i32 as f32;
+        at = at.checked_add(24)?;
+        for value in &mut origin {
+            *value = number(data, at)? as i32 as f32;
+            at = at.checked_add(4)?;
         }
-        at += 36;
-        let mut id = [0u8; 16];
-        id.copy_from_slice(data.get(at..at + 16)?);
-        let (zone, next) = text(data, at + 16)?;
+        let id = id_at(data, at)?;
+        let (zone, next) = text(data, at.checked_add(16)?)?;
         let (_, next) = text(data, next)?;
         let (_, next) = text(data, next)?;
         let (file, next) = text(data, next)?;
-        let (start, len) = (number(data, next)? as usize, number(data, next + 4)? as usize);
-        at = next + 8;
+        let (start, len) = (
+            number(data, next)? as usize,
+            number(data, next.checked_add(4)?)? as usize,
+        );
+        at = next.checked_add(8)?;
         found.insert(
             id,
             Level {
@@ -187,24 +190,27 @@ impl World {
         // kind and its size in front.
         let mut at = 8usize;
         let mut end = None;
-        let mut seen = 0;
+        let mut seen = 0u8;
         loop {
-            let Some(head) = read_start(archive, WORLD_MAP, at + 8)? else {
+            let Some(head) = read_start(archive, WORLD_MAP, at.saturating_add(8))? else {
                 return Err(missing());
             };
             if !head.starts_with(b"MAP") {
                 return Err(missing());
             }
-            let (Some(kind), Some(size)) = (number(&head, at), number(&head, at + 4)) else {
+            let (Some(kind), Some(size)) = (number(&head, at), number(&head, at.saturating_add(4))) else {
                 break;
             };
             if kind == PICTURES {
                 break;
             }
-            at = at.checked_add(8 + size as usize).ok_or_else(missing)?;
+            at = at
+                .saturating_add(8)
+                .checked_add(size as usize)
+                .ok_or_else(missing)?;
             if kind == GROUPS || kind == LEVELS {
                 end = Some(at);
-                seen += 1;
+                seen = seen.saturating_add(1);
             }
             if seen == 2 {
                 break;
@@ -221,9 +227,10 @@ impl World {
         let mut world = World::default();
         let mut found = false;
         let mut at = 8usize;
-        while let (Some(kind), Some(size)) = (number(map, at), number(map, at + 4)) {
-            let end = (at + 8).checked_add(size as usize)?;
-            let part = map.get(at + 8..end.min(map.len()))?;
+        while let (Some(kind), Some(size)) = (number(map, at), number(map, at.saturating_add(4))) {
+            let start = at.checked_add(8)?;
+            let end = start.checked_add(size as usize)?;
+            let part = map.get(start..end.min(map.len()))?;
             match kind {
                 GROUPS => {
                     world.groups = part.to_vec();
@@ -242,46 +249,26 @@ impl World {
     /// the id of its piece and its place there.
     pub fn objects(&self, start: &str) -> Vec<Object> {
         let groups = &self.groups;
-        let needle = start.as_bytes();
-        let mut found = Vec::new();
-        let mut from = 20;
-        while from + needle.len() <= groups.len() {
-            let Some(hit) = groups[from..]
-                .windows(needle.len())
-                .position(|w| w.eq_ignore_ascii_case(needle))
-            else {
-                break;
-            };
-            let at = from + hit;
-            from = at + needle.len();
-            let Some(len) = number(groups, at - 4).map(|len| len as usize) else {
-                continue;
-            };
-            let Some(name) = groups.get(at..at + len) else {
-                continue;
-            };
-            if len > 200 || !name.ends_with(b".dbr") {
-                continue;
-            }
-            let mut id = [0u8; 16];
-            id.copy_from_slice(&groups[at - 20..at - 4]);
-            let behind = at + len;
-            let mut level = [0u8; 16];
-            let mut local = [0.0; 3];
-            if let Some(bytes) = groups.get(behind..behind + 16) {
-                level.copy_from_slice(bytes);
-                for (n, value) in local.iter_mut().enumerate() {
-                    *value = float(groups, behind + 16 + 4 * n).unwrap_or(0.0);
+        named_objects(groups, start.as_bytes())
+            .into_iter()
+            .map(|(id, record, behind)| {
+                let mut local = [0.0; 3];
+                let level = id_at(groups, behind);
+                if level.is_some() {
+                    let mut at = behind.saturating_add(16);
+                    for value in &mut local {
+                        *value = float(groups, at).unwrap_or(0.0);
+                        at = at.saturating_add(4);
+                    }
                 }
-            }
-            found.push(Object {
-                id,
-                record: String::from_utf8_lossy(name).to_lowercase(),
-                level,
-                local,
-            });
-        }
-        found
+                Object {
+                    id,
+                    record,
+                    level: level.unwrap_or_default(),
+                    local,
+                }
+            })
+            .collect()
     }
 
     /// The groups of the world map. A group is a number, its name, its
@@ -290,25 +277,24 @@ impl World {
     pub fn groups(&self) -> Vec<Group> {
         let data = &self.groups;
         let mut found = Vec::new();
-        let mut at = 8;
+        let mut at = 8usize;
         for _ in 0..number(data, 4).unwrap_or(0) {
             let group = (|| {
-                let (name, next) = text(data, at + 4)?;
+                let (name, next) = text(data, at.checked_add(4)?)?;
                 let (category, mut next) = text(data, next)?;
                 let count = number(data, next)?;
-                next += 4;
+                next = next.checked_add(4)?;
                 let mut objects = Vec::new();
                 for _ in 0..count {
-                    let mut id = [0u8; 16];
-                    id.copy_from_slice(data.get(next..next + 16)?);
-                    let (record, behind) = text(data, next + 16)?;
-                    let mut level = [0u8; 16];
-                    level.copy_from_slice(data.get(behind..behind + 16)?);
+                    let id = id_at(data, next)?;
+                    let (record, behind) = text(data, next.checked_add(16)?)?;
+                    let level = id_at(data, behind)?;
                     let mut local = [0.0; 3];
-                    for (n, value) in local.iter_mut().enumerate() {
-                        *value = float(data, behind + 16 + 4 * n)?;
+                    next = behind.checked_add(16)?;
+                    for value in &mut local {
+                        *value = float(data, next)?;
+                        next = next.checked_add(4)?;
                     }
-                    next = behind + 28;
                     objects.push(Object {
                         id,
                         record: crate::arz::normalize(&record),
@@ -316,16 +302,14 @@ impl World {
                         local,
                     });
                 }
-                let mut id = [0u8; 16];
-                id.copy_from_slice(data.get(next..next + 16)?);
-                let count = number(data, next + 16)? as usize;
-                next += 20;
+                let id = id_at(data, next)?;
+                next = next.checked_add(16)?;
+                let count = number(data, next)? as usize;
+                next = next.checked_add(4)?;
                 let mut links = Vec::new();
                 for _ in 0..count {
-                    let mut link = [0u8; 16];
-                    link.copy_from_slice(data.get(next..next + 16)?);
-                    links.push(link);
-                    next += 16;
+                    links.push(id_at(data, next)?);
+                    next = next.checked_add(16)?;
                 }
                 Some((
                     Group {
@@ -362,9 +346,15 @@ impl World {
         };
         let mut grid: HashMap<(i32, i32, bool), Vec<usize>> = HashMap::new();
         for (n, id) in ids.iter().enumerate() {
-            grid.entry(cell(&self.levels[*id])).or_default().push(n);
+            if let Some(level) = self.levels.get(*id) {
+                grid.entry(cell(level)).or_default().push(n);
+            }
         }
         let mut area: Vec<usize> = (0..ids.len()).collect();
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "area holds one number for every piece, and only numbers of pieces"
+        )]
         fn find(area: &mut [usize], mut n: usize) -> usize {
             while area[n] != n {
                 area[n] = area[area[n]];
@@ -374,7 +364,7 @@ impl World {
         }
         for ((x, z, surface), here) in &grid {
             for (dx, dz) in [(0, 0), (1, 0), (0, 1)] {
-                let Some(there) = grid.get(&(x + dx, z + dz, *surface)) else {
+                let Some(there) = grid.get(&(x.saturating_add(dx), z.saturating_add(dz), *surface)) else {
                     continue;
                 };
                 for a in here {
@@ -382,12 +372,17 @@ impl World {
                         let (a, b) = (find(&mut area, *a), find(&mut area, *b));
                         // The lower number stays, so that the areas are
                         // the same on every run.
-                        area[a.max(b)] = a.min(b);
+                        if let Some(higher) = area.get_mut(a.max(b)) {
+                            *higher = a.min(b);
+                        }
                     }
                 }
             }
         }
-        (0..ids.len()).map(|n| (*ids[n], find(&mut area, n))).collect()
+        ids.iter()
+            .enumerate()
+            .map(|(n, id)| (**id, find(&mut area, n)))
+            .collect()
     }
 
     /// What the makers of the game call the piece: the name of its file
@@ -406,9 +401,10 @@ impl World {
         let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
         let stem = match stem.char_indices().last() {
             Some((at, c)) if c.is_ascii_uppercase() && at > 0 => {
-                let before = stem[..at].chars().last();
+                let front = stem.get(..at).unwrap_or(stem);
+                let before = front.chars().last();
                 match before.is_some_and(|b| b == '_' || b.is_ascii_lowercase()) {
-                    true => &stem[..at],
+                    true => front,
                     false => stem,
                 }
             }
@@ -483,35 +479,40 @@ impl World {
         read_pieces(&archive, WORLD_MAP, |piece| {
             data.drain(..data.len().saturating_sub(KEPT));
             let kept = data.len();
-            base = seen - kept;
+            base = seen.saturating_sub(kept);
             data.extend_from_slice(piece);
-            seen += piece.len();
+            seen = seen.saturating_add(piece.len());
             let mut from = kept.saturating_sub(3);
-            while let Some(dot) = data[from..].iter().position(|byte| *byte == b'.') {
-                let dot = from + dot;
-                from = dot + 1;
-                let Some(end) = data.get(dot + 1..dot + 4) else {
+            while let Some(dot) = data
+                .get(from..)
+                .and_then(|rest| rest.iter().position(|byte| *byte == b'.'))
+            {
+                let dot = from.saturating_add(dot);
+                from = dot.saturating_add(1);
+                let Some(name) = data.get(..dot.saturating_add(4)) else {
                     break;
                 };
-                if !end.eq_ignore_ascii_case(b"dbr") {
+                if !name
+                    .last_chunk::<3>()
+                    .is_some_and(|end| end.eq_ignore_ascii_case(b"dbr"))
+                {
                     continue;
                 }
-                let name = &data[..dot + 4];
                 for (record, bytes) in &wanted {
-                    let matches = name.len() >= bytes.len()
-                        && name[name.len() - bytes.len()..].iter().zip(bytes).all(
-                            |(have, want)| match have {
-                                b'\\' => *want == b'/',
-                                have => have.to_ascii_lowercase() == *want,
-                            },
-                        );
+                    let end = name.len().checked_sub(bytes.len()).and_then(|at| name.get(at..));
+                    let matches = end.is_some_and(|end| {
+                        end.iter().zip(bytes).all(|(have, want)| match have {
+                            b'\\' => *want == b'/',
+                            have => have.to_ascii_lowercase() == *want,
+                        })
+                    });
                     if !matches || found.contains_key(*record) {
                         continue;
                     }
-                    let at = base + dot;
+                    let at = base.saturating_add(dot);
                     let index = levels.partition_point(|level| level.at <= at);
-                    if let Some(level) = index.checked_sub(1).map(|n| levels[n])
-                        && at < level.at + level.len
+                    if let Some(level) = index.checked_sub(1).and_then(|n| levels.get(n))
+                        && at < level.at.saturating_add(level.len)
                     {
                         found.insert(
                             (*record).clone(),

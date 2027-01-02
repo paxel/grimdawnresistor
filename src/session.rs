@@ -37,6 +37,37 @@ struct Job {
     started: Instant,
 }
 
+/// What a page shows, made in the background.
+enum Loaded {
+    /// The plan of the build wizard, with the answers it was made from
+    /// and for whom.
+    Plan(Result<Guide>, Box<Questions>, String),
+    Shrines(Result<(String, shrines::Listing)>),
+    Locked(Result<String>),
+    Duplicates(Result<String>),
+    Quests(Result<String>),
+    /// The item database, with the level of every character.
+    Items(Result<Vec<itemdb::Entry>>, Vec<(String, u32)>),
+}
+
+/// The content of a page that is being made in the background.
+struct Loading {
+    /// What is being done, as the front ends say it.
+    what: &'static str,
+    result: Receiver<Loaded>,
+    started: Instant,
+}
+
+/// The build of a character that is being read in the background.
+struct BuildReading {
+    /// What the character shows, with whose it is and the description
+    /// as it stood when the reading began.
+    result: Receiver<(Result<Vec<crate::infer::Reading>>, String, Box<Questions>)>,
+    /// The fields that are taken of it; none: all of them.
+    only: Vec<crate::form::FieldId>,
+    started: Instant,
+}
+
 /// What gdr does, as the start screen offers it: the name, and what it
 /// is in two halves of a sentence. [`Session::open_entry`] opens one by
 /// its number.
@@ -148,6 +179,10 @@ pub struct Session {
     planned: Option<(Questions, Option<String>)>,
     /// The skills the menu of "Skills to keep" offers, and for whom.
     skill_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
+    /// The forms the menu of "Stance" offers, and for whom.
+    form_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
+    /// The same for the attacks of those masteries.
+    attack_names: std::cell::RefCell<Option<(Option<String>, Vec<String>)>>,
     /// The names of the items a build can be made around, once read.
     item_names: std::cell::RefCell<Option<Vec<String>>>,
     /// What is typed into the open menu of items: only names with it show.
@@ -159,6 +194,10 @@ pub struct Session {
     /// What was copied last, for the user to read; gone with the next run.
     pub copied: Option<&'static str>,
     job: Option<Job>,
+    /// What the open page waits for.
+    loading: Option<Loading>,
+    /// The build of the chosen character, while it is read.
+    reading: Option<BuildReading>,
     /// How long the last search took.
     pub took: Option<Duration>,
     /// When the savegames the last search read were written.
@@ -233,11 +272,15 @@ impl Session {
             shrine_areas: Vec::new(),
             planned: None,
             skill_names: std::cell::RefCell::new(None),
+            form_names: std::cell::RefCell::new(None),
+            attack_names: std::cell::RefCell::new(None),
             item_names: std::cell::RefCell::new(None),
             menu_filter: String::new(),
             proposal: None,
             message: None,
             job: None,
+            loading: None,
+            reading: None,
             took: None,
             searched_at: None,
             saves_changed: false,
@@ -348,6 +391,8 @@ impl Session {
             return;
         }
         self.remember();
+        // What was being read of the character before is dropped.
+        self.reading = None;
         self.selected = Some(index);
         self.load_form(index);
         self.proposal = None;
@@ -365,21 +410,79 @@ impl Session {
     /// Takes the form that is kept for a character. One that is seen for
     /// the first time has its build read from its skills, devotion and gear.
     fn load_form(&mut self, index: usize) {
-        self.form = self.settings.form(&self.characters[index]);
+        let Some(character) = self.characters.get(index) else {
+            return;
+        };
+        self.form = self.settings.form(character);
         // Answers a plan was made from are the player's.
         if !self.form.build.described && !self.form.build.planned {
             self.read_build();
+        } else if !self.form.build.lacking().is_empty() {
+            // Answers kept from before a field was there.
+            self.read(self.form.build.lacking());
         }
     }
 
-    /// Reads the description of the build from the chosen character and
-    /// overwrites what is there; what a savegame does not show stays.
+    /// Reads the description of the build from the chosen character, in
+    /// the background, and overwrites what is there; what a savegame
+    /// does not show stays, and so does a field the player changes
+    /// while the character is read.
     pub fn read_build(&mut self) {
+        self.read(Vec::new());
+    }
+
+    /// Reads the build of the chosen character in the background; with
+    /// fields in `only`, only those are taken.
+    fn read(&mut self, only: Vec<crate::form::FieldId>) {
         let (Some(paths), Some(name)) = (self.paths.clone(), self.character().map(str::to_string)) else {
             return;
         };
-        match crate::infer::read(&paths, &name) {
-            Ok(readings) => self.form.build.take(&readings),
+        let before = Box::new(self.form.build.clone());
+        let (sender, result) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("gdr-read".to_string())
+            .spawn(move || {
+                crate::idle::step_back();
+                let read = crate::infer::read(&paths, &name);
+                // Nobody listens when another character was chosen by then.
+                let _ = sender.send((read, name, before));
+            });
+        match spawned {
+            Ok(_) => {
+                self.reading = Some(BuildReading {
+                    result,
+                    only,
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => self.message = Some(format!("cannot start reading: {error}")),
+        }
+    }
+
+    /// Takes in the build that was read of a character, when that one
+    /// is still the chosen one.
+    fn take_build(
+        &mut self,
+        read: Result<Vec<crate::infer::Reading>>,
+        name: &str,
+        before: &Questions,
+        only: &[crate::form::FieldId],
+    ) {
+        if self.character() != Some(name) {
+            return;
+        }
+        match read {
+            Ok(readings) => {
+                // A field the player changed meanwhile is the player's.
+                let untouched: Vec<crate::infer::Reading> = readings
+                    .into_iter()
+                    .filter(|reading| self.form.build.answer(reading.id) == before.answer(reading.id))
+                    .collect();
+                match only.is_empty() {
+                    true => self.form.build.take(&untouched),
+                    false => self.form.build.take_only(&untouched, only),
+                }
+            }
             Err(error) => self.message = Some(format!("cannot read the build of {name}: {error}")),
         }
     }
@@ -412,8 +515,87 @@ impl Session {
         entries
     }
 
+    /// Goes back to the main page. What the page was waiting for is
+    /// dropped: it starts anew when the page is opened again.
+    pub fn leave(&mut self) {
+        self.loading = None;
+        self.start_screen = true;
+    }
+
+    /// Makes the content of the open page in the background; whatever
+    /// the page waited for before is dropped.
+    fn load(&mut self, what: &'static str, make: impl FnOnce() -> Loaded + Send + 'static) {
+        let (sender, result) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("gdr-read".to_string())
+            .spawn(move || {
+                // The game keeps the cores, as with a search.
+                crate::idle::step_back();
+                // Nobody listens when the page was left by then.
+                let _ = sender.send(make());
+            });
+        match spawned {
+            Ok(_) => {
+                self.loading = Some(Loading {
+                    what,
+                    result,
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => self.message = Some(format!("cannot start reading: {error}")),
+        }
+    }
+
+    /// What the open page waits for, and for how long already; `None`
+    /// when it waits for nothing.
+    pub fn loading(&self) -> Option<(&'static str, Duration)> {
+        let page = self
+            .loading
+            .as_ref()
+            .map(|loading| (loading.what, loading.started.elapsed()));
+        let build = self
+            .reading
+            .as_ref()
+            .map(|reading| ("Reading the build from the character", reading.started.elapsed()));
+        page.or(build)
+    }
+
+    /// Takes in what was made for the open page.
+    fn take(&mut self, loaded: Loaded) {
+        match loaded {
+            Loaded::Plan(Ok(guide), answers, name) => {
+                self.guide = Some(guide);
+                self.form.build.planned = true;
+                self.remember();
+                // The plan holds for the answers it was made from.
+                self.planned = Some((
+                    Questions {
+                        planned: true,
+                        ..*answers
+                    },
+                    Some(name),
+                ));
+            }
+            Loaded::Plan(Err(error), ..) => self.message = Some(error.to_string()),
+            Loaded::Shrines(read) => self.list_shrines(read),
+            Loaded::Locked(text) => self.list_locked(text),
+            Loaded::Duplicates(text) => self.list_duplicates(text),
+            Loaded::Quests(text) => self.list_quests(text),
+            Loaded::Items(entries, levels) => {
+                self.levels = levels;
+                self.found_for = None;
+                self.found.clear();
+                match entries {
+                    Ok(entries) => self.catalog = Some(entries),
+                    Err(error) => self.message = Some(error.to_string()),
+                }
+            }
+        }
+    }
+
     /// Leaves the start screen for the gear search or the build wizard.
     pub fn open(&mut self, wizard: bool) {
+        self.loading = None;
         self.wizard = wizard;
         self.shrines = false;
         self.duplicates = false;
@@ -441,9 +623,8 @@ impl Session {
 
     /// The doors that ask for an item, as the lines of a plan: an item
     /// that nobody holds stands out.
-    fn list_locked(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        match locked::run(paths) {
+    fn list_locked(&mut self, text: Result<String>) {
+        match text {
             Ok(text) => {
                 let lines = text
                     .lines()
@@ -460,7 +641,11 @@ impl Session {
                         text: line.to_string(),
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                    main_attack: None,
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -520,17 +705,17 @@ impl Session {
     pub fn read_items(&mut self) {
         self.message = None;
         self.copied = None;
+        self.loading = None;
         self.found_for = None;
         self.found.clear();
         let Some(paths) = self.paths.clone() else {
             self.message = Some("no game to read the items from".to_string());
             return;
         };
-        self.levels = itemdb::levels(&paths);
-        match itemdb::load(&paths) {
-            Ok(entries) => self.catalog = Some(entries),
-            Err(error) => self.message = Some(error.to_string()),
-        }
+        self.load("Reading the item database", move || {
+            let levels = itemdb::levels(&paths);
+            Loaded::Items(itemdb::load(&paths), levels)
+        });
     }
 
     /// The items and sets the filters of the form take, in their order.
@@ -618,15 +803,7 @@ impl Session {
 
     /// The quests of the chosen character, as the lines of a plan: a
     /// quest under way stands out, the text of its step is faint.
-    fn list_quests(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        let Some(name) = self.character().map(str::to_string) else {
-            self.message = Some("choose the character whose quests to list".to_string());
-            return;
-        };
-        let Journal { difficulty, all } = &self.form.journal;
-        let text =
-            quests::difficulty(difficulty).and_then(|difficulty| quests::run(paths, &name, difficulty, *all));
+    fn list_quests(&mut self, text: Result<String>) {
         match text {
             Ok(text) => {
                 let mut active = false;
@@ -651,8 +828,11 @@ impl Session {
                         }
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
-                self.remember();
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                    main_attack: None,
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -660,9 +840,8 @@ impl Session {
 
     /// The list of duplicates, as the lines of a plan: the name of an
     /// item stands out above its copies.
-    fn list_duplicates(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        match copies::run(paths) {
+    fn list_duplicates(&mut self, text: Result<String>) {
+        match text {
             Ok(text) => {
                 let lines = text
                     .lines()
@@ -678,7 +857,11 @@ impl Session {
                         text: line.to_string(),
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                    main_attack: None,
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -686,15 +869,8 @@ impl Session {
 
     /// The list of shrines of the chosen character, as the lines of a plan:
     /// an open shrine stands out.
-    fn list_shrines(&mut self, paths: &GamePaths) {
-        self.shrine_list = None;
-        let Some(name) = self.character().map(str::to_string) else {
-            self.message = Some("choose the character whose shrines to list".to_string());
-            return;
-        };
-        self.shrine_map = None;
-        self.shrine_areas.clear();
-        match shrines::read(paths, &name) {
+    fn list_shrines(&mut self, read: Result<(String, shrines::Listing)>) {
+        match read {
             Ok((name, listing)) => {
                 let text = shrines::report(&name, &listing);
                 self.shrine_map = Some(listing);
@@ -713,7 +889,11 @@ impl Session {
                         text: line.to_string(),
                     })
                     .collect();
-                self.shrine_list = Some(Guide { lines });
+                self.shrine_list = Some(Guide {
+                    lines,
+                    ends: Vec::new(),
+                    main_attack: None,
+                });
             }
             Err(error) => self.message = Some(error.to_string()),
         }
@@ -810,6 +990,32 @@ impl Session {
                 }
                 known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
             }
+            Kind::Pick(List::Forms) => {
+                let who = self.planned_for();
+                let mut known = self.form_names.borrow_mut();
+                if known.as_ref().is_none_or(|(of, _)| *of != who) {
+                    let names = self
+                        .paths
+                        .as_ref()
+                        .and_then(|paths| guide::form_names(paths, who.as_deref()).ok())
+                        .unwrap_or_default();
+                    *known = Some((who, names));
+                }
+                known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
+            }
+            Kind::Pick(List::Attacks) => {
+                let who = self.planned_for();
+                let mut known = self.attack_names.borrow_mut();
+                if known.as_ref().is_none_or(|(of, _)| *of != who) {
+                    let names = self
+                        .paths
+                        .as_ref()
+                        .and_then(|paths| guide::attack_names(paths, who.as_deref()).ok())
+                        .unwrap_or_default();
+                    *known = Some((who, names));
+                }
+                known.as_ref().map(|(_, names)| names.clone()).unwrap_or_default()
+            }
             Kind::Pick(List::Items) => {
                 let mut known = self.item_names.borrow_mut();
                 if known.is_none() {
@@ -896,39 +1102,63 @@ impl Session {
     pub fn plan(&mut self) {
         self.message = None;
         self.copied = None;
+        self.loading = None;
         let Some(paths) = self.paths.clone() else {
             self.message = Some("no game to read the skills from".to_string());
             return;
         };
-        if self.duplicates {
-            self.list_duplicates(&paths);
-            return;
+        // A list is made anew; the plan before stays until the next is there.
+        if self.shrines {
+            self.shrine_list = None;
         }
-        if self.quests {
-            self.list_quests(&paths);
+        if self.duplicates {
+            self.load("Reading the duplicates", move || {
+                Loaded::Duplicates(copies::run(&paths))
+            });
             return;
         }
         if self.locked {
-            self.list_locked(&paths);
+            self.load("Reading the locked places", move || {
+                Loaded::Locked(locked::run(&paths))
+            });
+            return;
+        }
+        let name = self.planned_for();
+        if self.quests {
+            let Some(name) = name else {
+                self.message = Some("choose the character whose quests to list".to_string());
+                return;
+            };
+            let Journal { difficulty, all } = self.form.journal.clone();
+            self.load("Reading the quests", move || {
+                Loaded::Quests(
+                    quests::difficulty(&difficulty)
+                        .and_then(|difficulty| quests::run(&paths, &name, difficulty, all)),
+                )
+            });
             return;
         }
         if self.shrines {
-            self.list_shrines(&paths);
+            let Some(name) = name else {
+                self.message = Some("choose the character whose shrines to list".to_string());
+                return;
+            };
+            self.shrine_map = None;
+            self.shrine_areas.clear();
+            self.load("Reading the shrines", move || {
+                Loaded::Shrines(shrines::read(&paths, &name))
+            });
             return;
         }
-        let Some(name) = self.planned_for() else {
+        let Some(name) = name else {
             self.message = Some("no character to plan for; create one in the game first".to_string());
             return;
         };
-        match guide::run(&paths, &self.form.build, &name) {
-            Ok(guide) => {
-                self.guide = Some(guide);
-                self.form.build.planned = true;
-                self.remember();
-                self.planned = Some((self.form.build.clone(), Some(name)));
-            }
-            Err(error) => self.message = Some(error.to_string()),
-        }
+        let answers = self.form.build.clone();
+        self.load("Making the plan", move || {
+            let guide = guide::run(&paths, &answers, &name);
+            Loaded::Plan(guide, Box::new(answers), name)
+        });
     }
 
     /// True when the answers, or for whom they are, changed since the plan
@@ -1029,6 +1259,41 @@ impl Session {
             match result {
                 Ok(proposal) => self.show(proposal, automatic),
                 Err(error) => self.message = Some(error.to_string()),
+            }
+            changed = true;
+        }
+        let loaded = match &self.loading {
+            Some(loading) => match loading.result.try_recv() {
+                Ok(loaded) => Some(Ok(loaded)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(())),
+            },
+            None => None,
+        };
+        if let Some(loaded) = loaded {
+            self.loading = None;
+            match loaded {
+                Ok(loaded) => self.take(loaded),
+                Err(()) => self.message = Some("the reading ended without a result".to_string()),
+            }
+            changed = true;
+        }
+        let read = match &self.reading {
+            Some(reading) => match reading.result.try_recv() {
+                Ok(read) => Some(Some(read)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(None),
+            },
+            None => None,
+        };
+        if let Some(read) = read {
+            let only = self
+                .reading
+                .take()
+                .map(|reading| reading.only)
+                .unwrap_or_default();
+            if let Some((read, name, before)) = read {
+                self.take_build(read, &name, &before, &only);
             }
             changed = true;
         }

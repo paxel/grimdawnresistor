@@ -147,6 +147,7 @@ fn the_plan_names_masteries_where_the_points_end_and_every_step() {
     assert_eq!(
         titles[1..],
         [
+            "Main attack: Swing (proposed)",
             "Skills at level 100: the points spent, without the levels of items",
             "Devotion at 55 points",
             "Skill points, level by level",
@@ -378,7 +379,7 @@ fn points_in_the_wrong_place_move_only_when_the_build_is_worth_clearly_more() {
     assert!(
         after[0].starts_with(
             "    why Swing goes: it hits with the weapon, which is no damage source of this build; \
-             it deals physical damage, the build is about fire. Its 10 points are worth "
+             it deals physical damage, which counts half: the build is about fire. Its 10 points are worth "
         ),
         "{}",
         after[0]
@@ -545,11 +546,8 @@ fn a_named_item_counts_from_the_level_it_can_be_worn() {
     let scarce = guide(&few, &answers, &standing).unwrap();
     let bare = guide(&few, &answers, &Standing::default()).unwrap();
     let has = |plan: &Guide, skill: &str| ends(plan).iter().any(|line| line.starts_with(skill));
-    assert!(
-        has(&bare, "Sparks 10/10") && !has(&bare, "Swing"),
-        "{:?}",
-        ends(&bare)
-    );
+    // The swing deals physical damage: it is an attack beside the sparks.
+    assert!(has(&bare, "Sparks 10/10"), "{:?}", ends(&bare));
     assert!(
         has(&scarce, "Swing 10/10") && !has(&scarce, "Sparks"),
         "{:?}",
@@ -628,7 +626,12 @@ fn a_form_and_the_attack_it_gives_each_carry_a_power() {
         ],
         ..Standing::default()
     };
-    let answers = Questions::default().answers().unwrap();
+    let answers = Questions {
+        stance: "Wolf".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
     // Nothing bound: the attack power goes to the claws, by their name.
     let unbound = guide(&tables, &answers, &standing).unwrap();
     assert_eq!(
@@ -652,4 +655,95 @@ fn a_form_and_the_attack_it_gives_each_carry_a_power() {
     ];
     let bound = guide(&tables, &answers, &standing).unwrap();
     assert!(lines(&bound, "bind ").is_empty(), "{}", bound.text());
+}
+
+#[test]
+fn the_plan_is_measured_by_what_the_build_it_ends_with_deals() {
+    // A build that names fire, in masteries whose attacks deal physical
+    // damage: a bonus in percent to fire multiplies nothing of it.
+    let mut tables = tables();
+    let heat = skill("Heat", SkillKind::Passive, 1, 10, "offensiveFireModifier", 10.0);
+    let edge = skill(
+        "Edge",
+        SkillKind::Passive,
+        1,
+        10,
+        "offensivePhysicalModifier",
+        10.0,
+    );
+    tables.masteries[1].skills.extend([heat, edge]);
+    let questions = Questions {
+        damage: "fire".to_string(),
+        ..Questions::default()
+    };
+    let answers = questions.answers().unwrap();
+    let plan = guide(&tables, &answers, &Standing::default()).unwrap();
+    let ends = |name: &str| {
+        let record = format!("records/skills/{name}.dbr");
+        plan.ends
+            .iter()
+            .find(|(have, _)| *have == record)
+            .map_or(0, |(_, points)| *points)
+    };
+    assert!(ends("swing") > 0 || ends("whirl") > 0, "{:?}", plan.ends);
+    assert_eq!(ends("heat"), 0, "{:?}", plan.ends);
+    assert!(ends("edge") > 0, "{:?}", plan.ends);
+    // The same answers give the same plan.
+    let again = guide(&tables, &answers, &Standing::default()).unwrap();
+    assert_eq!(plan.lines, again.lines);
+}
+
+#[test]
+fn the_plan_holds_down_the_attack_the_player_names() {
+    let named = |attack: &str| Questions {
+        main_attack: attack.to_string(),
+        ..Questions::default()
+    };
+    let titles = |guide: &Guide| -> Vec<String> {
+        guide
+            .lines
+            .iter()
+            .filter(|line| line.kind == LineKind::Title)
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let plan = guide_of(&named("whirl"));
+    assert!(
+        titles(&plan).contains(&"Main attack: Whirl".to_string()),
+        "{:?}",
+        titles(&plan)
+    );
+    // An attack the masteries do not have is said, with the ones they have.
+    let error = guide(&tables(), &named("Stab").answers().unwrap(), &Standing::default())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        "main attack: Soldier + Rogue has no attack Stab; its attacks: Swing, Whirl"
+    );
+    // In a form the attack is one the form gives, or one that does not
+    // stand in for the default weapon attack.
+    let mut wild = tables();
+    let mut claws = skill("Claws", SkillKind::Attack, 1, 10, "offensivePierceMin", 5.0);
+    claws.weapon_damage = vec![120.0; 10];
+    let mut wolf = skill("Wolf", SkillKind::Buff, 1, 10, "characterLife", 10.0);
+    wolf.gives = vec![claws];
+    wild.masteries[0].skills.push(wolf);
+    let in_form = |attack: &str| {
+        let questions = Questions {
+            stance: "Wolf".to_string(),
+            ..named(attack)
+        };
+        guide(&wild, &questions.answers().unwrap(), &Standing::default())
+    };
+    assert_eq!(
+        in_form("Swing").unwrap_err().to_string(),
+        "main attack: Swing is or fires with a default weapon attack, and the form Wolf has none"
+    );
+    let plan = in_form("Claws").unwrap();
+    assert!(
+        titles(&plan).contains(&"Main attack: Claws".to_string()),
+        "{:?}",
+        titles(&plan)
+    );
 }

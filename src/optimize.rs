@@ -8,6 +8,12 @@
 //! is a depth-first branch and bound: a branch is cut as soon as even the
 //! best items still to come cannot beat the best set found so far.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index and count comes from the tables this module builds from the pool"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1650,8 +1656,9 @@ impl<'a> Problem<'a> {
         Some((self.ordered(&self.rate(&chosen, &socketed)), moved))
     }
 
-    /// Leaves out every component that brings no goal forward: putting it
-    /// in is work, and it may destroy the one it replaces.
+    /// Leaves out every component that brings no goal forward, alone or
+    /// as one of two: putting it in is work, and it may destroy the one
+    /// it replaces.
     fn without_idle(
         &self,
         slots: &BTreeMap<Slot, usize>,
@@ -1672,10 +1679,30 @@ impl<'a> Problem<'a> {
                 fewer.remove(slot);
                 score(&fewer).is_some_and(|s| no_worse(s, now))
             });
-            match idle {
-                Some(slot) => components.remove(&slot),
+            if let Some(slot) = idle {
+                components.remove(&slot);
+                continue;
+            }
+            // Two components that only change places with what the items
+            // hold: neither is idle alone, and both together are.
+            let places: Vec<Slot> = components.keys().copied().collect();
+            let pair = places.iter().enumerate().find_map(|(n, first)| {
+                places[n + 1..].iter().find_map(|second| {
+                    let mut fewer = components.clone();
+                    fewer.remove(first);
+                    fewer.remove(second);
+                    score(&fewer)
+                        .is_some_and(|s| no_worse(s, now))
+                        .then_some((*first, *second))
+                })
+            });
+            match pair {
+                Some((first, second)) => {
+                    components.remove(&first);
+                    components.remove(&second);
+                }
                 None => return components,
-            };
+            }
         }
     }
 }

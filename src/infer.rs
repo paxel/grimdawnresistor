@@ -4,6 +4,12 @@
 //! staying alive. Every reading comes with the reason for it, words
 //! first, then the numbers.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "skills and sources numbered by this module; a skill in use has a point"
+)]
+
 use crate::character::Character;
 use crate::damage::DamageType;
 use crate::form::FieldId;
@@ -69,12 +75,14 @@ pub struct Evidence {
 }
 
 /// The fields of the description that are read from a character.
-pub const READ: [FieldId; 9] = [
+pub const READ: [FieldId; 11] = [
     FieldId::BuildMasteries,
     FieldId::BuildSource,
     FieldId::BuildSecondSource,
     FieldId::BuildWeapons,
     FieldId::BuildSecondWeapons,
+    FieldId::BuildStance,
+    FieldId::BuildMainAttack,
     FieldId::BuildDamage,
     FieldId::BuildSecondDamage,
     FieldId::BuildSurvive,
@@ -89,6 +97,8 @@ pub fn key(id: FieldId) -> Option<&'static str> {
         FieldId::BuildSecondSource => "second_source",
         FieldId::BuildWeapons => "weapons",
         FieldId::BuildSecondWeapons => "second_weapons",
+        FieldId::BuildStance => "stance",
+        FieldId::BuildMainAttack => "main_attack",
         FieldId::BuildDamage => "damage",
         FieldId::BuildSecondDamage => "second_damage",
         FieldId::BuildSurvive => "survive",
@@ -114,6 +124,8 @@ impl Questions {
             FieldId::BuildFocus => &mut self.focus,
             FieldId::BuildContent => &mut self.content,
             FieldId::BuildKeep => &mut self.keep,
+            FieldId::BuildStance => &mut self.stance,
+            FieldId::BuildMainAttack => &mut self.main_attack,
             FieldId::BuildAround => &mut self.around,
             _ => return None,
         })
@@ -144,16 +156,55 @@ impl Questions {
             );
         }
         self.described = true;
+        self.stance_known = true;
+        self.main_attack_known = true;
+    }
+
+    /// Takes only these fields of what was read, for answers kept from
+    /// before the fields were there; the other answers stay as they are.
+    pub fn take_only(&mut self, readings: &[Reading], fields: &[FieldId]) {
+        for reading in readings.iter().filter(|reading| fields.contains(&reading.id)) {
+            let (Some(name), Some(text)) = (key(reading.id), self.question(reading.id)) else {
+                continue;
+            };
+            *text = reading.value.clone();
+            self.read.insert(
+                name.to_string(),
+                Read {
+                    value: reading.value.clone(),
+                    reason: reading.reason.clone(),
+                },
+            );
+        }
+        self.stance_known |= fields.contains(&FieldId::BuildStance);
+        self.main_attack_known |= fields.contains(&FieldId::BuildMainAttack);
+    }
+
+    /// The fields that answers kept from an earlier version do not have
+    /// yet: each is read once from the character.
+    pub fn lacking(&self) -> Vec<FieldId> {
+        let kept = self.described || self.planned;
+        [
+            (FieldId::BuildStance, self.stance_known),
+            (FieldId::BuildMainAttack, self.main_attack_known),
+        ]
+        .into_iter()
+        .filter(|(_, known)| kept && !known)
+        .map(|(id, _)| id)
+        .collect()
     }
 
     /// The text of a question that can be read from a character.
-    fn answer(&self, id: FieldId) -> Option<&String> {
+    /// The answer to a question of the description as it stands.
+    pub fn answer(&self, id: FieldId) -> Option<&String> {
         Some(match id {
             FieldId::BuildMasteries => &self.masteries,
             FieldId::BuildSource => &self.source,
             FieldId::BuildSecondSource => &self.second_source,
             FieldId::BuildWeapons => &self.weapons,
             FieldId::BuildSecondWeapons => &self.second_weapons,
+            FieldId::BuildStance => &self.stance,
+            FieldId::BuildMainAttack => &self.main_attack,
             FieldId::BuildDamage => &self.damage,
             FieldId::BuildSecondDamage => &self.second_damage,
             FieldId::BuildSurvive => &self.survive,
@@ -207,6 +258,9 @@ pub fn described(
     // from are those of a character that is seen for the first time.
     if !build.described && !build.planned {
         build.take(&read(paths, name)?);
+    } else if !build.lacking().is_empty() {
+        let lacking = build.lacking();
+        build.take_only(&read(paths, name)?, &lacking);
     }
     for (id, value) in given {
         build.set(*id, value);
@@ -240,6 +294,107 @@ pub fn read(paths: &GamePaths, name: &str) -> Result<Vec<Reading>> {
         other_hands: [hand(&other.main_hand)?, hand(&other.off_hand)?],
     };
     Ok(readings(&tables, &evidence))
+}
+
+/// What a build with these points and this gear deals: the flat damage
+/// of its skills, and the flat damage of the gear by the weapon damage
+/// of its main attack, after what the gear converts. The main attack is
+/// the one named, else the attack that is held down with the most
+/// points. Nothing is measured when the build deals nothing.
+pub fn dealt(
+    tables: &Tables,
+    skills: &[(String, u32)],
+    gear: &crate::gear::Gear,
+    named: Option<&str>,
+) -> crate::damage::Dealt {
+    let spent = |record: &str| {
+        skills
+            .iter()
+            .find(|(have, _)| have == record)
+            .map_or(0, |(_, points)| *points)
+    };
+    let mut all = Stats::default();
+    // The main attack: its name, its points, what it deals by itself and
+    // its weapon damage in percent.
+    let mut main: Option<(&str, u32, &Stats, f32)> = None;
+    for node in tables.masteries.iter().flat_map(|mastery| &mastery.skills) {
+        let points = spent(&node.record);
+        if points == 0 {
+            continue;
+        }
+        let level = points as usize - 1;
+        // The attacks a form gives have the level of the form.
+        for attack in std::iter::once(node).chain(&node.gives) {
+            let Some(stats) = attack.stats.get(level).or(attack.stats.last()) else {
+                continue;
+            };
+            all.add_all(stats);
+            let weapon = attack
+                .weapon_damage
+                .get(level)
+                .or(attack.weapon_damage.last())
+                .copied()
+                .unwrap_or(0.0);
+            let flat: f32 = DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum();
+            let pressed =
+                attack.kind == SkillKind::Attack && attack.cooldown < 1.0 && (weapon > 0.0 || flat > 0.0);
+            let better = match (named, &main) {
+                (Some(name), _) => attack.kind == SkillKind::Attack && attack.name.eq_ignore_ascii_case(name),
+                (None, Some((_, most, ..))) => pressed && points > *most,
+                (None, None) => pressed,
+            };
+            if better {
+                main = Some((attack.name.as_str(), points, stats, weapon));
+            }
+        }
+    }
+    let kinds = || {
+        DamageType::ALL
+            .into_iter()
+            .filter(|kind| *kind != DamageType::Pets)
+    };
+    let weapon = main.map_or(0.0, |(.., weapon)| weapon) / 100.0;
+    // What every type comes to after the gear turned it.
+    let turned = |raw: &dyn Fn(DamageType) -> f32, kind: DamageType| -> f32 {
+        kinds()
+            .map(|from| match from == kind {
+                true => raw(from) * (1.0 - gear.leaves(kind)),
+                false => raw(from) * gear.becomes(from, kind),
+            })
+            .sum::<f32>()
+            .max(0.0)
+    };
+    let whole = |kind: DamageType| kind.flat(&all) + weapon * kind.flat(&gear.stats);
+    let own = |kind: DamageType| match main {
+        Some((_, _, stats, _)) => kind.flat(stats) + weapon * kind.flat(&gear.stats),
+        None => 0.0,
+    };
+    let total: f32 = kinds().map(|kind| turned(&whole, kind)).sum();
+    if total <= 0.0 {
+        return crate::damage::Dealt::default();
+    }
+    let parts = |raw: &dyn Fn(DamageType) -> f32| -> Vec<(DamageType, f32)> {
+        kinds()
+            .map(|kind| (kind, turned(raw, kind) / total))
+            .filter(|(_, share)| *share > 0.0)
+            .collect()
+    };
+    let held = parts(&own);
+    crate::damage::Dealt {
+        shares: parts(&whole),
+        hit: match weapon > 0.0 {
+            true => held.iter().map(|(_, part)| part).sum(),
+            false => 0.0,
+        },
+        held,
+        attack: main.map(|(name, ..)| name.to_string()),
+    }
+}
+
+/// The share each damage type has in what a build with these points
+/// and this gear deals. Empty when it deals nothing.
+pub fn shares(tables: &Tables, skills: &[(String, u32)], gear: &crate::gear::Gear) -> Vec<(DamageType, f32)> {
+    dealt(tables, skills, gear, None).shares
 }
 
 /// The points the character has in a record.
@@ -335,6 +490,120 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
         ),
     };
     add(FieldId::BuildMasteries, value, reason);
+
+    // The stance: the form with points, the one with more of them.
+    let mut forms: Vec<(&str, u32)> = tables
+        .masteries
+        .iter()
+        .flat_map(|mastery| &mastery.skills)
+        .filter(|node| !node.gives.is_empty())
+        .map(|node| (node.name.as_str(), points(evidence, &node.record)))
+        .filter(|(_, points)| *points > 0)
+        .collect();
+    forms.sort_by_key(|(_, points)| std::cmp::Reverse(*points));
+    match forms.as_slice() {
+        [] => add(
+            FieldId::BuildStance,
+            String::new(),
+            "the character has no point in a form".to_string(),
+        ),
+        [(name, points), rest @ ..] => add(
+            FieldId::BuildStance,
+            (*name).to_string(),
+            match rest.first() {
+                None => format!("the form the character has points in: {name} with {points} points"),
+                Some((other, less)) => format!(
+                    "the form with the most points: {name} with {points} points, before {other} with {less}"
+                ),
+            },
+        ),
+    }
+
+    // The main attack: the attack the stance gives that is held down,
+    // else the attack that is held down with the most points.
+    let pressed = |attack: &SkillNode, level: usize| {
+        let at = |list: &[f32]| list.get(level).or(list.last()).copied().unwrap_or(0.0);
+        let flat: f32 = attack
+            .stats
+            .get(level)
+            .or(attack.stats.last())
+            .map_or(0.0, |stats| {
+                DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum()
+            });
+        attack.kind == SkillKind::Attack
+            && attack.cooldown < 1.0
+            && (at(&attack.weapon_damage) > 0.0 || flat > 0.0)
+    };
+    let mut attacks: Vec<(&str, u32, Option<&str>)> = Vec::new();
+    for node in tables.masteries.iter().flat_map(|mastery| &mastery.skills) {
+        let spent = points(evidence, &node.record);
+        if spent == 0 {
+            continue;
+        }
+        let level = spent as usize - 1;
+        if pressed(node, level) {
+            attacks.push((node.name.as_str(), spent, None));
+        }
+        for given in node.gives.iter().filter(|given| pressed(given, level)) {
+            attacks.push((given.name.as_str(), spent, Some(node.name.as_str())));
+        }
+    }
+    attacks.sort_by_key(|(_, spent, _)| std::cmp::Reverse(*spent));
+    let of_stance = forms.first().and_then(|(form, _)| {
+        attacks
+            .iter()
+            .find(|(_, _, from)| *from == Some(*form))
+            .map(|(name, _, _)| (*name, *form))
+    });
+    match (of_stance, attacks.first()) {
+        (Some((name, form)), _) => add(
+            FieldId::BuildMainAttack,
+            name.to_string(),
+            format!("the attack the stance gives: {name} of {form}"),
+        ),
+        (None, Some((name, spent, _))) => add(
+            FieldId::BuildMainAttack,
+            (*name).to_string(),
+            format!("the attack that is held down with the most points: {name} with {spent} points"),
+        ),
+        (None, None) => add(
+            FieldId::BuildMainAttack,
+            String::new(),
+            "the character has no point in an attack that is held down".to_string(),
+        ),
+    }
+
+    // What the attack of the stance deals by itself: the attack the form
+    // gives that is held down, at the level of the form.
+    let mut stance_deals: Vec<(DamageType, f32, String)> = Vec::new();
+    if let Some((name, spent)) = forms.first()
+        && let Some(form) = tables
+            .masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .find(|node| node.name == *name)
+        && let Some(attack) = form
+            .gives
+            .iter()
+            .find(|given| given.cooldown < 1.0 && given.weapon_damage.iter().any(|share| *share > 0.0))
+        && let Some(stats) = attack.stats.get(*spent as usize - 1).or(attack.stats.last())
+    {
+        for kind in DamageType::ALL {
+            let flat = kind.flat(stats);
+            if flat > 0.0 && kind != DamageType::Pets {
+                stance_deals.push((
+                    kind,
+                    flat,
+                    format!(
+                        "{} deals {} {} damage at level {spent}",
+                        attack.name,
+                        whole(flat),
+                        kind.name()
+                    ),
+                ));
+            }
+        }
+    }
 
     // The weapons: what the two sets hold.
     let first = setup(&evidence.hands);
@@ -551,18 +820,24 @@ pub fn readings(tables: &Tables, evidence: &Evidence) -> Vec<Reading> {
             Some(next) => format!("; next is {}", said(&[*next])),
             None => String::new(),
         };
-        match second.is_empty() {
-            false => add(
-                FieldId::BuildSecondDamage,
-                names(&second),
-                format!("the types that come next: {}{after}", said(&second)),
-            ),
-            true => add(
-                FieldId::BuildSecondDamage,
-                String::new(),
-                format!("no other type comes close to the main ones{after}"),
-            ),
+        // What the attack of the stance deals belongs to the build, also
+        // without a bonus gathered for it.
+        let named = |kind: DamageType| main.iter().chain(&second).any(|have| have.kind == kind);
+        let of_stance: Vec<&(DamageType, f32, String)> =
+            stance_deals.iter().filter(|(kind, ..)| !named(*kind)).collect();
+        let mut value = names(&second);
+        let mut reason = match second.is_empty() {
+            false => format!("the types that come next: {}{after}", said(&second)),
+            true => format!("no other type comes close to the main ones{after}"),
+        };
+        for (kind, _, why) in of_stance {
+            if !value.is_empty() {
+                value.push(',');
+            }
+            value.push_str(kind.name());
+            reason.push_str(&format!("; {}: the attack of the stance, {why}", kind.name()));
         }
+        add(FieldId::BuildSecondDamage, value, reason);
     }
 
     // The ways of staying alive: what the character has gathered for each.

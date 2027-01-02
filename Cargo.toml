@@ -1,11 +1,13 @@
 [package]
 name = "grimdawnresistor"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Picks the best equipment for a Grim Dawn character from stashes and inventories"
 repository = "https://github.com/paxel/grimdawnresistor"
 license = "MIT"
 readme = "README.md"
+# `cargo run` starts the command.
+default-run = "gdr"
 
 [lib]
 name = "grimdawnresistor"
@@ -14,6 +16,11 @@ path = "src/lib.rs"
 [[bin]]
 name = "gdr"
 path = "src/main.rs"
+
+# The window without a console, for the Windows Start menu.
+[[bin]]
+name = "gdr-window"
+path = "src/bin/gdr-window.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -26,14 +33,32 @@ eframe = "0.37"
 egui = "0.37"
 # The terminal front end (`gdr --tui`), with crossterm as its backend.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-# The priority of the search threads (Linux).
-libc = "0.2"
 # The solver that finds and proves the best resistances; pure Rust.
 microlp = "0.9.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The priority of the search threads.
+rustix = { version = "1", features = ["process"] }
+
+[build-dependencies]
+# The icon of the Windows programs.
+winresource = "0.1.34"
 
 [dev-dependencies]
 egui_kittest = "0.37"
 
+[lints.rust]
+unsafe_code = "forbid"
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+arithmetic_side_effects = "deny"
+dbg_macro = "deny"
+allow_attributes = "deny"

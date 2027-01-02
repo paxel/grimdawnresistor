@@ -11,6 +11,9 @@ use crate::wizard::{Answers, Content, Focus, Source, Survive};
 
 /// What the second answer to a question counts against the first.
 const SECOND: f32 = crate::damage::SECOND;
+const SECOND_TYPE: f32 = crate::damage::SECOND_TYPE;
+const OTHER_TYPE: f32 = crate::damage::OTHER_TYPE;
+const MAIN_ATTACK: f32 = crate::damage::MAIN_ATTACK;
 /// What every way of staying alive counts that the answers did not name:
 /// a build needs all of them, the answers say which it leans on.
 const OTHER: f32 = 0.5;
@@ -295,18 +298,26 @@ impl Weighting {
             cast_speed: defaults.cast_speed * share(|source| source == Source::Spells),
             ..defaults
         };
-        let goal = |kinds: &[DamageType]| DamageGoal {
+        let goal = |kinds: &[DamageType], second: &[DamageType]| DamageGoal {
             types: kinds.to_vec(),
-            second: Vec::new(),
+            second: second.to_vec(),
+            dealt: Default::default(),
             weights,
         };
         Self {
             answers: answers.clone(),
-            main: goal(&answers.damage),
-            second: (!answers.second_damage.is_empty()).then(|| goal(&answers.second_damage)),
-            pets: goal(&[DamageType::Pets]),
+            main: goal(&answers.damage, &answers.second_damage),
+            second: (!answers.second_damage.is_empty()).then(|| goal(&answers.second_damage, &[])),
+            pets: goal(&[DamageType::Pets], &[]),
             gear: Gear::default(),
         }
+    }
+
+    /// The same weights for a build that deals its damage in these
+    /// shares of the damage types; none: the named types stand in.
+    pub fn measured(mut self, dealt: &crate::damage::Dealt) -> Self {
+        self.main.dealt = dealt.clone();
+        self
     }
 
     /// The same weights for a build that wears this gear.
@@ -315,15 +326,17 @@ impl Weighting {
         self
     }
 
-    /// What the damage types of the answers count: all for the first,
-    /// half for the second.
+    /// What a damage type counts for the build: all for a main one,
+    /// three quarters for a second one, half for any other.
     fn asked(&self, kind: DamageType) -> f32 {
         if self.answers.damage.contains(&kind) {
             1.0
-        } else if self.answers.second_damage.contains(&kind) {
-            SECOND
-        } else {
+        } else if kind == DamageType::Pets {
             0.0
+        } else if self.answers.second_damage.contains(&kind) {
+            SECOND_TYPE
+        } else {
+            OTHER_TYPE
         }
     }
 
@@ -343,7 +356,7 @@ impl Weighting {
         DamageType::ALL
             .iter()
             .filter(|kind| **kind != DamageType::Pets)
-            .map(|kind| self.asked(*kind) * kind.percent(stats))
+            .map(|kind| self.main.percent_factor(*kind) * kind.percent(stats))
             .sum()
     }
 
@@ -404,7 +417,7 @@ impl Weighting {
     /// What a pet of the skill is worth, and how many of them there are
     /// at once at this level.
     fn pet(&self, node: &SkillNode, level: u32) -> (f32, f32) {
-        let at = (level as usize).min(node.pets.len().max(1)) - 1;
+        let at = (level as usize).min(node.pets.len().max(1)).saturating_sub(1);
         let limit = node.pets.get(at).copied().unwrap_or(1.0);
         // One that lasts some seconds is there as often as it is called.
         let kept = match node.lasts > 0.0 && node.cooldown > 0.0 {
@@ -414,7 +427,7 @@ impl Weighting {
         // What a level gives the creature, where the game says it.
         let own = match node
             .creature
-            .get((level as usize).min(node.creature.len().max(1)) - 1)
+            .get((level as usize).min(node.creature.len().max(1)).saturating_sub(1))
         {
             Some(stats) => {
                 let mut own = Stats::default();
@@ -509,9 +522,10 @@ impl Weighting {
     /// What the enemy loses by these values: it helps every hit of the
     /// build, the pets' as well as the character's.
     fn weakened(&self, stats: &Stats) -> f32 {
-        let lost =
-            |kinds: &[DamageType]| -> f32 { kinds.iter().map(|kind| kind.resistance_reduction(stats)).sum() };
-        let lost = lost(&self.answers.damage) + SECOND * lost(&self.answers.second_damage);
+        let lost: f32 = DamageType::ALL
+            .iter()
+            .map(|kind| self.asked(*kind) * kind.resistance_reduction(stats))
+            .sum();
         let enemy = |field: &str| stats.get(&format!("{}{field}", crate::skills::ENEMY_PREFIX));
         let shred = stats.get("offensiveSlowDefensiveAbilityMin") + enemy("offensiveSlowDefensiveAbilityMin")
             - enemy("characterDefensiveAbility").min(0.0);
@@ -559,10 +573,7 @@ impl Weighting {
     /// What the damage of the build gains from these values.
     pub fn damage(&self, stats: &Stats) -> f32 {
         let own = self.main.score(stats)
-            + self
-                .second
-                .as_ref()
-                .map_or(0.0, |goal| SECOND * goal.score(stats))
+            + self.second.as_ref().map_or(0.0, |goal| SECOND * goal.pace(stats))
             + CRIT * stats.get("offensiveCritDamageModifier")
             + self.attributes(stats)
             + self.turned(stats);
@@ -579,7 +590,28 @@ impl Weighting {
 
     /// The job of a skill that is pressed; `None` for one that is simply
     /// there: a passive, an aura, a modifier, a form, a buff kept up.
+    /// Whether what these values deal most of is a damage type the
+    /// answers name, by itself or by what the gear turns it into. True
+    /// for values that deal nothing by themselves.
+    fn named(&self, stats: &Stats) -> bool {
+        let most = DamageType::ALL
+            .iter()
+            .map(|kind| (kind.flat(stats), *kind))
+            .filter(|(flat, _)| *flat > 0.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match most {
+            Some((_, kind)) => self.flat_share(kind) > OTHER_TYPE,
+            None => true,
+        }
+    }
+
     pub fn job(&self, node: &SkillNode) -> Option<Job> {
+        // The attack the player named is the one that is held down, and
+        // no other is.
+        let named = self.answers.main_attack.as_deref();
+        if node.kind == SkillKind::Attack && named.is_some_and(|name| node.name.eq_ignore_ascii_case(name)) {
+            return Some(Job::Main);
+        }
         let node = &*self.fitted(node, None);
         let top = node.max_level.saturating_sub(1) as usize;
         let stats = node.stats.get(top)?;
@@ -602,8 +634,11 @@ impl Weighting {
                     Source::Spells => !swings,
                     Source::Pets => false,
                 };
-                // What reaches around its target is for the area.
-                Some(match wanted && node.cooldown < 1.0 && node.radius <= 0.0 {
+                // What reaches around its target is for the area, and
+                // the attack that is held down deals a type the build
+                // names: a skill of another type is an attack beside it.
+                let held = named.is_none() && wanted && node.cooldown < 1.0 && node.radius <= 0.0;
+                Some(match held && self.named(stats) {
                     true => Job::Main,
                     false => Job::Second,
                 })
@@ -719,7 +754,11 @@ impl Weighting {
 
     /// The same for an attack that waits `wait` seconds between two uses.
     fn attack_every(&self, node: &SkillNode, wait: f32, stats: &Stats, weapon: f32) -> f32 {
-        let flat = self.flat(stats);
+        self.pressed(node, wait, self.flat(stats), weapon)
+    }
+
+    /// The same for flat damage that is counted already.
+    fn pressed(&self, node: &SkillNode, wait: f32, flat: f32, weapon: f32) -> f32 {
         let fit = self.fit(weapon > 0.0);
         let reach = match (self.answers.focus, node.radius > 0.0) {
             (Focus::Area, true) => 1.0 + node.radius.min(8.0) / 8.0,
@@ -782,8 +821,8 @@ impl Weighting {
             return parts;
         }
         // The levels of the gear come on top of the points.
-        let level = level + self.gear.levels(&node.record);
-        let at = (level as usize).min(node.stats.len().max(1)) - 1;
+        let level = level.saturating_add(self.gear.levels(&node.record));
+        let at = (level as usize).min(node.stats.len().max(1)).saturating_sub(1);
         let Some(stats) = node.stats.get(at) else {
             return parts;
         };
@@ -853,8 +892,8 @@ impl Weighting {
                     }
                 }
                 let felt = if node.shared { stats } else { &enemy };
-                let own = self.main.score(felt)
-                    + self.second.as_ref().map_or(0.0, |goal| SECOND * goal.score(felt));
+                let own =
+                    self.main.score(felt) + self.second.as_ref().map_or(0.0, |goal| SECOND * goal.pace(felt));
                 parts.bonus = self.pet_share() * (self.own_share() * own + self.weakened(felt));
                 parts.alive = self.pet_share() * self.alive(felt);
             }
@@ -867,7 +906,9 @@ impl Weighting {
                 if base.is_some_and(|base| base.kind == SkillKind::Attack) =>
             {
                 let full = base.map_or(0.0, |base| {
-                    let top = (base.max_level as usize).min(base.stats.len().max(1)) - 1;
+                    let top = (base.max_level as usize)
+                        .min(base.stats.len().max(1))
+                        .saturating_sub(1);
                     let weapon = base.weapon_damage.get(top).copied().unwrap_or(0.0);
                     base.stats
                         .get(top)
@@ -896,7 +937,9 @@ impl Weighting {
                 // The character has it while the attack is used: it counts
                 // by how the attack fits the build.
                 let used = base.map_or(1.0, |base| {
-                    let top = (base.max_level as usize).min(base.weapon_damage.len().max(1)) - 1;
+                    let top = (base.max_level as usize)
+                        .min(base.weapon_damage.len().max(1))
+                        .saturating_sub(1);
                     self.fit(base.weapon_damage.get(top).copied().unwrap_or(0.0) > 0.0)
                 });
                 parts.bonus = used * self.damage(&rest);
@@ -911,6 +954,15 @@ impl Weighting {
                     parts.pressed = pressed;
                 }
             }
+        }
+        // The attack that is held down counts more than anything else,
+        // whatever damage type it deals, and so does what hangs on it.
+        let held = |attack: &SkillNode| self.job(attack) == Some(Job::Main);
+        if node.kind == SkillKind::Attack && held(node) {
+            let every: f32 = DamageType::ALL.iter().map(|kind| kind.flat(stats)).sum();
+            parts.pressed = MAIN_ATTACK * self.pressed(node, node.cooldown, every, weapon);
+        } else if base.is_some_and(held) {
+            parts.pressed *= MAIN_ATTACK;
         }
         // What a pressed skill gives while it lasts is there for the share
         // of the time it lasts; what it heals at once is not.
@@ -1004,11 +1056,11 @@ impl Weighting {
             );
             if let Some((_, kind)) = own
                 && !asked.contains(&kind)
-                && self.flat_share(kind) <= 0.0
+                && self.flat_share(kind) <= OTHER_TYPE
                 && asked.iter().all(|kind| kind.flat(stats) <= 0.0)
             {
                 odds.push(format!(
-                    "it deals {} damage, the build is about {}",
+                    "it deals {} damage, which counts half: the build is about {}",
                     kind.name(),
                     self.answers.damage_names()
                 ));

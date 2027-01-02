@@ -1,11 +1,18 @@
 //! One run of the tool: read everything, search, and say what to move.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    reason = "choices are indices of the pool they were made from, and lines are cut where a word was found"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::character::Character;
-use crate::damage::DamageGoal;
+use crate::damage::{DamageGoal, DamageType};
 use crate::game::GameData;
 use crate::item::{ATTRIBUTE_NAMES, Points, Rarity, Slot};
 use crate::optimize::{
@@ -62,6 +69,11 @@ pub struct Options {
     pub second_set: Option<Mode>,
     /// The weapon setup of the second set; `None` keeps the one it holds.
     pub second_weapons: Option<WeaponSetup>,
+    /// The form the build fights in; `None`: with its weapons.
+    pub stance: Option<String>,
+    /// The attack the build holds down; `None`: the attack the
+    /// character has the most points in.
+    pub main_attack: Option<String>,
     pub time_limit: Duration,
     /// How many threads search.
     pub threads: usize,
@@ -459,10 +471,26 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     };
     pool.add_recipes(&data, &recipes)?;
 
+    // What the character deals with the skills it has and the set it
+    // wears, measured once: the search does not move it.
+    let damage = DamageGoal {
+        dealt: match options.damage.types.contains(&DamageType::Pets) {
+            true => crate::damage::Dealt::default(),
+            false => crate::infer::dealt(
+                &crate::guide::Tables::read(&data)?,
+                &crate::guide::Standing::of(&hero)?.skills,
+                &data.worn(&hero)?,
+                options.main_attack.as_deref(),
+            ),
+        },
+        ..options.damage.clone()
+    };
     // Without the skills of the character the skills mode has nothing to
     // go by; the damage mode only loses its last goal.
     let skills = match data.skill_goal(&hero)? {
-        Some(skills) => skills,
+        Some(skills) => skills
+            .in_stance(options.stance.as_deref())
+            .holding(damage.dealt.attack.as_deref()),
         None if options.mode == Mode::Skills => {
             return Err(Error::Input(format!(
                 "the savegame of {} does not tell its skills in a layout this tool knows; the skills mode needs them",
@@ -474,7 +502,7 @@ pub fn propose(paths: &GamePaths, options: &Options, stop: Option<&AtomicBool>) 
     let problem = Problem {
         pool: &pool,
         resist: &options.resist,
-        damage: &options.damage,
+        damage: &damage,
         toughness: options.toughness,
         skills: &skills,
         wearer: Wearer {
@@ -620,7 +648,10 @@ fn number(value: f32) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call, which hands over what the search was made of"
+)]
 fn render(
     hero: &Character,
     options: &Options,

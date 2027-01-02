@@ -575,7 +575,13 @@ fn beast() -> Mastery {
 fn a_build_has_one_skill_for_a_job_and_one_form() {
     let beast = beast();
     let masteries = vec![&beast];
-    let answers = Questions::default().answers().unwrap();
+    // The build fights in the form of the wolf.
+    let answers = Questions {
+        stance: "Wolf".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
     let weights = Weighting::of(&answers);
     use grimdawnresistor::rate::Job;
     let jobs: Vec<Option<Job>> = beast.skills.iter().map(|node| weights.job(node)).collect();
@@ -613,7 +619,10 @@ fn a_build_has_one_skill_for_a_job_and_one_form() {
     };
     assert_eq!(
         build.odds(&target, place("Strike")),
-        ["it would be a main attack of the build, and that is Wolf"]
+        [
+            "it would be a main attack of the build, and that is Wolf",
+            "it stands in for the default weapon attack, and the build is in the form of Wolf, which has none"
+        ]
     );
     assert_eq!(
         build.odds(&target, place("Growl")),
@@ -622,8 +631,36 @@ fn a_build_has_one_skill_for_a_job_and_one_form() {
     assert!(
         build
             .odds(&target, place("Raven"))
-            .contains(&"only one form can be on, and that is Wolf".to_string())
+            .contains(&"the stance of the build is Wolf".to_string())
     );
+
+    // Without a stance the build fights with its weapons: no form, and
+    // the better attack is the main one.
+    let open = Questions::default().answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&open), &open);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let at = |name: &str| beast.skills.iter().position(|node| node.name == name).unwrap();
+    assert_eq!(
+        (target.skills[0][at("Wolf")], target.skills[0][at("Raven")]),
+        (0, 0)
+    );
+    assert_eq!(target.skills[0][at("Strike")], 10);
+    assert!(
+        build
+            .odds(&target, place("Wolf"))
+            .contains(&"the stance of the build is none: it fights with its weapons".to_string())
+    );
+    // The stance has its point also when the other form is worth more.
+    let raven = Questions {
+        stance: "Raven".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&raven), &raven);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    assert!(target.skills[0][at("Raven")] >= 1);
+    assert_eq!(target.skills[0][at("Wolf")], 0);
 
     // A skill the player names has the job, whatever else could do it.
     let named = Questions {
@@ -767,4 +804,142 @@ fn the_build_screen_calls_two_one_handed_weapons_dual_wield() {
         .find(|(value, _)| *value == "dual")
         .map(|(_, shown)| *shown);
     assert_eq!(shown, Some("dual wield"));
+}
+
+#[test]
+fn a_build_in_a_form_takes_no_skill_that_fires_with_a_default_weapon_attack() {
+    // The beasts, and a skill that takes the place of a weapon hit now
+    // and then.
+    let mut beast = beast();
+    let mut bite = skill("Bite", SkillKind::Passive, 1, 10, "offensivePhysicalMin", 30.0);
+    bite.weapon_damage = vec![200.0; 10];
+    bite.share_of_hits = vec![0.3; 10];
+    beast.skills.push(bite);
+    // And an attack that stands in for the default weapon attack.
+    let mut slash = skill("Slash", SkillKind::Attack, 1, 10, "offensivePhysicalMin", 30.0);
+    slash.weapon_damage = vec![150.0; 10];
+    beast.skills.push(slash);
+    let masteries = vec![&beast];
+    let named = Questions {
+        keep: "Wolf".to_string(),
+        ..Questions::default()
+    }
+    .answers()
+    .unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&named), &named);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let at = |name: &str| beast.skills.iter().position(|node| node.name == name).unwrap();
+    assert_eq!(target.skills[0][at("Wolf")], 10);
+    assert_eq!(target.skills[0][at("Bite")], 0);
+    assert_eq!(target.skills[0][at("Slash")], 0);
+    assert!(
+        build
+            .odds(
+                &target,
+                Place {
+                    mastery: 0,
+                    skill: Some(at("Slash"))
+                }
+            )
+            .contains(
+                &"it stands in for the default weapon attack, and the build is in the form of Wolf, which has none"
+                    .to_string()
+            )
+    );
+    assert!(
+        build
+            .odds(
+                &target,
+                Place {
+                    mastery: 0,
+                    skill: Some(at("Bite"))
+                }
+            )
+            .contains(
+                &"it fires with a default weapon attack, and the build is in the form of Wolf, which has none"
+                    .to_string()
+            )
+    );
+    // No allocation holds both, whichever the plan starts from.
+    let open = Questions::default().answers().unwrap();
+    let build = Build::new(masteries.clone(), &Weighting::of(&open), &open);
+    let target = build.target(&Allocation::empty(&masteries), 200);
+    let forms = target.skills[0][at("Wolf")] + target.skills[0][at("Raven")];
+    assert!(forms == 0 || target.skills[0][at("Bite")] == 0);
+}
+
+#[test]
+fn an_exclusive_skill_stays_until_the_one_that_replaces_it_has_a_point() {
+    let (weights, answers) = weights();
+    let passive = |name: &str, tier: u32, levels: u32, per_level: f32| {
+        let field = "offensivePhysicalModifier";
+        skill(name, SkillKind::Passive, tier, levels, field, per_level)
+    };
+    let mut old = passive("Old Bond", 1, 10, 2.0);
+    old.exclusive = true;
+    let mut new = passive("New Bond", 9, 10, 40.0);
+    new.exclusive = true;
+    // The points of the old bond would do more in the strong arm at once.
+    let soldier = mastery("Soldier", vec![old, new, passive("Strong Arm", 1, 16, 30.0)]);
+    let masteries = vec![&soldier];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    let mut start = Allocation::empty(&masteries);
+    start.bars[0] = 1;
+    start.skills[0][0] = 10;
+    let mut target = start.clone();
+    target.bars[0] = 50;
+    target.skills[0] = vec![0, 10, 16];
+    let steps = build.steps(&start, &target, 20, 0, &vec![1; 99]);
+    let level = |list: fn(&grimdawnresistor::plan::LevelStep) -> &Vec<grimdawnresistor::plan::Spend>,
+                 name: &str| {
+        steps
+            .iter()
+            .find(|step| list(step).iter().any(|spend| build.name(spend.place) == name))
+            .map(|step| step.level)
+    };
+    let out = level(|step| &step.take_out, "Old Bond");
+    assert!(
+        out.is_some_and(|level| level > 20 && level < MAX_LEVEL),
+        "{out:?}"
+    );
+    assert_eq!(out, level(|step| &step.spend, "New Bond"));
+
+    // With no other such skill at the end, its points move at once.
+    target.skills[0] = vec![0, 0, 16];
+    let steps = build.steps(&start, &target, 20, 0, &vec![1; 99]);
+    assert_eq!(steps[0].level, 20);
+    assert_eq!(build.name(steps[0].take_out[0].place), "Old Bond");
+}
+
+#[test]
+fn an_exclusive_skill_makes_way_when_the_new_one_gets_its_point_in_the_same_step() {
+    let (weights, answers) = weights();
+    let passive = |name: &str, tier: u32, levels: u32, per_level: f32| {
+        let field = "offensivePhysicalModifier";
+        skill(name, SkillKind::Passive, tier, levels, field, per_level)
+    };
+    let mut old = passive("Old Bond", 9, 10, 0.01);
+    old.exclusive = true;
+    let mut new = passive("New Bond", 9, 10, 40.0);
+    new.exclusive = true;
+    let soldier = mastery("Soldier", vec![new]);
+    let rogue = mastery("Rogue", vec![old]);
+    let masteries = vec![&soldier, &rogue];
+    let build = Build::new(masteries.clone(), &weights, &answers);
+    // The bar the old bond needs holds the points the new one waits for.
+    let mut start = Allocation::empty(&masteries);
+    start.bars = vec![20, 50];
+    start.skills[1][0] = 10;
+    let mut target = Allocation::empty(&masteries);
+    target.bars = vec![50, 1];
+    target.skills[0][0] = 10;
+    let steps = build.steps(&start, &target, 60, 0, &vec![1; 99]);
+    assert_eq!(steps[0].level, 60);
+    let names = |list: &[grimdawnresistor::plan::Spend]| -> Vec<String> {
+        list.iter()
+            .map(|spend| build.name(spend.place).to_string())
+            .collect()
+    };
+    assert!(names(&steps[0].take_out).contains(&"Old Bond".to_string()));
+    assert!(names(&steps[0].spend).contains(&"New Bond".to_string()));
 }

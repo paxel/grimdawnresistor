@@ -141,7 +141,7 @@ struct Cli {
     #[arg(long, value_name = "TYPE")]
     main_damage: Option<String>,
 
-    /// Wizard: the second damage types, which count half
+    /// Wizard: the second damage types, which count three quarters
     #[arg(long, value_name = "TYPE")]
     second_damage: Option<String>,
 
@@ -168,6 +168,14 @@ struct Cli {
     /// Wizard: skills the plan keeps and fills, separated by commas
     #[arg(long)]
     keep: Option<String>,
+
+    /// Wizard: the form the character fights in, or none
+    #[arg(long, value_name = "FORM")]
+    stance: Option<String>,
+
+    /// Wizard: the attack the build holds down, or propose
+    #[arg(long, value_name = "ATTACK")]
+    main_attack: Option<String>,
 
     /// Wizard: items or sets the build is made around, separated by commas
     #[arg(long, value_name = "LIST")]
@@ -212,6 +220,8 @@ fn run(cli: &Cli) -> Result<String> {
         (FieldId::BuildFocus, &cli.focus),
         (FieldId::BuildContent, &cli.content),
         (FieldId::BuildKeep, &cli.keep),
+        (FieldId::BuildStance, &cli.stance),
+        (FieldId::BuildMainAttack, &cli.main_attack),
         (FieldId::BuildAround, &cli.build_around),
     ]
     .into_iter()

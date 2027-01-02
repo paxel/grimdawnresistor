@@ -121,9 +121,11 @@ fn converted_damage_counts_as_the_type_it_becomes() {
     let physical = stats(&[("offensivePhysicalMin", 100.0)]);
     let vitality = stats(&[("offensiveLifeMin", 100.0)]);
     let own = stats(&[("offensivePierceMin", 100.0)]);
-    assert_eq!(bare.stats(&physical), 0.0);
+    // A type that is not named counts half.
+    assert_eq!(bare.stats(&physical), bare.stats(&own) / 2.0);
     assert_eq!(worn.stats(&physical), bare.stats(&own));
-    assert_eq!(worn.stats(&vitality), bare.stats(&own) / 2.0);
+    // Half of it became pierce, the other half is still vitality.
+    assert_eq!(worn.stats(&vitality), bare.stats(&own) * 0.75);
     assert_eq!(worn.stats(&own), bare.stats(&own));
     // A bonus in percent to the old type does nothing for what became
     // another type.
@@ -140,8 +142,7 @@ fn converted_damage_counts_as_the_type_it_becomes() {
         ..SkillNode::default()
     };
     swing.record = "records/skills/swing.dbr".to_string();
-    assert_eq!(bare.parts(&swing, 1).pressed, 0.0);
-    assert!(worn.parts(&swing, 1).pressed > 0.0);
+    assert!(worn.parts(&swing, 1).pressed > bare.parts(&swing, 1).pressed);
     assert!(
         bare.odds(&swing)
             .iter()
@@ -420,10 +421,10 @@ fn what_an_item_does_to_one_skill_is_read_and_counts_for_that_skill_alone() {
         cooldown: 6.0,
         ..SkillNode::default()
     };
-    // The skill deals aether: nothing for a build of fire, until the item
+    // The skill deals aether: little for a build of fire, until the item
     // turns it into fire, adds its own and shortens the wait.
     let aether = skill(blast, "offensiveAetherMin");
-    assert_eq!(plain.skill(&aether, 1), 0.0);
+    assert!(plain.skill(&aether, 1) < worn.skill(&aether, 1) / 2.0);
     let fire = SkillNode {
         cooldown: 4.0,
         stats: vec![stats(&[("offensiveFireMin", 150.0)])],
@@ -436,7 +437,10 @@ fn what_an_item_does_to_one_skill_is_read_and_counts_for_that_skill_alone() {
         ..skill("records/skills/playerclass05/blast2.dbr", "offensiveAetherMin")
     };
     assert!(worn.parts_on(&hangs, Some(&aether), 1).total() > 0.0);
-    assert_eq!(worn.parts_on(&hangs, None, 1).total(), 0.0);
+    assert_eq!(
+        worn.parts_on(&hangs, None, 1).total(),
+        plain.parts_on(&hangs, None, 1).total()
+    );
     let other = skill("records/skills/playerclass05/other.dbr", "offensiveAetherMin");
-    assert_eq!(worn.skill(&other, 1), 0.0);
+    assert_eq!(worn.skill(&other, 1), plain.skill(&aether, 1));
 }

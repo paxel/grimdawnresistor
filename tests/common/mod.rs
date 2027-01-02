@@ -1461,3 +1461,26 @@ pub fn machine(name: &str) -> (PathSettings, Environment) {
     };
     (folders, env)
 }
+
+/// Waits until the open page of the session has its content.
+pub fn settle(session: &mut grimdawnresistor::session::Session) {
+    let started = std::time::Instant::now();
+    while session.loading().is_some() {
+        session.poll();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the page does not get its content"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// A session whose character has been read.
+pub fn started(
+    env: grimdawnresistor::paths::Environment,
+    given: grimdawnresistor::paths::PathSettings,
+) -> grimdawnresistor::session::Session {
+    let mut session = grimdawnresistor::session::Session::start(env, given);
+    settle(&mut session);
+    session
+}

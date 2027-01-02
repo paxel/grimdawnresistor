@@ -2,6 +2,12 @@
 //! proposal on the right. It drives the same [`Session`] as the window;
 //! only drawing and keys live here.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "rows and columns of the screen, and entries of the lists drawn on it"
+)]
+
 use std::io::{self, Write};
 use std::time::Duration;
 
@@ -395,7 +401,7 @@ impl Tui {
 
     /// Goes back to the main page, to the entry that was open.
     fn home(&mut self) {
-        self.session.start_screen = true;
+        self.session.leave();
         self.pane = Pane::Proposal;
         self.line = 0;
     }
@@ -651,6 +657,10 @@ impl Tui {
             let first = match &self.session.message {
                 Some(message) => Line::from(message.clone()).fg(Color::Red),
                 None if !self.matches.is_empty() => Line::from(self.matches.join("  ")),
+                None if self.session.loading().is_some() => {
+                    let (what, time) = self.session.loading().unwrap_or_default();
+                    Line::from(format!("{what}, {} s", time.as_secs()))
+                }
                 None => {
                     Line::from("Choose the character and describe its build, then open what you want to do.")
                 }
@@ -665,9 +675,17 @@ impl Tui {
         }
         self.areas.start.clear();
         self.draw_status(frame, status);
-        self.draw_form(frame, form);
-        self.draw_menu(frame, form);
-        self.draw_proposal(frame, proposal);
+        // A page without options of its own is all content.
+        if self.session.entries().is_empty() {
+            self.areas.form = Rect::default();
+            self.areas.form_lines.clear();
+            self.areas.menu = None;
+            self.draw_proposal(frame, body);
+        } else {
+            self.draw_form(frame, form);
+            self.draw_menu(frame, form);
+            self.draw_proposal(frame, proposal);
+        }
         let line = self.keys(keys);
         frame.render_widget(Paragraph::new(line).dim(), keys);
     }
@@ -720,9 +738,10 @@ impl Tui {
         if self.session.items {
             let found = self.session.found().len();
             let session = &self.session;
-            let first = match &session.message {
-                Some(message) => Line::from(message.clone()).fg(Color::Red),
-                None => Line::from(format!("{found} items and sets found.")),
+            let first = match (&session.message, session.loading()) {
+                (Some(message), _) => Line::from(message.clone()).fg(Color::Red),
+                (None, Some((what, time))) => Line::from(format!("{what}, {} s", time.as_secs())),
+                (None, None) => Line::from(format!("{found} items and sets found.")),
             };
             let remembered = &session.form.shop.remembered;
             let second = match remembered.is_empty() {
@@ -742,6 +761,8 @@ impl Tui {
                 Line::from(message.clone()).fg(Color::Red)
             } else if !self.matches.is_empty() {
                 Line::from(self.matches.join("  "))
+            } else if let Some((what, time)) = session.loading() {
+                Line::from(format!("{what}, {} s", time.as_secs()))
             } else if let Some((_, what)) = session.list() {
                 Line::from(what)
             } else if session.plan_changed() {
@@ -764,6 +785,8 @@ impl Tui {
             ))
         } else if !self.matches.is_empty() {
             Line::from(self.matches.join("  "))
+        } else if let Some((what, time)) = session.loading() {
+            Line::from(format!("{what}, {} s", time.as_secs()))
         } else if let Some(time) = session.searching() {
             Line::from(format!("Searching, {} s", time.as_secs()))
         } else if session.saves_changed {
@@ -1006,23 +1029,25 @@ impl Tui {
         }
         let most = (lines.len() as u16).saturating_sub(self.height.min(1));
         self.scroll = self.scroll.min(most);
+        // A page that is all content names the character itself.
+        let who = self.session.character().unwrap_or("no character");
         let block = Block::bordered().title(if self.session.items {
             match self.session.card.is_some() {
-                true => " Item ",
-                false => " Item database ",
+                true => " Item ".to_string(),
+                false => " Item database ".to_string(),
             }
         } else if self.session.duplicates {
-            " Duplicates "
+            " Duplicates ".to_string()
         } else if self.session.quests {
-            " Quests "
+            " Quests ".to_string()
         } else if self.session.locked {
-            " Locked places "
+            " Locked places ".to_string()
         } else if self.session.shrines {
-            " Shrines "
+            format!(" Shrines: {who} ")
         } else if self.session.wizard {
-            " Build plan "
+            format!(" Build plan: {who} ")
         } else {
-            " Proposal "
+            " Proposal ".to_string()
         });
         // The copy buttons sit in the top border, at its right end.
         self.areas.copy = [Rect::default(); 2];
@@ -1164,6 +1189,45 @@ pub fn clipboard_sequence(text: &str) -> String {
     format!("\x1b]52;c;{coded}\x07")
 }
 
+/// The clipboard tools of a desktop, each reading the text from its input.
+pub const CLIPBOARD_TOOLS: [&[&str]; 3] = [
+    &["wl-copy"],
+    &["xclip", "-selection", "clipboard"],
+    &["xsel", "--clipboard", "--input"],
+];
+
+/// Hands `text` to the first of `tools` that starts; false when none
+/// does. Not every terminal takes OSC 52, and a desktop has such a tool.
+pub fn hand_to_tool(text: &str, tools: &[&[&str]]) -> bool {
+    use std::process::{Command, Stdio};
+    for tool in tools {
+        let Some((program, arguments)) = tool.split_first() else {
+            continue;
+        };
+        let started = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = started else {
+            continue;
+        };
+        let written = child
+            .stdin
+            .take()
+            .is_some_and(|mut input| input.write_all(text.as_bytes()).is_ok());
+        // The tool goes on by itself; the front end only takes its end.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        if written {
+            return true;
+        }
+    }
+    false
+}
+
 /// Runs the terminal front end until the user leaves it.
 pub fn run(given: PathSettings) -> io::Result<()> {
     let mut tui = Tui::new(Session::start(Environment::current(), given));
@@ -1190,6 +1254,7 @@ pub fn run(given: PathSettings) -> io::Result<()> {
                 let mut out = io::stdout();
                 out.write_all(clipboard_sequence(&text).as_bytes())?;
                 out.flush()?;
+                hand_to_tool(&text, &CLIPBOARD_TOOLS);
             }
             if event::poll(FRAME)? {
                 match event::read()? {

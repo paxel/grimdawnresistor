@@ -3,6 +3,12 @@
 //! level, the devotion points one by one, the turning points, and the
 //! skill each celestial power is bound to.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index comes from the build and the sky the plan was made for"
+)]
+
 use crate::character::Character;
 use crate::devote::{DevotionStep, Sky, StarRef, Taken};
 use crate::devotion::{Constellation, Trigger};
@@ -38,6 +44,10 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Guide {
     pub lines: Vec<Line>,
+    /// The skill points the plan ends with: record and points.
+    pub ends: Vec<(String, u32)>,
+    /// The attack the plan holds down.
+    pub main_attack: Option<String>,
 }
 
 impl Guide {
@@ -762,12 +772,67 @@ pub fn skill_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<Str
     Ok(names)
 }
 
+/// The names of the forms a build can be in: those of the masteries
+/// [`skill_names`] takes the skills of.
+pub fn form_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<String>> {
+    let skills = skill_names(paths, character)?;
+    let mut names: Vec<String> = Vec::new();
+    for mastery in GameData::open(paths)?.masteries()? {
+        for node in &mastery.skills {
+            if !node.gives.is_empty() && skills.contains(&node.name) && !names.contains(&node.name) {
+                names.push(node.name.clone());
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The names of the attacks a build can hold down: the attacks of the
+/// masteries of `character`, and those their forms give.
+pub fn attack_names(paths: &GamePaths, character: Option<&str>) -> Result<Vec<String>> {
+    let skills = skill_names(paths, character)?;
+    let mut names: Vec<String> = Vec::new();
+    for mastery in GameData::open(paths)?.masteries()? {
+        for node in mastery.skills.iter().filter(|node| skills.contains(&node.name)) {
+            for attack in std::iter::once(node).chain(&node.gives) {
+                if attack.kind == crate::tree::SkillKind::Attack && !names.contains(&attack.name) {
+                    names.push(attack.name.clone());
+                }
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Makes the plan of a build from the answers, for a character that
 /// stands where `standing` says.
+///
+/// The plan is made twice: a bonus in percent counts by the share its
+/// damage type has in what the build deals, and that is known only once
+/// there is a build. The first plan counts the named types alone; the
+/// second counts what the first one ends with.
 pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<Guide> {
+    let first = pass(tables, answers, standing, &crate::damage::Dealt::default())?;
+    let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
+    let dealt = crate::infer::dealt(tables, &first.ends, last, first.main_attack.as_deref());
+    match dealt.shares.is_empty() {
+        true => Ok(first),
+        false => pass(tables, answers, standing, &dealt),
+    }
+}
+
+/// One plan, with what the build is measured to deal; nothing measured:
+/// the named types stand in.
+fn pass(
+    tables: &Tables,
+    answers: &Answers,
+    standing: &Standing,
+    dealt: &crate::damage::Dealt,
+) -> Result<Guide> {
+    let weighting = || Weighting::of(answers).measured(dealt);
     // The gear the build ends with decides the masteries and the stars.
     let last = standing.later.last().map_or(&standing.gear, |(_, gear, _)| gear);
-    let weights = Weighting::of(answers).with(last);
+    let weights = weighting().with(last);
     let mut guide = Guide::default();
 
     // The masteries: the ones the character has, then the ones named,
@@ -828,17 +893,13 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
     // worn now, then every named item from the level it can be worn.
     let mut stretches: Vec<(u32, Build)> = vec![(
         level,
-        Build::new(
-            masteries.clone(),
-            &Weighting::of(answers).with(&standing.gear),
-            answers,
-        ),
+        Build::new(masteries.clone(), &weighting().with(&standing.gear), answers),
     )];
     for (from, gear, _) in &standing.later {
         if *from > level && *from <= MAX_LEVEL {
             stretches.push((
                 *from,
-                Build::new(masteries.clone(), &Weighting::of(answers).with(gear), answers),
+                Build::new(masteries.clone(), &weighting().with(gear), answers),
             ));
         }
     }
@@ -846,6 +907,58 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         Some((_, build)) => build,
         None => return Err(Error::Input("the plan has no level to start at".to_string())),
     };
+    if let Some(name) = &answers.stance {
+        let forms: Vec<&str> = masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .filter(|node| !node.gives.is_empty())
+            .map(|node| node.name.as_str())
+            .collect();
+        if !forms.iter().any(|form| form.eq_ignore_ascii_case(name)) {
+            let of: Vec<&str> = masteries.iter().map(|mastery| mastery.name.as_str()).collect();
+            return Err(Error::Input(match forms.is_empty() {
+                true => format!("stance: {} has no form; choose none", of.join(" + ")),
+                false => format!(
+                    "stance: {} has no form {name}; its forms: {}",
+                    of.join(" + "),
+                    forms.join(", ")
+                ),
+            }));
+        }
+    }
+    if let Some(name) = &answers.main_attack {
+        let attacks: Vec<&crate::tree::SkillNode> = masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .flat_map(|node| std::iter::once(node).chain(&node.gives))
+            .filter(|node| node.kind == crate::tree::SkillKind::Attack)
+            .collect();
+        let of: Vec<&str> = masteries.iter().map(|mastery| mastery.name.as_str()).collect();
+        let Some(attack) = attacks.iter().find(|node| node.name.eq_ignore_ascii_case(name)) else {
+            let names: Vec<&str> = attacks.iter().map(|node| node.name.as_str()).collect();
+            return Err(Error::Input(format!(
+                "main attack: {} has no attack {name}; its attacks: {}",
+                of.join(" + "),
+                names.join(", ")
+            )));
+        };
+        // A form has the attacks it gives in place of the default weapon
+        // attack: nothing that fires with one or stands in for it.
+        let given = masteries
+            .iter()
+            .flat_map(|mastery| &mastery.skills)
+            .any(|node| node.gives.iter().any(|given| given.record == attack.record));
+        let swings = attack.cooldown < 1.0 && attack.weapon_damage.iter().any(|share| *share > 0.0);
+        if let Some(stance) = &answers.stance
+            && !given
+            && (!attack.share_of_hits.is_empty() || swings)
+        {
+            return Err(Error::Input(format!(
+                "main attack: {} is or fires with a default weapon attack, and the form {stance} has none",
+                attack.name
+            )));
+        }
+    }
     for name in &answers.keep {
         let known = |node: &crate::tree::SkillNode| node.name.eq_ignore_ascii_case(name);
         if !masteries.iter().any(|mastery| mastery.skills.iter().any(known)) {
@@ -924,6 +1037,38 @@ pub fn guide(tables: &Tables, answers: &Answers, standing: &Standing) -> Result<
         Some((_, wanted, _)) => wanted.clone(),
         None => start.clone(),
     };
+    // The attack the build holds down: the one that is named, else the
+    // one the plan ends with.
+    let mut held: Option<&str> = None;
+    for (m, mastery) in masteries.iter().enumerate() {
+        for (s, node) in mastery.skills.iter().enumerate() {
+            if target.skills[m][s] > 0 {
+                guide.ends.push((node.record.clone(), target.skills[m][s]));
+                for attack in std::iter::once(node).chain(&node.gives) {
+                    if held.is_none() && weights.job(attack) == Some(crate::rate::Job::Main) {
+                        held = Some(attack.name.as_str());
+                    }
+                }
+            }
+        }
+    }
+    if answers.source != crate::wizard::Source::Pets {
+        guide.main_attack = held.map(str::to_string);
+        guide.push(
+            LineKind::Title,
+            match (&answers.main_attack, held) {
+                (Some(_), Some(name)) => format!("Main attack: {name}"),
+                (None, Some(name)) => format!("Main attack: {name} (proposed)"),
+                (_, None) => "Main attack: none".to_string(),
+            },
+        );
+        if held.is_some() {
+            guide.push(
+                LineKind::Note,
+                "What makes the main attack stronger counts 250 %, a main damage type 200 %, a second one 150 %, any other 100 %.",
+            );
+        }
+    }
 
     guide.push(
         LineKind::Title,

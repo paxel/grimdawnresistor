@@ -3,7 +3,7 @@ mod common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use common::machine;
+use common::{machine, settle, started};
 use grimdawnresistor::form::{Form, WIZARD_FIELDS};
 use grimdawnresistor::item::Slot;
 use grimdawnresistor::paths::PathSettings;
@@ -46,7 +46,7 @@ fn head(session: &Session) -> String {
 #[test]
 fn a_session_lists_the_characters_and_searches_in_the_background() {
     let (folders, env) = machine("session-search");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     assert_eq!(session.message, None);
     assert_eq!(session.characters, vec!["Hero", "Second Hero"]);
     assert_eq!(session.character(), Some("Hero"));
@@ -76,7 +76,7 @@ fn a_session_lists_the_characters_and_searches_in_the_background() {
 #[test]
 fn a_form_that_makes_no_sense_gives_a_message_and_no_search() {
     let (folders, env) = machine("session-invalid");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.form.build.damage = "fire".to_string();
     session.form.mode = "fast".to_string();
     session.search();
@@ -95,7 +95,7 @@ fn a_form_that_makes_no_sense_gives_a_message_and_no_search() {
 #[test]
 fn rows_can_be_ruled_out_and_locked_for_the_next_search() {
     let (folders, env) = machine("session-rows");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.form.resistances = "fire".to_string();
     session.form.build.damage = "fire".to_string();
     session.search();
@@ -138,7 +138,7 @@ fn rows_can_be_ruled_out_and_locked_for_the_next_search() {
 fn each_character_keeps_its_own_form_across_sessions() {
     let (folders, env) = machine("session-remember");
     {
-        let mut session = Session::start(env.clone(), folders.clone());
+        let mut session = started(env.clone(), folders.clone());
         session.form.resistances = "fire".to_string();
         session.form.build.damage = "fire".to_string();
         session.form.replace_components = true;
@@ -151,6 +151,7 @@ fn each_character_keeps_its_own_form_across_sessions() {
         session.rule_out(&name, &key);
         // The other character starts with the defaults and gets its own.
         session.select(1);
+        settle(&mut session);
         assert_eq!(session.character(), Some("Second Hero"));
         assert_eq!(session.form, fresh(&session));
         assert!(session.proposal.is_none());
@@ -165,17 +166,19 @@ fn each_character_keeps_its_own_form_across_sessions() {
     let stored = Settings::load(&file).unwrap();
     assert_eq!(stored.characters.len(), 2);
 
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     assert_eq!(session.character(), Some("Hero"));
     assert_eq!(session.form.resistances, "fire");
     assert!(session.form.replace_components);
     assert_eq!(session.form.ruled_out.len(), 1);
     assert_eq!(session.form.ruled_out[0].name, "Fire Helm");
     session.select(1);
+    settle(&mut session);
     assert_eq!(session.form.mode, "tank");
     assert!(session.form.ruled_out.is_empty());
     // A ruled-out item stays ruled out in the next session.
     session.select(0);
+    settle(&mut session);
     session.search();
     finish(&mut session);
     assert_eq!(head(&session), "swap Warm Helm (instead of Old Helm)");
@@ -185,7 +188,7 @@ fn each_character_keeps_its_own_form_across_sessions() {
 fn a_changed_savegame_is_noted_and_starts_no_search() {
     let (folders, env) = machine("session-saves");
     let save_dir = folders.save_dir.clone().unwrap();
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     // Nothing to compare with before the first search.
     assert!(!session.check_saves());
     session.form.resistances = "fire".to_string();
@@ -228,7 +231,7 @@ fn folders_that_are_wrong_give_a_message_and_right_ones_are_kept() {
         game_dir: Some(PathBuf::from("/nowhere/at/all")),
         save_dir: folders.save_dir.clone(),
     };
-    let mut session = Session::start(env.clone(), wrong);
+    let mut session = started(env.clone(), wrong);
     assert!(session.characters.is_empty());
     assert_eq!(
         session.message.as_deref(),
@@ -245,7 +248,7 @@ fn folders_that_are_wrong_give_a_message_and_right_ones_are_kept() {
     // The next start finds them in the configuration file.
     let stored = PathSettings::load(&env.config_file().unwrap()).unwrap();
     assert_eq!(stored, folders);
-    let session = Session::start(env, PathSettings::default());
+    let session = started(env, PathSettings::default());
     assert_eq!(session.characters.len(), 2);
     assert_eq!(session.game_dir, folders.game_dir.unwrap().display().to_string());
 }
@@ -258,7 +261,7 @@ fn a_settings_file_that_cannot_be_read_is_left_as_it_is() {
     let broken = "[characters.Hero]\nfrom_a_newer_version = 1\n";
     std::fs::write(&file, broken).unwrap();
     {
-        let mut session = Session::start(env.clone(), folders);
+        let mut session = started(env.clone(), folders);
         let message = session.message.clone().expect("a message");
         assert!(message.contains("characters.toml"), "{message}");
         // The session works, with the defaults.
@@ -268,6 +271,7 @@ fn a_settings_file_that_cannot_be_read_is_left_as_it_is() {
         finish(&mut session);
         assert!(session.proposal.is_some());
         session.select(1);
+        settle(&mut session);
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
 }
@@ -300,12 +304,19 @@ fn a_build_that_was_planned_is_not_read_until_the_player_asks_for_it() {
         "[characters.Hero.build]\ndamage = \"fire\"\nsecond_weapons = \"shield\"\nplanned = true\n",
     )
     .unwrap();
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     assert_eq!(session.message, None);
-    assert!(session.form.build.read.is_empty());
+    // Only the stance, which 0.5.0 did not know, is read once.
+    assert_eq!(
+        session.form.build.read.keys().collect::<Vec<_>>(),
+        ["main_attack", "stance"]
+    );
+    assert!(session.form.build.stance_known && session.form.build.main_attack_known);
+    assert!(!session.form.build.described);
     assert_eq!(session.form.build.second_weapons, "shield");
     // "Read from character" overwrites what the savegame shows.
     session.read_build();
+    settle(&mut session);
     assert_eq!(session.message, None);
     assert!(session.form.build.described);
     assert_eq!(session.form.build.second_weapons, "");
@@ -324,6 +335,7 @@ fn a_build_that_was_planned_is_not_read_until_the_player_asks_for_it() {
     assert!(!session.form.build.read.contains_key("second_weapons"));
     // The other character is seen for the first time.
     session.select(1);
+    settle(&mut session);
     assert!(session.form.build.described);
 }
 
@@ -347,7 +359,7 @@ fn touch_saves(save_dir: &std::path::Path, seconds: u64) {
 fn auto_mode_searches_when_the_saves_change_and_beeps_at_a_new_outfit() {
     let (folders, env) = machine("session-auto");
     let save_dir = folders.save_dir.clone().unwrap();
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.form.resistances = "fire".to_string();
     session.form.build.damage = "fire".to_string();
     session.form.auto = true;
@@ -406,7 +418,7 @@ fn auto_mode_searches_when_the_saves_change_and_beeps_at_a_new_outfit() {
 fn the_main_page_lists_the_character_the_build_and_the_folders_and_an_entry_its_own_options() {
     use grimdawnresistor::session::Entry;
     let (folders, env) = machine("session-entries");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     // The main page: the character, the description of its build, the folders.
     assert!(session.start_screen);
     let entries = session.entries();
@@ -423,6 +435,7 @@ fn the_main_page_lists_the_character_the_build_and_the_folders_and_an_entry_its_
     session.open(true);
     assert!(session.entries().is_empty());
     session.open_quests();
+    settle(&mut session);
     assert_eq!(
         session.entries().len(),
         grimdawnresistor::form::QUEST_FIELDS.len()
@@ -446,7 +459,7 @@ fn auto_mode_beeps_at_a_better_item_and_not_at_useless_loot() {
     let (folders, env) = machine("session-loot");
     let save_dir = folders.save_dir.clone().unwrap();
     let helm = |id: &str| item(&format!("records/items/{id}.dbr"));
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.form.resistances = "fire".to_string();
     session.form.build.damage = "fire".to_string();
     session.form.auto = true;
@@ -535,7 +548,7 @@ fn unproven(component: &str, scores: [f32; 6]) -> grimdawnresistor::report::Prop
 #[test]
 fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
     let (folders, env) = machine("session-no-better");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     // The first proposal of auto mode asks for a change: a beep.
     session.show(unproven("Amber", [5.0, 380.0, 100.0, 0.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
@@ -557,6 +570,7 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
     assert!(!session.take_beep());
     // Another character starts anew, also with the same form.
     session.select(1);
+    settle(&mut session);
     session.show(unproven("Flint", [5.0, 380.0, 90.0, 0.0, 0.0, 0.0]), true);
     assert!(session.take_beep());
 }
@@ -564,8 +578,9 @@ fn auto_mode_does_not_beep_at_another_outfit_that_is_no_better() {
 #[test]
 fn the_duplicates_are_listed_at_once_and_ask_for_no_character() {
     let (folders, env) = machine("session-duplicates");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.open_duplicates();
+    settle(&mut session);
     assert!(session.duplicates && !session.start_screen);
     assert!(session.entries().is_empty());
     let text: Vec<String> = session
@@ -577,6 +592,7 @@ fn the_duplicates_are_listed_at_once_and_ask_for_no_character() {
     assert!(text[0].starts_with("Duplicates of blue items: "), "{text:?}");
     // The other entries of the start screen show their own again.
     session.open_shrines();
+    settle(&mut session);
     assert!(session.shrines && !session.duplicates);
     session.open(false);
     assert!(!session.shrines && !session.duplicates);
@@ -585,8 +601,9 @@ fn the_duplicates_are_listed_at_once_and_ask_for_no_character() {
 #[test]
 fn the_shrines_of_the_chosen_character_are_listed_at_once() {
     let (folders, env) = machine("session-shrines");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     session.open_shrines();
+    settle(&mut session);
     assert!(session.shrines && !session.start_screen);
     // Nothing is asked for: the character is chosen on the main page.
     assert!(session.entries().is_empty());
@@ -603,6 +620,7 @@ fn the_shrines_of_the_chosen_character_are_listed_at_once() {
     assert!(text.contains("Normal: 2 of 4 restored"), "{text}");
     // Another character: its own list, without a key.
     session.select(1);
+    settle(&mut session);
     let text = lines(&session).join("\n");
     assert!(text.contains("Normal: 0 of 4 restored"), "{text}");
     // The list is not the wizard's plan: that one is still empty.
@@ -613,7 +631,7 @@ fn the_shrines_of_the_chosen_character_are_listed_at_once() {
 #[test]
 fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     let (folders, env) = machine("session-wizard");
-    let mut session = Session::start(env, folders);
+    let mut session = started(env, folders);
     // A session starts on the start screen and leaves it for a mode.
     assert!(session.start_screen);
     session.open(true);
@@ -630,7 +648,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels.len(), 14);
+    assert_eq!(labels.len(), 16);
     assert_eq!(labels[0], "Masteries");
     session.open(true);
     assert!(session.guide.is_none());
@@ -645,12 +663,14 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
 
     // A changed answer wants a new plan.
     session.plan();
+    settle(&mut session);
     assert!(!session.plan_changed());
     session.form.build.damage = "fire".to_string();
     assert!(session.plan_changed());
 
     // The chosen character: its level.
     session.plan();
+    settle(&mut session);
     assert_eq!(session.message, None);
     let text = session.guide.as_ref().expect("a plan").text();
     assert!(text.starts_with("Build plan for Hero, level 30\n"), "{text}");
@@ -661,6 +681,7 @@ fn the_wizard_plans_for_the_chosen_character_or_a_new_one() {
     // An answer that is none is said, and the plan stays.
     session.form.build.source = "luck".to_string();
     session.plan();
+    settle(&mut session);
     assert_eq!(
         session.message.as_deref(),
         Some("main damage source: unknown answer luck; known: melee, ranged, spells, pets")
@@ -725,8 +746,9 @@ fn the_tasks_of_a_proposal_are_its_rows_to_move_and_its_lines_to_do() {
 #[test]
 fn the_item_database_takes_the_level_of_the_character_and_remembers_per_character() {
     let (folders, env) = machine("session-items");
-    let mut session = Session::start(env.clone(), folders.clone());
+    let mut session = started(env.clone(), folders.clone());
     session.open_items();
+    settle(&mut session);
     assert!(session.items && !session.wizard && !session.start_screen);
     let names = |session: &mut Session| -> Vec<String> {
         session.found().iter().map(|entry| entry.name.clone()).collect()
@@ -773,9 +795,10 @@ fn the_item_database_takes_the_level_of_the_character_and_remembers_per_characte
     // The other character has remembered nothing; the hero's list is kept
     // for the next start.
     session.select(1);
+    settle(&mut session);
     assert!(session.form.shop.remembered.is_empty());
     assert_eq!(plain(&session), ["Ember Band", "Storm Band"]);
-    let again = Session::start(env, folders);
+    let again = started(env, folders);
     assert_eq!(again.form.shop.remembered, ["Storm Band"]);
     let mut again = again;
     again.toggle_remembered("Storm Band");
@@ -783,8 +806,76 @@ fn the_item_database_takes_the_level_of_the_character_and_remembers_per_characte
 
     // Without a game the database says so, and keeps saying it.
     let (_, env) = machine("session-items-nowhere");
-    let mut lost = Session::start(env, PathSettings::default());
+    let mut lost = started(env, PathSettings::default());
     lost.open_items();
+    settle(&mut lost);
     assert!(lost.found().is_empty());
     assert!(lost.message.is_some(), "no message without a game");
+}
+
+#[test]
+fn a_page_opens_at_once_and_what_it_waits_for_is_dropped_on_leaving() {
+    let (folders, env) = machine("session-waiting");
+    let mut session = started(env, folders);
+    // The page is there before its content, and says what it waits for.
+    session.open_locked();
+    assert!(session.locked && !session.start_screen);
+    assert_eq!(
+        session.loading().map(|(what, _)| what),
+        Some("Reading the locked places")
+    );
+    assert!(session.shown().is_none());
+    // Going back drops the work: a late result changes nothing.
+    session.leave();
+    assert!(session.start_screen && session.loading().is_none());
+    std::thread::sleep(Duration::from_millis(300));
+    session.poll();
+    assert!(session.shown().is_none() && session.message.is_none());
+    // Opened again, it starts anew and gets its content.
+    session.open_locked();
+    settle(&mut session);
+    assert!(session.shown().is_some());
+    // The plan of the wizard and the item database wait the same way.
+    session.open(true);
+    session.plan();
+    assert_eq!(session.loading().map(|(what, _)| what), Some("Making the plan"));
+    settle(&mut session);
+    assert!(session.guide.is_some(), "{:?}", session.message);
+    session.leave();
+    session.open_items();
+    assert_eq!(
+        session.loading().map(|(what, _)| what),
+        Some("Reading the item database")
+    );
+    settle(&mut session);
+    assert!(!session.found().is_empty());
+}
+
+#[test]
+fn the_build_of_a_character_is_read_in_the_background() {
+    let (folders, env) = machine("session-reading");
+    let mut session = grimdawnresistor::session::Session::start(env, folders);
+    // The main page is there at once and says what it waits for.
+    assert_eq!(
+        session.loading().map(|(what, _)| what),
+        Some("Reading the build from the character")
+    );
+    assert!(!session.form.build.described);
+    // A field the player changes meanwhile stays the player's.
+    session.form.build.weapons = "ranged-two-hand".to_string();
+    settle(&mut session);
+    assert_eq!(session.message, None);
+    assert!(session.form.build.described);
+    assert_eq!(session.form.build.weapons, "ranged-two-hand");
+    assert!(!session.form.build.read.contains_key("weapons"));
+    assert!(!session.form.build.read.is_empty());
+    // What is read of one character does not land in the form of another.
+    session.read_build();
+    session.select(1);
+    let other = session.form.build.clone();
+    std::thread::sleep(Duration::from_millis(300));
+    session.poll();
+    settle(&mut session);
+    assert_eq!(session.character(), Some("Second Hero"));
+    assert_eq!(session.form.build.masteries, other.masteries);
 }

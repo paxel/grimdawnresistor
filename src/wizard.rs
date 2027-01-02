@@ -152,6 +152,14 @@ pub struct Questions {
     /// has none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub second_weapons: String,
+    /// The form the character fights in, by name; empty when it fights
+    /// with its weapons.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stance: String,
+    /// The attack the build holds down, by name; empty when the plan
+    /// proposes it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub main_attack: String,
     /// The damage types the build is about, with commas between them:
     /// those the gear search knows, without the pets; `elemental` is
     /// fire, cold and lightning.
@@ -184,6 +192,13 @@ pub struct Questions {
     /// seen for the first time is read.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub described: bool,
+    /// True once the stance was read from the character or looked at:
+    /// answers kept from before there was a stance have it read once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stance_known: bool,
+    /// The same for the main attack.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub main_attack_known: bool,
     /// What was read from the character, by the name of the question.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub read: BTreeMap<String, Read>,
@@ -205,6 +220,8 @@ impl Default for Questions {
             second_source: String::new(),
             weapons: "two-hand".to_string(),
             second_weapons: String::new(),
+            stance: String::new(),
+            main_attack: String::new(),
             damage: "physical".to_string(),
             second_damage: String::new(),
             survive: "armor".to_string(),
@@ -216,6 +233,8 @@ impl Default for Questions {
             around: String::new(),
             planned: false,
             described: false,
+            stance_known: false,
+            main_attack_known: false,
             read: BTreeMap::new(),
         }
     }
@@ -232,6 +251,12 @@ pub struct Answers {
     pub weapons: WeaponSetup,
     /// The weapons of the second set, when the build has one.
     pub second_weapons: Option<WeaponSetup>,
+    /// The form the character fights in, as typed; `None` when it
+    /// fights with its weapons.
+    pub stance: Option<String>,
+    /// The attack the build holds down; `None`: the plan proposes it. A
+    /// build that deals its damage through pets has none.
+    pub main_attack: Option<String>,
     /// The damage types the build is about: each counts full.
     pub damage: Vec<DamageType>,
     /// The damage types that come along: each counts half.
@@ -314,6 +339,7 @@ impl Answers {
         DamageGoal {
             types,
             second,
+            dealt: Default::default(),
             weights: Weights::default(),
         }
     }
@@ -359,7 +385,24 @@ impl Questions {
             &self.second_survive,
             SECOND_SURVIVE,
         )?;
+        let stance = self.stance.trim();
+        if stance.contains(',') {
+            return Err(Error::Input(format!(
+                "stance: one form or none, not several: {stance}"
+            )));
+        }
+        let attack = self.main_attack.trim();
+        if attack.contains(',') {
+            return Err(Error::Input(format!(
+                "main attack: one attack or propose, not several: {attack}"
+            )));
+        }
         Ok(Answers {
+            main_attack: (!attack.is_empty()
+                && !attack.eq_ignore_ascii_case(PROPOSE)
+                && first != Source::Pets)
+                .then(|| attack.to_string()),
+            stance: (!stance.is_empty() && !stance.eq_ignore_ascii_case("none")).then(|| stance.to_string()),
             around: self
                 .around
                 .split(',')

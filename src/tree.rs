@@ -150,7 +150,10 @@ impl SkillNode {
     /// The mastery level the skill asks for.
     pub fn mastery_level(&self) -> u32 {
         let tier = self.tier.clamp(1, TIER_LEVELS.len() as u32);
-        TIER_LEVELS[tier as usize - 1]
+        TIER_LEVELS
+            .get((tier as usize).saturating_sub(1))
+            .copied()
+            .unwrap_or(1)
     }
 }
 
@@ -335,12 +338,15 @@ impl GameData {
                 skills.push(node);
             }
             for (at, named) in hangs {
+                let parent = skills.get(at).and_then(|skill| skill.parent);
                 let also = named
                     .iter()
                     .filter_map(|named| skills.iter().position(|skill| skill.record == *named))
-                    .filter(|other| Some(*other) != skills[at].parent && *other != at)
+                    .filter(|other| Some(*other) != parent && *other != at)
                     .collect();
-                skills[at].also = also;
+                if let Some(skill) = skills.get_mut(at) {
+                    skill.also = also;
+                }
             }
             if let Some(mut mastery) = mastery {
                 mastery.skills = skills;
@@ -392,7 +398,7 @@ impl GameData {
                 {
                     continue;
                 }
-                let at_level = points as usize - 1;
+                let at_level = (points as usize).saturating_sub(1);
                 self.add_skill_stats(&mut stats, &skill, at_level)?;
                 radius = radius.max(skill.number("skillTargetRadius"));
                 if let Some(buff) = skill.text("buffSkillName")
@@ -441,7 +447,7 @@ impl GameData {
                     .text("Class")
                     .is_some_and(|class| class.starts_with("Skill_Passive"))
                 {
-                    stats.add_record(&skill, points as usize - 1);
+                    stats.add_record(&skill, (points as usize).saturating_sub(1));
                 }
             }
             all.push(stats);
@@ -512,7 +518,7 @@ impl GameData {
         let behind = self.behind(record)?;
         let given = match kind {
             SkillKind::PetModifier => &behind[..],
-            _ => &behind[..behind.len().min(1)],
+            _ => behind.get(..1).unwrap_or_default(),
         };
         // Items raise a skill past its points, up to its ultimate level.
         let top = self.top(record, &behind, max_level);

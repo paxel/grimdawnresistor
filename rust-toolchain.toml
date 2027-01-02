@@ -1,0 +1,5 @@
+# The compiler every build uses, here and in CI (rustup reads this file).
+# Raised by hand when a newer compiler is wanted.
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]

@@ -53,6 +53,10 @@ pub struct SkillTarget {
     pub weight: f32,
     /// The bonus levels that count: up to the highest level the skill can reach.
     pub room: f32,
+    /// True for a form: a skill that gives attacks of its own.
+    pub form: bool,
+    /// True for a skill that fires with a default weapon attack.
+    pub pool: bool,
 }
 
 /// What "skills" means for one run.
@@ -71,6 +75,28 @@ pub static NO_SKILLS: SkillGoal = SkillGoal {
 };
 
 impl SkillGoal {
+    /// The goal for a build that holds this attack down: a level to it
+    /// counts 250 % where a level to another skill counts 200 %.
+    pub fn holding(mut self, attack: Option<&str>) -> Self {
+        for skill in &mut self.skills {
+            if attack.is_some_and(|name| skill.name.eq_ignore_ascii_case(name)) {
+                skill.weight *= crate::damage::MAIN_ATTACK;
+            }
+        }
+        self
+    }
+
+    /// The goal for a build in this stance: a form has no default weapon
+    /// attack, so what fires with one counts for nothing in a form, and a
+    /// build that fights with its weapons has nothing of a form.
+    pub fn in_stance(mut self, stance: Option<&str>) -> Self {
+        self.skills.retain(|skill| match stance {
+            Some(_) => !skill.pool,
+            None => !skill.form,
+        });
+        self
+    }
+
     /// A goal with the given skills as `(record, name, points, room)`.
     pub fn of(skills: &[(&str, &str, u32, u32)]) -> Self {
         let mut goal = Self::default();
@@ -83,6 +109,8 @@ impl SkillGoal {
                     mastery: mastery_field(record),
                     weight: *points as f32,
                     room: *room as f32,
+                    form: false,
+                    pool: false,
                 });
             }
         }
@@ -206,12 +234,18 @@ impl GameData {
             goal.names.insert(key.clone(), name.clone());
             let room = highest.saturating_sub(skill.level);
             if room > 0 {
+                let record = self.db.record(&key)?;
+                let class = record.as_ref().and_then(|record| record.text("Class"));
                 goal.skills.push(SkillTarget {
                     name,
                     field: skill_field(&key),
                     mastery: mastery_field(&key),
                     weight: skill.level as f32,
                     room: room as f32,
+                    form: record
+                        .as_ref()
+                        .is_some_and(|record| !record.texts("grantedSkills").is_empty()),
+                    pool: class.is_some_and(|class| class.starts_with("Skill_WPAttack")),
                 });
             }
         }

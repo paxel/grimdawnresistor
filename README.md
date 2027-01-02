@@ -1,16 +1,54 @@
 # grimdawnresistor
 
+[![CI](https://github.com/paxel/grimdawnresistor/actions/workflows/ci.yml/badge.svg?branch=summer)](https://github.com/paxel/grimdawnresistor/actions/workflows/ci.yml)
+[![Security](https://github.com/paxel/grimdawnresistor/actions/workflows/security.yml/badge.svg?branch=summer)](https://github.com/paxel/grimdawnresistor/actions/workflows/security.yml)
+[![CodeQL](https://github.com/paxel/grimdawnresistor/actions/workflows/codeql.yml/badge.svg?branch=summer)](https://github.com/paxel/grimdawnresistor/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/paxel/grimdawnresistor/badge)](https://scorecard.dev/viewer/?uri=github.com/paxel/grimdawnresistor)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=paxel_grimdawnresistor&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=paxel_grimdawnresistor)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpaxel%2Fgrimdawnresistor%2Fsummer%2F.github%2Fbadges%2Fcoverage-rust.json)](coverage-floors.toml)
+[![Fuzz](https://github.com/paxel/grimdawnresistor/actions/workflows/fuzz.yml/badge.svg?branch=summer)](https://github.com/paxel/grimdawnresistor/actions/workflows/fuzz.yml)
+[![Release](https://img.shields.io/github/v/release/paxel/grimdawnresistor)](https://github.com/paxel/grimdawnresistor/releases)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![panic-free](https://img.shields.io/badge/panic--free-linted-success)](Cargo.toml)
+[![unsafe](https://img.shields.io/badge/unsafe-forbidden-success)](Cargo.toml)
+[![platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)](https://github.com/paxel/grimdawnresistor/releases)
+
 `gdr` picks the best equipment for a Grim Dawn character. It reads the savegames and the game
 database, looks at everything the characters and stashes hold, and says what to swap:
 resistances always come first, then damage or the character's skills.
 
 It only reads. Nothing in the game or the savegames is changed.
 
+New here? The [guide with pictures](https://paxel.github.io/grimdawnresistor/) shows how to install
+it and find your first set. This page describes every option.
+
 ## Install
 
-Download `gdr-<version>-x86_64-linux.tar.gz` from the
-[releases](https://github.com/paxel/grimdawnresistor/releases), unpack it and put `gdr` on your
-`PATH`. Or build it yourself:
+On Linux (x86_64) with [Homebrew](https://brew.sh):
+
+```sh
+brew install paxel/tap/gdr
+```
+
+This puts the command `gdr` on your `PATH` and "Grim Dawn Resistor" into your application menu.
+`gdr-install-icon --uninstall` takes the menu entry out again before `brew uninstall`.
+
+On Windows (x86_64) with [Scoop](https://scoop.sh):
+
+```powershell
+scoop install git
+scoop bucket add paxel https://github.com/paxel/scoop-bucket
+scoop install paxel/gdr
+```
+
+This gives you the command `gdr` and "Grim Dawn Resistor" in the Start menu. Scoop needs git to add
+a bucket. The Windows version is built and tested on GitHub's Windows machines, but nobody has
+run it on a player's computer yet.
+If something does not work there, please [say so](https://github.com/paxel/grimdawnresistor/issues).
+
+Without either, download the archive for your system from the
+[releases](https://github.com/paxel/grimdawnresistor/releases), unpack it and start `gdr`. Or
+build it yourself:
 
 ```sh
 cargo install --git https://github.com/paxel/grimdawnresistor
@@ -112,8 +150,13 @@ nothing is saved.
 
 Damage types: `physical`, `pierce`, `fire`, `cold`, `lightning`, `acid`, `vitality`, `aether`,
 `chaos`, `internal-trauma`, `bleeding`, `burn`, `frostburn`, `electrocute`, `poison`,
-`vitality-decay`; `elemental` is short for fire, cold and lightning. A main damage type counts
-full, a second one half, for the skills, the devotion and the gear alike.
+`vitality-decay`; `elemental` is short for fire, cold and lightning.
+
+When gdr compares gear or skills, a main damage type of your build weighs 200 %, a second type
+150 % and every other type 100 %. The others weigh in too, because an enemy that resists your main
+type still takes them. A bonus in percent, such as +50 % fire damage, weighs only as much as fire
+has a share in your damage. The gear search works that share out from the skills your character has
+points in and the gear it wears.
 
 Resistances: `fire`, `cold`, `lightning`, `poison`, `pierce`, `bleeding`, `vitality`, `aether`,
 `chaos` (the default nine), and `physical`, `stun`, `freeze`, `slow`, `entrapment`, `petrify`,
@@ -295,10 +338,11 @@ proposal, and a second click on a chosen line acts like `Enter`. The wheel scrol
 the pointer. In a menu a click ticks a name, and a click beside the menu closes it. In front of
 each row, `[ ]` locks the slot and `[o]` rules out the item; `search`, `stop`, `start screen`,
 `other half` and `quit` on the bottom line can be clicked, and so can `Copy tasks` and `Copy all`
-in the top border of the proposal. The terminal front end copies through the terminal (OSC 52);
-a terminal that does not allow that ignores it.
+in the top border of the proposal. The terminal front end copies through the terminal (OSC 52)
+and, for a terminal that ignores that, through `wl-copy`, `xclip` or `xsel` when one of them is
+installed.
 
-On Linux the window writes a menu entry and its icon into `~/.local/share` on every start, so
+On Linux the window writes a menu entry, "Grim Dawn Resistor", and its icon into `~/.local/share` on every start, so
 it can be started from the application menu wherever `gdr` was unpacked.
 
 ### The build wizard
@@ -323,6 +367,8 @@ wizard plans for a character that exists: create it in the game first.
 | Second damage source  | `--second-source`  | the same, or none                                  |
 | Build weapons         | `--build-weapons`  | `two-hand`, `shield`, `dual`, `offhand`            |
 | Second weapons        | `--second-weapons` | the same for the second weapon set, or none        |
+| Stance                | `--stance`         | the form the character fights in, or `none`        |
+| Main attack           | `--main-attack`    | the attack the build holds down, or `propose`      |
 | Main damage types     | `--main-damage`    | one or more damage types, e.g. `fire,burn`         |
 | Second damage types   | `--second-damage`  | the same, or none                                  |
 | Staying alive         | `--survive`        | `armor`, `life`, `regeneration`, `leech`, `dodge`  |
@@ -355,9 +401,28 @@ A named item counts from the level it can be worn. Up to that level the plan is 
 the character wears; a line "From level 94: wear ..." marks where the plan goes on with the
 item, and what it converts and adds.
 
-Every plan counts all ways of staying alive; the ones named weigh more. "Content" says how much
+Every plan counts all ways of staying alive, healing included; the main one named weighs
+twice and the second one and a half times what any other way does. "Content" says how much
 staying alive counts against damage: `hard` is for Shattered Realm and bosses, where a skill
 that fires when the health is low counts most.
+
+"Stance" says how the build attacks: in a form, such as a werewolf, or with its weapons (`none`).
+With a form as the stance, the plan puts at least one point into it, more when they bring more than
+elsewhere, and none into another form. With `none` it puts no point into any form and takes out
+those already there. In a form the plan also leaves out skills that only work when you hit with
+your weapon's normal attack, because a form has no such attack.
+
+"Main attack" names the attack you hold down. With `propose` the plan picks one that deals one of
+the damage types you gave the build; an attack you name yourself is taken whatever it deals. "Read
+from character" fills in the attack of the form your character fights in, or without a form the
+attack it has the most points in. The top of the plan names the main attack. A build that deals its
+damage through pets has none and ignores the field.
+
+When gdr compares gear or skills, whatever makes the main attack stronger weighs the most, 250 %:
+points in the attack and in the skills that branch off it in the skill tree, items that add levels
+to it, and, if the attack hits with the weapon, flat damage and attack speed. A bonus to one damage
+type weighs that much only for the part of the attack that deals this type, counted after your gear
+has converted damage from one type to another.
 
 A skill named under "Skills to keep" is never taken out and is filled as early as its mastery
 allows, with the skill it hangs on; the rest of the plan is made around it. Name the skills the
@@ -379,7 +444,7 @@ The plan has these parts:
   around. Shrines give these points, so the level is an estimate.
 - **Turning points** are marked like the tasks of a proposal: `respec now: take out A; put in
   B`. A helper skill or a constellation taken for its affinity comes out when its points do
-  more elsewhere.
+  more elsewhere. An exclusive skill stays until the one that replaces it gets its first point.
 - **Celestial powers**: the line that brings a power names the skill to bind it to, and a later
   line says when it moves to a better skill. A power that fires on hits goes to the attack
   that is held down, or to the form that gives it. A power the savegame has bound stays on its

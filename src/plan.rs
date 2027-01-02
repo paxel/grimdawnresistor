@@ -4,6 +4,12 @@
 //! The plan is made for the bare character: bonus levels from items are
 //! not counted, and no skill goes above the most points it takes.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index and count comes from the skill tree and the tables built beside it"
+)]
+
 use crate::damage::DamageType;
 use crate::rate::Job;
 use crate::rate::{Parts, Weighting};
@@ -78,6 +84,16 @@ impl Attribute {
             Self::Spirit => "spirit",
         }
     }
+}
+
+/// True for an attack that stands in for the default weapon attack: it
+/// swings the weapon, has no wait and carries the character nowhere. A
+/// form has its own attacks in the place of that one.
+fn stands_in(node: &crate::tree::SkillNode) -> bool {
+    node.kind == crate::tree::SkillKind::Attack
+        && !node.moves
+        && node.cooldown < 1.0
+        && node.weapon_damage.iter().any(|share| *share > 0.0)
 }
 
 /// The share of the attribute points each attribute gets, in the order of
@@ -224,8 +240,11 @@ pub struct Build<'a> {
     limits: [usize; 6],
     /// The most skills the build presses.
     buttons: usize,
-    /// The most forms the build has; one, or the ones the player named.
-    forms: usize,
+    /// The forms the build may be in: its stance, and the ones the
+    /// player named among the skills to keep.
+    forms: Vec<Place>,
+    /// The form the build fights in; it has a point.
+    stance: Option<Place>,
     /// The attribute of each level's point, the one of level 2 first.
     attributes: Vec<Attribute>,
     /// The skills the player wants kept and filled.
@@ -349,9 +368,27 @@ impl<'a> Build<'a> {
         let buttons = answers.buttons as usize;
         let mut limits = [1, buttons.saturating_sub(4).max(1), 1, 1, 1, 1];
         let mut named = [0usize; 6];
-        let mut forms = 0;
+        let stance = answers.stance.as_ref().and_then(|name| {
+            masteries.iter().enumerate().find_map(|(m, mastery)| {
+                let s = mastery
+                    .skills
+                    .iter()
+                    .position(|node| !node.gives.is_empty() && node.name.eq_ignore_ascii_case(name))?;
+                Some(Place {
+                    mastery: m,
+                    skill: Some(s),
+                })
+            })
+        });
+        let mut forms: Vec<Place> = stance.into_iter().collect();
         for (m, s) in &pressed {
-            forms += usize::from(!masteries[*m].skills[*s].gives.is_empty());
+            let place = Place {
+                mastery: *m,
+                skill: Some(*s),
+            };
+            if !masteries[*m].skills[*s].gives.is_empty() && !forms.contains(&place) {
+                forms.push(place);
+            }
             for job in &jobs[*m][*s] {
                 named[*job as usize] += 1;
             }
@@ -367,7 +404,8 @@ impl<'a> Build<'a> {
             jobs,
             limits,
             buttons: buttons.max(named.iter().sum()),
-            forms: forms.max(1),
+            forms,
+            stance,
             attributes: attributes(attribute_shares(answers)),
             keep,
             weights: weights.clone(),
@@ -407,6 +445,18 @@ impl<'a> Build<'a> {
                 next = self.with(&now, place.mastery, skill, levels);
             }
             if self.allowed(&next) {
+                now = next;
+            }
+        }
+        // The form the build fights in is on: one point in it.
+        if let Some(Place {
+            mastery,
+            skill: Some(skill),
+        }) = self.stance
+            && now.skills[mastery][skill] == 0
+        {
+            let next = self.with(&now, mastery, skill, 1);
+            if next.spent() <= budget && self.allowed(&next) {
                 now = next;
             }
         }
@@ -479,16 +529,12 @@ impl<'a> Build<'a> {
         // The jobs it would fill, and who has them.
         let mut taken: Vec<(Job, &str)> = Vec::new();
         let mut pressed = 0;
-        let mut form = None;
         for (m, other) in self.masteries.iter().enumerate() {
             for (s, held) in other.skills.iter().enumerate() {
                 if (m == place.mastery && s == skill) || target.skills[m][s] == 0 {
                     continue;
                 }
                 pressed += self.jobs[m][s].len();
-                if !held.gives.is_empty() {
-                    form = Some(held.name.as_str());
-                }
                 taken.extend(self.jobs[m][s].iter().map(|job| (*job, held.name.as_str())));
             }
         }
@@ -511,10 +557,27 @@ impl<'a> Build<'a> {
         if !own.is_empty() && odds.is_empty() && pressed + own.len() > self.buttons {
             odds.push(format!("the build presses {} skills and has them", self.buttons));
         }
-        if !node.gives.is_empty()
-            && let Some(form) = form
-        {
-            odds.push(format!("only one form can be on, and that is {form}"));
+        // The build fights in its stance, or with its weapons.
+        let forms: Vec<&str> = self.forms.iter().map(|form| self.name(*form)).collect();
+        if !node.gives.is_empty() && !self.forms.contains(&place) {
+            odds.push(match forms.is_empty() {
+                true => "the stance of the build is none: it fights with its weapons".to_string(),
+                false => format!("the stance of the build is {}", forms.join(", ")),
+            });
+        }
+        // A form attacks with what it gives: nothing fires with a default
+        // weapon attack.
+        if !node.share_of_hits.is_empty() && !forms.is_empty() {
+            odds.push(format!(
+                "it fires with a default weapon attack, and the build is in the form of {}, which has none",
+                forms.join(", ")
+            ));
+        }
+        if stands_in(node) && !forms.is_empty() {
+            odds.push(format!(
+                "it stands in for the default weapon attack, and the build is in the form of {}, which has none",
+                forms.join(", ")
+            ));
         }
         if node.exclusive {
             let other = others(&|held| held.exclusive);
@@ -586,7 +649,8 @@ impl<'a> Build<'a> {
     fn allowed(&self, allocation: &Allocation) -> bool {
         let mut exclusive = 0;
         let mut filled = [0usize; 6];
-        let mut forms = 0;
+        // Skills that fire with a default weapon attack: a form has none.
+        let mut pool = 0;
         for (m, mastery) in self.masteries.iter().enumerate() {
             if allocation.bars[m] > mastery.max_level {
                 return false;
@@ -603,14 +667,22 @@ impl<'a> Build<'a> {
                     return false;
                 }
                 exclusive += usize::from(node.exclusive);
-                forms += usize::from(!node.gives.is_empty());
+                // A form that is neither the stance nor named is not taken.
+                let place = Place {
+                    mastery: m,
+                    skill: Some(s),
+                };
+                if !node.gives.is_empty() && !self.forms.contains(&place) {
+                    return false;
+                }
+                pool += usize::from(!node.share_of_hits.is_empty() || stands_in(node));
                 for job in &self.jobs[m][s] {
                     filled[*job as usize] += 1;
                 }
             }
         }
         exclusive <= 1
-            && forms <= self.forms
+            && (self.forms.is_empty() || pool == 0)
             && filled.iter().sum::<usize>() <= self.buttons
             && filled
                 .iter()
@@ -1007,16 +1079,54 @@ impl<'a> Build<'a> {
             .unwrap_or(0)
     }
 
-    /// Takes out what holds more points than the build ends with, where
-    /// the build is worth more with these points on the way to the target;
-    /// with `force`, wherever the game allows it. Returns what came out and
-    /// where the points went.
+    /// True when the allocation holds an exclusive skill.
+    fn has_exclusive(&self, allocation: &Allocation) -> bool {
+        self.masteries
+            .iter()
+            .zip(&allocation.skills)
+            .any(|(mastery, points)| {
+                mastery
+                    .skills
+                    .iter()
+                    .zip(points)
+                    .any(|(node, points)| node.exclusive && *points > 0)
+            })
+    }
+
+    /// The turning point of a level, see [`Build::turn_over`]. An exclusive
+    /// skill stays until the one the build ends with has a point: a turn
+    /// that leaves the character without one is made again around it.
     fn turn(
         &self,
         now: &mut Allocation,
         target: &Allocation,
         level: u32,
         force: bool,
+        helpers: &mut Helpers,
+    ) -> (Vec<Spend>, Vec<Spend>) {
+        let (before, helped) = (now.clone(), helpers.clone());
+        let turned = self.turn_over(now, target, level, force, false, helpers);
+        let gap = self.has_exclusive(&before) && self.has_exclusive(target) && !self.has_exclusive(now);
+        if force || !gap {
+            return turned;
+        }
+        *now = before;
+        *helpers = helped;
+        self.turn_over(now, target, level, force, true, helpers)
+    }
+
+    /// Takes out what holds more points than the build ends with, where
+    /// the build is worth more with these points on the way to the target;
+    /// with `force`, wherever the game allows it. With `hold` an exclusive
+    /// skill stays unless another one has a point. Returns what came out and
+    /// where the points went.
+    fn turn_over(
+        &self,
+        now: &mut Allocation,
+        target: &Allocation,
+        level: u32,
+        force: bool,
+        hold: bool,
         helpers: &mut Helpers,
     ) -> (Vec<Spend>, Vec<Spend>) {
         let (mut out, mut put) = (Vec::new(), Vec::new());
@@ -1069,7 +1179,12 @@ impl<'a> Build<'a> {
                     continue;
                 }
                 let freed = held(now, place) - keep;
+                // Without this skill the points would break no rule any more.
+                let in_the_way = !self.allowed(now) && self.allowed(&without);
                 let spent = self.spend(&mut without, target, level, freed, None);
+                if hold && !in_the_way && self.has_exclusive(now) && !self.has_exclusive(&without) {
+                    continue;
+                }
                 if force || !self.allowed(now) || self.worth(&without) > self.worth(now) {
                     note(&mut out, place, freed, keep);
                     for spend in spent {
@@ -1098,7 +1213,8 @@ impl<'a> Build<'a> {
     ///
     /// Points that are spent move only at turning points: when the build
     /// is worth more with them on the way to the target, and at level 100
-    /// for what is still in the wrong place.
+    /// for what is still in the wrong place. An exclusive skill stays until
+    /// the one that replaces it has a point.
     pub fn steps(
         &self,
         start: &Allocation,

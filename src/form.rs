@@ -288,7 +288,7 @@ pub const SHOP_FIELDS: [Field; 7] = [
 ];
 
 /// The questions of the build wizard, in the order they are asked.
-pub const WIZARD_FIELDS: [Field; 14] = [
+pub const WIZARD_FIELDS: [Field; 16] = [
     Field {
         id: FieldId::BuildMasteries,
         label: "Masteries",
@@ -320,6 +320,18 @@ pub const WIZARD_FIELDS: [Field; 14] = [
         kind: Kind::Choice(wizard::SECOND_WEAPONS),
     },
     Field {
+        id: FieldId::BuildStance,
+        label: "Stance",
+        hint: "the form the character fights in, such as a werewolf; none: it fights with its weapons",
+        kind: Kind::Pick(List::Forms),
+    },
+    Field {
+        id: FieldId::BuildMainAttack,
+        label: "Main attack",
+        hint: "the attack the build holds down; none picked: the plan proposes it. Passed over for a pet build",
+        kind: Kind::Pick(List::Attacks),
+    },
+    Field {
         id: FieldId::BuildDamage,
         label: "Main damage types",
         hint: "the damage types the build is about; each counts full",
@@ -328,7 +340,7 @@ pub const WIZARD_FIELDS: [Field; 14] = [
     Field {
         id: FieldId::BuildSecondDamage,
         label: "Second damage types",
-        hint: "damage types that come along, if any; each counts half",
+        hint: "damage types that come along, if any; each counts three quarters",
         kind: Kind::Pick(List::BuildDamage),
     },
     Field {
@@ -460,6 +472,8 @@ impl Form {
             // its own mode or else by the mode of the run.
             second_set: answers.second_weapons.map(|_| second_mode),
             second_weapons: answers.second_weapons,
+            stance: answers.stance.clone(),
+            main_attack: answers.main_attack.clone(),
             time_limit: Duration::from_secs(seconds),
             threads,
         })
@@ -499,6 +513,8 @@ pub enum FieldId {
     BuildFocus,
     BuildContent,
     BuildKeep,
+    BuildStance,
+    BuildMainAttack,
     BuildAround,
     ShopQuery,
     ShopKind,
@@ -537,6 +553,12 @@ pub enum List {
     /// The skills of the masteries a plan can take; only the session
     /// knows them.
     Skills,
+    /// The forms of those masteries, of which one is picked; only the
+    /// session knows them.
+    Forms,
+    /// The attacks of those masteries, of which one is picked; only the
+    /// session knows them.
+    Attacks,
     /// The items and sets a build can be made around; only the session
     /// knows them.
     Items,
@@ -559,7 +581,7 @@ impl List {
                 .into_iter()
                 .map(|feature| feature.name())
                 .collect(),
-            Self::Mules | Self::Skills | Self::Items => Vec::new(),
+            Self::Mules | Self::Skills | Self::Forms | Self::Attacks | Self::Items => Vec::new(),
         }
     }
 }
@@ -714,6 +736,8 @@ impl Form {
             FieldId::BuildFocus => &self.build.focus,
             FieldId::BuildContent => &self.build.content,
             FieldId::BuildKeep => &self.build.keep,
+            FieldId::BuildStance => &self.build.stance,
+            FieldId::BuildMainAttack => &self.build.main_attack,
             FieldId::BuildAround => &self.build.around,
             FieldId::ShopQuery => &self.shop.query,
             FieldId::ShopKind => &self.shop.kind,
@@ -760,6 +784,8 @@ impl Form {
             FieldId::BuildFocus => &mut self.build.focus,
             FieldId::BuildContent => &mut self.build.content,
             FieldId::BuildKeep => &mut self.build.keep,
+            FieldId::BuildStance => &mut self.build.stance,
+            FieldId::BuildMainAttack => &mut self.build.main_attack,
             FieldId::BuildAround => &mut self.build.around,
             FieldId::ShopQuery => &mut self.shop.query,
             FieldId::ShopKind => &mut self.shop.kind,
@@ -826,6 +852,11 @@ impl Form {
             Some(at) => {
                 picked.remove(at);
             }
+            // A build has one stance and one main attack: the name takes
+            // the place of the other.
+            None if matches!(id, FieldId::BuildStance | FieldId::BuildMainAttack) => {
+                picked = vec![name.to_string()]
+            }
             None => picked.push(name.to_string()),
         }
         if let Some(text) = self.text_mut(id) {
@@ -867,9 +898,11 @@ impl Form {
                     .position(|(value, _)| value.eq_ignore_ascii_case(&now))
                     .unwrap_or(0);
                 let next = if forward {
-                    (at + 1) % values.len()
+                    Some(at.saturating_add(1))
+                        .filter(|next| *next < values.len())
+                        .unwrap_or(0)
                 } else {
-                    (at + values.len() - 1) % values.len()
+                    at.checked_sub(1).unwrap_or(values.len().saturating_sub(1))
                 };
                 if let (Some(text), Some((value, _))) = (self.text_mut(field.id), values.get(next)) {
                     *text = (*value).to_string();

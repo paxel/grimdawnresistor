@@ -1,6 +1,12 @@
 //! The window: the form on the left, the proposal on the right. It only
 //! draws the [`Session`] and passes on what the user does.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "columns made here, points on the screen and entries of the lists drawn on it"
+)]
+
 use std::time::Duration;
 
 use egui::containers::menu::{MenuButton, MenuConfig};
@@ -78,7 +84,8 @@ pub fn tick(session: &mut Session, ctx: &egui::Context) {
         ));
     }
     // Nothing else wakes the window when a search ends or the saves change.
-    let wait = if session.searching().is_some() { 100 } else { 1000 };
+    let busy = session.searching().is_some() || session.loading().is_some();
+    let wait = if busy { 100 } else { 1000 };
     ctx.request_repaint_after(Duration::from_millis(wait));
 }
 
@@ -107,7 +114,7 @@ pub fn show(session: &mut Session, ui: &mut egui::Ui) {
         && !ctx.text_edit_focused()
         && ctx.input(|input| input.key_pressed(egui::Key::Escape))
     {
-        session.start_screen = true;
+        session.leave();
         return;
     }
     egui::Panel::left("form")
@@ -242,6 +249,9 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
     let searching = session.searching().is_some();
     if session.start_screen {
         ui.strong("Character and build");
+        if let Some((what, time)) = session.loading() {
+            ui.label(format!("{what}, {} s", time.as_secs()));
+        }
         ui.add_space(4.0);
         fields(session, ui, searching);
         return;
@@ -252,7 +262,7 @@ fn form(session: &mut Session, ui: &mut egui::Ui) {
             .on_hover_text("back to the character, its build and the choice of what to do (Esc)")
             .clicked()
         {
-            session.start_screen = true;
+            session.leave();
         }
         ui.strong(if session.items {
             "Item database"
@@ -474,6 +484,11 @@ fn input(session: &mut Session, field: &'static Field, ui: &mut egui::Ui, label:
 fn status(session: &Session, ui: &mut egui::Ui) {
     if let Some(message) = &session.message {
         ui.colored_label(Color32::from_rgb(0xE0, 0x60, 0x50), message);
+    }
+    // What the page waits for, with the seconds counting.
+    if let Some((what, time)) = session.loading() {
+        ui.label(format!("{what}, {} s", time.as_secs()));
+        return;
     }
     if session.items {
         return;

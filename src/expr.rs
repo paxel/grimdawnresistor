@@ -38,14 +38,14 @@ impl Parser<'_> {
 
     fn skip_spaces(&mut self) {
         while self.chars.get(self.pos).is_some_and(|c| c.is_ascii_whitespace()) {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
         }
     }
 
     fn eat(&mut self, wanted: u8) -> bool {
         self.skip_spaces();
         if self.chars.get(self.pos) == Some(&wanted) {
-            self.pos += 1;
+            self.pos = self.pos.saturating_add(1);
             true
         } else {
             false
@@ -117,9 +117,12 @@ impl Parser<'_> {
                 .get(self.pos)
                 .is_some_and(|c| c.is_ascii_digit() || *c == b'.')
             {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
-            return self.equation[start..self.pos]
+            return self
+                .equation
+                .get(start..self.pos)
+                .unwrap_or_default()
                 .parse()
                 .map_err(|_| self.error("bad number"));
         }
@@ -129,11 +132,11 @@ impl Parser<'_> {
                 .get(self.pos)
                 .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
             {
-                self.pos += 1;
+                self.pos = self.pos.saturating_add(1);
             }
             return Ok(self
                 .variables
-                .get(&self.equation[start..self.pos])
+                .get(self.equation.get(start..self.pos).unwrap_or_default())
                 .copied()
                 .unwrap_or(0.0));
         }

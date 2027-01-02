@@ -87,6 +87,10 @@ impl Stream {
         Stream(Self::step(i64::from(seed)))
     }
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a state is below 2^32, far from the end of an i64"
+    )]
     fn step(state: i64) -> i64 {
         const MODULUS: i64 = 2_147_483_647;
         let next = 16_807 * (state % 127_773) - 2_836 * (state / 127_773);
@@ -113,17 +117,17 @@ fn whole(value: f64, stream: &mut Stream, strict: bool) -> Drawn {
     if strict && spread == 0 {
         spread = 1;
     }
-    let width = match 2 * spread + 1 {
+    let width = match spread.saturating_mul(2).saturating_add(1) {
         0 => 1,
         width => width,
     };
-    let step = stream.next() % width;
-    let rolled = (step - spread) as f64 + value;
+    let step = stream.next().checked_rem(width).unwrap_or(0);
+    let rolled = step.saturating_sub(spread) as f64 + value;
     if rolled.abs() < 1.0 {
         // The game keeps the record's value then; the draw is spent.
         return (value, None);
     }
-    let steps = width.abs() - 1;
+    let steps = width.saturating_abs().saturating_sub(1);
     (rolled, (steps > 0).then_some(step as f64 / steps as f64))
 }
 

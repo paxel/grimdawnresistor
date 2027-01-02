@@ -123,8 +123,9 @@ impl GameData {
                 let mut points: Affinity = [0; 5];
                 for n in 1..=5 {
                     let named = record.text(&format!("affinity{kind}Name{n}")).unwrap_or_default();
-                    if let Some(at) = AFFINITIES.iter().position(|a| a.eq_ignore_ascii_case(named)) {
-                        points[at] += record.number(&format!("affinity{kind}{n}")) as u32;
+                    let at = AFFINITIES.iter().position(|a| a.eq_ignore_ascii_case(named));
+                    if let Some(sum) = at.and_then(|at| points.get_mut(at)) {
+                        *sum = sum.saturating_add(record.number(&format!("affinity{kind}{n}")) as u32);
                     }
                 }
                 points
@@ -149,11 +150,10 @@ impl GameData {
                 numbers.push((n, record.number(&format!("devotionLinks{n}")) as usize));
                 stars.push(star);
             }
-            for at in 0..stars.len() {
-                let on = numbers[at].1;
-                stars[at].link = numbers
+            for (at, (star, (_, on))) in stars.iter_mut().zip(&numbers).enumerate() {
+                star.link = numbers
                     .iter()
-                    .position(|(n, _)| *n == on)
+                    .position(|(n, _)| n == on)
                     .filter(|link| *link != at);
             }
             if stars.is_empty() {

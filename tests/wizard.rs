@@ -5,7 +5,7 @@ use grimdawnresistor::wizard::{Focus, Questions, Source, Survive};
 
 #[test]
 fn the_wizard_asks_its_questions_and_the_default_answers_are_a_build() {
-    assert_eq!(WIZARD_FIELDS.len(), 14);
+    assert_eq!(WIZARD_FIELDS.len(), 16);
     let answers = Questions::default().answers().unwrap();
     assert!(answers.masteries.is_empty());
     assert_eq!(answers.source, Source::Melee);
@@ -30,6 +30,8 @@ fn every_choice_of_every_question_is_an_answer() {
                     | FieldId::BuildDamage
                     | FieldId::BuildSecondDamage
                     | FieldId::BuildKeep
+                    | FieldId::BuildStance
+                    | FieldId::BuildMainAttack
                     | FieldId::BuildAround
             ));
             continue;
@@ -130,7 +132,7 @@ fn a_wrong_answer_names_the_question_and_what_is_known() {
 }
 
 #[test]
-fn main_and_second_damage_hold_several_types_and_the_second_count_half() {
+fn main_and_second_damage_hold_several_types_and_the_second_count_less() {
     use grimdawnresistor::form::List;
     use grimdawnresistor::item::Stats;
     let mut form = Form::default();
@@ -156,16 +158,22 @@ fn main_and_second_damage_hold_several_types_and_the_second_count_half() {
         [DamageType::Cold, DamageType::Lightning, DamageType::Chaos]
     );
     assert_eq!(answers.damage_names(), "fire and burn");
-    // The gear search counts the main types full and the second half.
+    // The gear search counts the main types full and the second three
+    // quarters; a bonus in percent to any other type counts for nothing,
+    // flat damage of it half.
     let goal = form.options("Hero").unwrap().damage;
     let only = |field: &str| {
         let mut stats = Stats::default();
         stats.add(field, 10.0);
         goal.score(&stats)
     };
-    assert_eq!(only("offensiveFireModifier"), 10.0);
-    assert_eq!(only("offensiveChaosModifier"), 5.0);
+    // In percent each by its share: 2 parts for each of the two main
+    // types, 1.5 for each of the three second ones; a bonus to all
+    // damage counts 2 + 3 times 0.75.
+    assert!((only("offensiveFireModifier") - 4.25 * 10.0 * 2.0 / 8.5).abs() < 1e-3);
+    assert!((only("offensiveChaosModifier") - 4.25 * 7.5 * 1.5 / 8.5).abs() < 1e-3);
     assert_eq!(only("offensiveAetherModifier"), 0.0);
+    assert_eq!(only("offensiveAetherMin"), only("offensiveFireMin") / 2.0);
 }
 
 #[test]
@@ -208,4 +216,26 @@ fn a_form_with_a_plan_tells_the_gear_search_the_plan_for_the_attributes() {
     assert_eq!(toml::from_str::<Form>(&written).unwrap(), form);
     form.build.planned = false;
     assert!(!toml::to_string(&form).unwrap().contains("planned"));
+}
+
+#[test]
+fn a_build_has_one_stance_or_none() {
+    let stance = |text: &str| {
+        Questions {
+            stance: text.to_string(),
+            ..Questions::default()
+        }
+        .answers()
+    };
+    assert_eq!(stance("").unwrap().stance, None);
+    assert_eq!(stance(" None ").unwrap().stance, None);
+    assert_eq!(stance(" Wolf ").unwrap().stance.as_deref(), Some("Wolf"));
+    assert!(stance("Wolf,Raven").is_err());
+    // A name ticked in the menu takes the place of the one before.
+    let mut form = Form::default();
+    form.toggle(FieldId::BuildStance, "Wolf");
+    form.toggle(FieldId::BuildStance, "Raven");
+    assert_eq!(form.build.stance, "Raven");
+    form.toggle(FieldId::BuildStance, "Raven");
+    assert_eq!(form.build.stance, "");
 }

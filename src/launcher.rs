@@ -93,13 +93,30 @@ pub fn register(data_home: &Path, exec: &Path) -> io::Result<(Outcome, Outcome)>
     Ok((entry, icon))
 }
 
+/// The path that starts this program tomorrow as well. Homebrew keeps every
+/// version in a folder of its own, `<prefix>/Cellar/gdr/<version>`, and the
+/// next upgrade deletes it; the link in `<prefix>/bin` stays.
+pub fn stable_path(exec: &Path) -> PathBuf {
+    let cellar = exec
+        .ancestors()
+        .find(|folder| folder.file_name().is_some_and(|name| name == "Cellar"));
+    let link = cellar
+        .and_then(Path::parent)
+        .zip(exec.file_name())
+        .map(|(prefix, name)| prefix.join("bin").join(name));
+    match link {
+        Some(link) if link.canonicalize().is_ok_and(|end| end == exec) => link,
+        _ => exec.to_path_buf(),
+    }
+}
+
 /// Registers the running program in a background thread. A failure is no
 /// reason to keep the window from opening, so it is dropped.
 pub fn register_in_background() {
     std::thread::spawn(|| {
         let exec = std::env::current_exe().and_then(|path| path.canonicalize());
         if let (Some(data_home), Ok(exec)) = (data_home(), exec) {
-            let _ = register(&data_home, &exec);
+            let _ = register(&data_home, &stable_path(&exec));
         }
     });
 }

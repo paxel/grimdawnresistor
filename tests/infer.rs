@@ -205,6 +205,19 @@ fn the_source_is_where_the_points_are_and_a_form_fights_up_close() {
             "most skill points for dealing damage are in attacks with a melee weapon: 8 (Beast 8)"
         )
     );
+    // The attack the form gives is the one that is held down.
+    assert_eq!(
+        of(&read, FieldId::BuildMainAttack),
+        ("Claws", "the attack the stance gives: Claws of Beast")
+    );
+    // And the form it has points in is its stance.
+    assert_eq!(
+        of(&read, FieldId::BuildStance),
+        (
+            "Beast",
+            "the form the character has points in: Beast with 8 points"
+        )
+    );
 }
 
 #[test]
@@ -218,7 +231,15 @@ fn a_character_that_shows_nothing_keeps_the_answers_it_has() {
         of(&read, FieldId::BuildSecondWeapons),
         ("", "the other weapon set holds nothing")
     );
-    assert_eq!(read.len(), 2);
+    assert_eq!(
+        of(&read, FieldId::BuildStance),
+        ("", "the character has no point in a form")
+    );
+    assert_eq!(
+        of(&read, FieldId::BuildMainAttack),
+        ("", "the character has no point in an attack that is held down")
+    );
+    assert_eq!(read.len(), 4);
 }
 
 #[test]
@@ -283,7 +304,23 @@ fn the_command_line_works_from_the_kept_description_and_saves_nothing() {
     let build = described(Some(&file), &paths, "hero", &[]).unwrap();
     assert_eq!(build.damage, "fire,burn");
     assert_eq!(build.survive, "life");
+    // Answers kept from before there was a stance have only that read.
+    assert_eq!(build.read.keys().collect::<Vec<_>>(), ["main_attack", "stance"]);
+    assert!(build.stance_known && build.main_attack_known);
+    // Answers that have their stance get only the main attack read.
+    std::fs::write(&file, format!("{kept}stance_known = true\nstance = \"Bear\"\n")).unwrap();
+    let build = described(Some(&file), &paths, "hero", &[]).unwrap();
+    assert_eq!(build.read.keys().collect::<Vec<_>>(), ["main_attack"]);
+    assert_eq!(build.stance, "Bear");
+    // Once the stance is known, nothing is read.
+    std::fs::write(
+        &file,
+        format!("{kept}stance_known = true\nmain_attack_known = true\n"),
+    )
+    .unwrap();
+    let build = described(Some(&file), &paths, "hero", &[]).unwrap();
     assert!(build.read.is_empty());
+    std::fs::write(&file, kept).unwrap();
 
     // The answers of the run come on top, for this run alone.
     let given = [
@@ -299,4 +336,108 @@ fn the_command_line_works_from_the_kept_description_and_saves_nothing() {
     // A character that is not there is said to be missing.
     let error = described(Some(&file), &paths, "Nobody", &[]).unwrap_err();
     assert!(error.to_string().contains("Nobody"), "{error}");
+}
+
+#[test]
+fn what_the_attack_of_the_stance_deals_is_a_damage_type_of_the_build() {
+    // The character has gathered a bonus for fire alone; the claws of
+    // its form deal physical damage.
+    let evidence = Evidence {
+        skills: points(&[("beast", 8), ("bolt", 2)]),
+        gear: stats(&[("offensiveFireModifier", 50.0)]),
+        ..Evidence::default()
+    };
+    let read = readings(&tables(), &evidence);
+    assert_eq!(of(&read, FieldId::BuildStance).0, "Beast");
+    assert_eq!(of(&read, FieldId::BuildDamage).0, "fire");
+    let (second, reason) = of(&read, FieldId::BuildSecondDamage);
+    assert_eq!(second, "physical");
+    assert!(
+        reason.ends_with("; physical: the attack of the stance, Claws deals 8 physical damage at level 8"),
+        "{reason}"
+    );
+    // Without the form nothing of it is read.
+    let evidence = Evidence {
+        skills: points(&[("bolt", 2)]),
+        gear: stats(&[("offensiveFireModifier", 50.0)]),
+        ..Evidence::default()
+    };
+    assert_eq!(
+        of(&readings(&tables(), &evidence), FieldId::BuildSecondDamage).0,
+        ""
+    );
+}
+
+#[test]
+fn what_a_build_deals_is_measured_from_its_skills_and_the_weapon() {
+    use grimdawnresistor::damage::DamageType;
+    use grimdawnresistor::gear::Gear;
+    use grimdawnresistor::infer::shares;
+    let tables = tables();
+    // Nothing is dealt without points.
+    assert!(shares(&tables, &[], &Gear::default()).is_empty());
+    // A spell alone deals its own type.
+    let bolt = points(&[("bolt", 3)]);
+    assert_eq!(
+        shares(&tables, &bolt, &Gear::default()),
+        [(DamageType::Fire, 1.0)]
+    );
+    // An attack with the weapon deals what the gear gives it, too.
+    let both = points(&[("swing", 10), ("bolt", 3)]);
+    let bare = shares(&tables, &both, &Gear::default());
+    let armed = Gear {
+        stats: stats(&[("offensivePhysicalMin", 300.0), ("offensiveColdMin", 30.0)]),
+        ..Gear::default()
+    };
+    let worn = shares(&tables, &both, &armed);
+    let part = |shares: &[(DamageType, f32)], kind: DamageType| {
+        shares
+            .iter()
+            .find(|(have, _)| *have == kind)
+            .map_or(0.0, |(_, share)| *share)
+    };
+    assert!((worn.iter().map(|(_, share)| share).sum::<f32>() - 1.0).abs() < 1e-5);
+    assert!(part(&worn, DamageType::Physical) > part(&bare, DamageType::Physical));
+    assert!(part(&worn, DamageType::Cold) > 0.0);
+    assert_eq!(part(&bare, DamageType::Cold), 0.0);
+    // What the gear converts is dealt as the type it becomes.
+    let mut turned = armed.clone();
+    turned.convert(DamageType::Physical, DamageType::Chaos, 100.0);
+    let turned = shares(&tables, &both, &turned);
+    assert_eq!(part(&turned, DamageType::Physical), 0.0);
+    assert!((part(&turned, DamageType::Chaos) - part(&worn, DamageType::Physical)).abs() < 1e-5);
+}
+
+#[test]
+fn the_main_attack_has_its_part_in_what_a_build_deals() {
+    use grimdawnresistor::damage::DamageType;
+    use grimdawnresistor::gear::Gear;
+    use grimdawnresistor::infer::dealt;
+    let tables = tables();
+    let both = points(&[("swing", 10), ("bolt", 3)]);
+    let armed = Gear {
+        stats: stats(&[("offensivePhysicalMin", 300.0)]),
+        ..Gear::default()
+    };
+    // The attack with the most points is held down: the weapon is its.
+    let found = dealt(&tables, &both, &armed, None);
+    assert_eq!(found.attack.as_deref(), Some("Swing"));
+    let held: f32 = found.held.iter().map(|(_, part)| part).sum();
+    assert!(held > 0.5 && held < 1.0, "{held}");
+    assert_eq!(found.hit, held);
+    assert!(found.held.iter().all(|(kind, _)| *kind == DamageType::Physical));
+    // A named attack is the one; a spell does not hit with the weapon.
+    let named = dealt(&tables, &both, &armed, Some("bolt"));
+    assert_eq!(named.attack.as_deref(), Some("Bolt"));
+    assert_eq!(named.hit, 0.0);
+    // The swing still deals what it deals by itself; the bolt's part is
+    // all the fire.
+    assert_eq!(named.shares.len(), 2);
+    let fire = named
+        .shares
+        .iter()
+        .find(|(kind, _)| *kind == DamageType::Fire)
+        .unwrap()
+        .1;
+    assert_eq!(named.held, [(DamageType::Fire, fire)]);
 }

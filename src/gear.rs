@@ -149,7 +149,7 @@ impl GameData {
             gear.changes.extend(self.changes(&item.saved)?);
             if let Some(set) = &item.set {
                 match sets.iter_mut().find(|(name, _)| name == set) {
-                    Some((_, pieces)) => *pieces += 1,
+                    Some((_, pieces)) => *pieces = pieces.saturating_add(1),
                     None => sets.push((set.clone(), 1)),
                 }
             }
@@ -465,17 +465,19 @@ impl GameData {
                 .join(" ")
                 .to_lowercase()
         };
-        let mut at = 0;
-        while at < around.len() {
-            let found = (at + 1..=around.len().min(at + 3)).rev().find_map(|end| {
-                let wanted = plain(&around[at..end].join(" "));
-                catalogue
-                    .iter()
-                    .find(|named| plain(&named.name) == wanted)
-                    .map(|named| (named, end))
-            });
-            let name = &around[at];
-            at = found.map_or(at + 1, |(_, end)| end);
+        let mut at = 0usize;
+        while let Some(name) = around.get(at) {
+            let next = at.saturating_add(1);
+            let found = (next..=around.len().min(at.saturating_add(3)))
+                .rev()
+                .find_map(|end| {
+                    let wanted = plain(&around.get(at..end)?.join(" "));
+                    catalogue
+                        .iter()
+                        .find(|named| plain(&named.name) == wanted)
+                        .map(|named| (named, end))
+                });
+            at = found.map_or(next, |(_, end)| end);
             let Some((named, _)) = found else {
                 let wanted = name.to_lowercase();
                 let close: Vec<&str> = catalogue

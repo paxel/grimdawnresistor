@@ -7,6 +7,12 @@
 //! that are only there for their affinity, and takes them out again when
 //! the constellations it wants give that affinity themselves.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "every index comes from the sky, which is walked as it was read"
+)]
+
 use crate::devotion::{Affinity, Constellation};
 use crate::rate::Weighting;
 

@@ -2,8 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::machine;
-use grimdawnresistor::session::Session;
+use common::{machine, settle, started};
 use grimdawnresistor::tui::{Pane, Tui};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -11,14 +10,16 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 
 fn tui(name: &str) -> Tui {
     let (folders, env) = machine(name);
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The start screen has a test of its own.
     tui.session.open(false);
     tui
 }
 
+/// Presses a key and waits for what the page then reads.
 fn press(tui: &mut Tui, code: KeyCode) {
     tui.key(KeyEvent::new(code, KeyModifiers::NONE));
+    settle(&mut tui.session);
 }
 
 fn type_text(tui: &mut Tui, text: &str) {
@@ -496,7 +497,7 @@ fn rows_with_something_to_do_stand_out() {
 #[test]
 fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     let (folders, env) = machine("tui-wizard");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The main page: the character and its build on the left, what gdr
     // does on the right.
     let text = screen(&mut tui);
@@ -610,6 +611,10 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
         assert!(text.contains(part), "{part} is missing in\n{text}");
     }
     assert!(!text.contains("Masteries"), "{text}");
+    // A page without options of its own is all content: no left pane.
+    let top = text.lines().nth(2).unwrap_or_default();
+    assert!(top.starts_with("┌ Shrines: Hero "), "{top}");
+    assert_eq!(top.matches('┌').count(), 1, "{top}");
     // It has nothing to set: the keys stay with the list.
     press(&mut tui, KeyCode::Tab);
     assert_eq!(tui.pane, Pane::Proposal);
@@ -641,8 +646,7 @@ fn the_main_page_holds_the_character_and_the_build_and_opens_what_gdr_does() {
     assert!(tui.session.wizard);
     let text = screen(&mut tui);
     for label in [
-        " Build wizard: Hero ",
-        " Build plan ",
+        " Build plan: Hero ",
         "Plan to see the skills and the devotion for the build described on the main page.",
         "s plan",
         "Esc start screen",
@@ -731,7 +735,7 @@ fn the_clipboard_sequence_carries_the_text_in_base64() {
 #[test]
 fn the_item_database_is_searched_and_an_item_is_remembered() {
     let (folders, env) = machine("tui-items");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The entries are the right half of the main page.
     press(&mut tui, KeyCode::Tab);
     // The fifth entry of the start screen.
@@ -813,7 +817,7 @@ fn the_item_database_is_searched_and_an_item_is_remembered() {
 #[test]
 fn the_quests_of_the_character_are_listed() {
     let (folders, env) = machine("tui-quests");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The entries are the right half of the main page.
     press(&mut tui, KeyCode::Tab);
     // The sixth entry of the start screen.
@@ -859,7 +863,7 @@ fn the_quests_of_the_character_are_listed() {
 #[test]
 fn the_locked_places_are_listed() {
     let (folders, env) = machine("tui-locked");
-    let mut tui = Tui::new(Session::start(env, folders));
+    let mut tui = Tui::new(started(env, folders));
     // The entries are the right half of the main page.
     press(&mut tui, KeyCode::Tab);
     // The seventh entry of the start screen.
@@ -868,8 +872,12 @@ fn the_locked_places_are_listed() {
     }
     let text = screen(&mut tui);
     assert!(text.contains("> LOCKED PLACES <"), "{text}");
-    press(&mut tui, KeyCode::Enter);
+    // The page opens at once and says what it waits for.
+    tui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(tui.session.locked);
+    let text = screen(&mut tui);
+    assert!(text.contains("Reading the locked places, 0 s"), "{text}");
+    settle(&mut tui.session);
     let text = screen(&mut tui);
     for part in [
         " Locked places ",
@@ -885,4 +893,26 @@ fn the_locked_places_are_listed() {
     // Back on the start screen another entry opens as before.
     press(&mut tui, KeyCode::Esc);
     assert!(tui.session.start_screen);
+}
+
+#[test]
+fn the_text_goes_to_the_first_clipboard_tool_that_starts() {
+    use grimdawnresistor::tui::hand_to_tool;
+    let dir = common::temp_dir("tui-clip");
+    let file = dir.join("clip.txt");
+    let script = format!("cat > '{}'", file.display());
+    // The first tool is not installed; the second takes the text.
+    let tools: [&[&str]; 2] = [&["gdr-no-such-clipboard-tool"], &["sh", "-c", &script]];
+    assert!(hand_to_tool("Level 52: Oak Skin +1", &tools));
+    let mut text = String::new();
+    for _ in 0..100 {
+        text = std::fs::read_to_string(&file).unwrap_or_default();
+        if !text.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(text, "Level 52: Oak Skin +1");
+    // No tool at all: nothing is handed over.
+    assert!(!hand_to_tool("x", &[&["gdr-no-such-clipboard-tool"]]));
 }

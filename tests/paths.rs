@@ -183,20 +183,30 @@ fn lists_databases_and_text_archives_of_base_game_and_expansions() {
         game_dir: dir.clone(),
         save_dir: dir.clone(),
     };
-    assert_eq!(
+    // Windows finds a file under any spelling of its name, so only the
+    // letters count here; that the path leads to a file is checked apart.
+    let same_files = |found: Vec<PathBuf>, expected: &[&str]| {
+        let plain = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        assert!(found.iter().all(|path| path.is_file()), "{found:?}");
+        assert_eq!(
+            found.iter().map(|path| plain(path)).collect::<Vec<_>>(),
+            expected
+                .iter()
+                .map(|name| plain(&dir.join(name)))
+                .collect::<Vec<_>>()
+        );
+    };
+    same_files(
         paths.databases(),
-        vec![
-            dir.join("database/database.arz"),
-            dir.join("gdx1/database/GDX1.arz"),
-            dir.join("gdx3/database/GDX3.arz")
-        ]
+        &[
+            "database/database.arz",
+            "gdx1/database/GDX1.arz",
+            "gdx3/database/GDX3.arz",
+        ],
     );
-    assert_eq!(
+    same_files(
         paths.text_archives(),
-        vec![
-            dir.join("resources/Text_EN.arc"),
-            dir.join("gdx1/resources/Text_EN.arc")
-        ]
+        &["resources/Text_EN.arc", "gdx1/resources/Text_EN.arc"],
     );
 }
 

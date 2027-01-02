@@ -2,6 +2,12 @@
 //! restored. The savegame names a shrine by the id of its object in the
 //! world; the world map of the level archive says which shrine that is.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "the three difficulties, and doors numbered by this module"
+)]
+
 use std::collections::HashMap;
 
 use crate::character::{Character, ObjectId};
@@ -144,35 +150,10 @@ impl Shrine {
 /// Every shrine record named in a list of objects, with the id that stands
 /// in front of the name: sixteen bytes, then the length of the name.
 pub fn find_shrines(groups: &[u8]) -> Vec<(ObjectId, String)> {
-    let needle = RECORD_START.as_bytes();
-    let mut found = Vec::new();
-    let mut from = 20;
-    while from + needle.len() <= groups.len() {
-        let Some(hit) = groups[from..]
-            .windows(needle.len())
-            .position(|w| w.eq_ignore_ascii_case(needle))
-        else {
-            break;
-        };
-        let start = from + hit;
-        from = start + needle.len();
-        let len = u32::from_le_bytes([
-            groups[start - 4],
-            groups[start - 3],
-            groups[start - 2],
-            groups[start - 1],
-        ]) as usize;
-        let Some(name) = groups.get(start..start + len) else {
-            continue;
-        };
-        if len > 200 || !name.ends_with(b".dbr") {
-            continue;
-        }
-        let mut id = [0u8; 16];
-        id.copy_from_slice(&groups[start - 20..start - 4]);
-        found.push((id, String::from_utf8_lossy(name).to_lowercase()));
-    }
-    found
+    crate::bytes::named_objects(groups, RECORD_START.as_bytes())
+        .into_iter()
+        .map(|(id, record, _)| (id, record))
+        .collect()
 }
 
 /// The shrines of the game in the order of the story, with what the
@@ -1048,7 +1029,7 @@ pub fn run(paths: &GamePaths, name: &str) -> Result<String> {
 
 /// The letter behind "devotionshrine" names the part of the story.
 fn letter(record: &str) -> Option<char> {
-    record[RECORD_START.len().min(record.len())..].chars().next()
+    record.get(RECORD_START.len()..)?.chars().next()
 }
 
 fn part(record: &str) -> String {

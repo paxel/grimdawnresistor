@@ -43,17 +43,34 @@ fn the_damage_type_of_the_answers_decides_what_a_bonus_is_worth() {
     let other = stats(&[("offensiveFireModifier", 50.0)]);
     assert!(physical.stats(&bonus) > 0.0);
     assert_eq!(physical.stats(&other), 0.0);
-    // A second damage type counts half.
+    // A bonus in percent counts by the share its type has in what the
+    // build deals. Nothing is measured here, so the named types stand
+    // in: the main one with 2 parts, the second with 1.5, and a second
+    // type counts three quarters.
+    let near = |left: f32, right: f32| assert!((left - right).abs() < 1e-3, "{left} is not {right}");
     let both = weighting(|q| q.second_damage = "fire".to_string());
-    assert_eq!(both.stats(&other), physical.stats(&bonus) / 2.0);
-    // Several main types count full each, several second ones half each.
+    // A bonus to all damage counts once for a main type and three
+    // quarters for a second one: 1.75 here, spread by the shares.
+    near(
+        both.stats(&other),
+        physical.stats(&bonus) * 1.75 * 0.75 * 1.5 / 3.5,
+    );
+    near(both.stats(&bonus), physical.stats(&bonus) * 1.75 * 2.0 / 3.5);
+    // Flat damage counts whatever its type: half for one that is not named.
+    let flat = |field: &str| physical.stats(&stats(&[(field, 10.0)]));
+    assert_eq!(flat("offensiveFireMin"), flat("offensivePhysicalMin") / 2.0);
+    assert_eq!(
+        both.stats(&stats(&[("offensiveFireMin", 10.0)])),
+        flat("offensivePhysicalMin") * 0.75
+    );
+    // Several main types share what one alone would count.
     let many = weighting(|q| {
         q.damage = "physical,fire".to_string();
         q.second_damage = "elemental".to_string();
     });
-    assert_eq!(many.stats(&other), physical.stats(&bonus));
+    near(many.stats(&other), physical.stats(&bonus) * 3.5 * 2.0 / 7.0);
     let cold = stats(&[("offensiveColdModifier", 50.0)]);
-    assert_eq!(many.stats(&cold), physical.stats(&bonus) / 2.0);
+    near(many.stats(&cold), physical.stats(&bonus) * 3.5 * 0.75 * 1.5 / 7.0);
     // A bonus to all damage counts for every build.
     let all = stats(&[("offensiveTotalDamageModifier", 50.0)]);
     assert_eq!(physical.stats(&all), physical.stats(&bonus));
@@ -224,7 +241,7 @@ fn what_is_at_odds_with_the_answers_is_said_in_words() {
         [
             "it is a spell, which is no damage source of this build",
             "it waits 6 s between two uses",
-            "it deals vitality damage, the build is about physical"
+            "it deals vitality damage, which counts half: the build is about physical"
         ]
     );
     // A skill for a weapon the build does not hold.
@@ -254,8 +271,8 @@ fn crit_damage_and_what_the_enemy_loses_count_for_the_damage() {
     let all = stats(&[("offensiveTotalResistanceReductionAbsoluteMin", 10.0)]);
     assert_eq!(pierce.stats(&all), fire.stats(&all));
     let elemental = stats(&[("enemy:defensiveElementalResistance", -10.0)]);
-    assert!(fire.stats(&elemental) > 0.0);
-    assert_eq!(pierce.stats(&elemental), 0.0);
+    assert!(fire.stats(&elemental) > pierce.stats(&elemental));
+    assert!(pierce.stats(&elemental) > 0.0);
     // A resistance point counts more than a percent of damage bonus.
     let bonus = stats(&[("offensivePierceModifier", 10.0)]);
     assert!(pierce.stats(&stats(&[("enemy:defensivePierce", -10.0)])) > pierce.stats(&bonus));
@@ -572,12 +589,109 @@ fn damage_counts_by_how_often_it_is_dealt() {
     waits.cooldown = 4.0;
     let mut long = spam.clone();
     long.cooldown = 8.0;
-    // Used every half second against once in four: eight times the damage.
-    assert!((weights.skill(&spam, 1) - 8.0 * weights.skill(&waits, 1)).abs() < 1e-3);
+    // Used every half second against once in four: eight times the
+    // damage, and a quarter more as the attack that is held down.
+    assert!((weights.skill(&spam, 1) - 1.25 * 8.0 * weights.skill(&waits, 1)).abs() < 1e-3);
     assert!((weights.skill(&waits, 1) - 2.0 * weights.skill(&long, 1)).abs() < 1e-3);
     // What a modifier adds is dealt as often as its attack is used.
     let more = node(SkillKind::Modifier, hit);
     let on_spam = weights.parts_on(&more, Some(&spam), 1).pressed;
     let on_wait = weights.parts_on(&more, Some(&waits), 1).pressed;
-    assert!((on_spam - 8.0 * on_wait).abs() < 1e-3);
+    // And counts a quarter more on the attack that is held down.
+    assert!((on_spam - 1.25 * 8.0 * on_wait).abs() < 1e-3);
+}
+
+#[test]
+fn the_attack_that_is_held_down_deals_a_named_damage_type() {
+    use grimdawnresistor::rate::Job;
+    let physical = weighting(|_| {});
+    let swing = |field: &str| {
+        let mut attack = node(SkillKind::Attack, &[&[(field, 10.0)]]);
+        attack.weapon_damage = vec![120.0];
+        attack
+    };
+    assert_eq!(physical.job(&swing("offensivePhysicalMin")), Some(Job::Main));
+    // An attack of another type is an attack beside it, and worth less.
+    let fire = swing("offensiveFireMin");
+    assert_eq!(physical.job(&fire), Some(Job::Second));
+    assert!(physical.skill(&fire, 1) > 0.0);
+    assert!(physical.skill(&fire, 1) < physical.skill(&swing("offensivePhysicalMin"), 1));
+    // Named as a second type it can be held down.
+    let both = weighting(|q| q.second_damage = "fire".to_string());
+    assert_eq!(both.job(&fire), Some(Job::Main));
+    // A swing that deals nothing but the weapon's damage can, too.
+    let mut bare = node(SkillKind::Attack, &[&[]]);
+    bare.weapon_damage = vec![120.0];
+    assert_eq!(physical.job(&bare), Some(Job::Main));
+}
+
+#[test]
+fn every_way_of_staying_alive_counts_and_the_named_ones_count_more() {
+    // Healing counts for every build; the two named ways count twice
+    // and one and a half times what any other way counts.
+    let heal = stats(&[("characterLifeRegen", 10.0)]);
+    let other = weighting(|_| {}).stats(&heal);
+    let main = weighting(|q| q.survive = "regeneration".to_string()).stats(&heal);
+    let second = weighting(|q| q.second_survive = "regeneration".to_string()).stats(&heal);
+    assert!(other > 0.0);
+    assert!((main - 2.0 * other).abs() < 1e-3, "{main} {other}");
+    assert!((second - 1.5 * other).abs() < 1e-3, "{second} {other}");
+}
+
+#[test]
+fn the_attack_the_player_names_is_the_one_that_is_held_down() {
+    use grimdawnresistor::rate::Job;
+    let swing = |name: &str, field: &str| {
+        let mut attack = node(SkillKind::Attack, &[&[(field, 10.0)]]);
+        attack.name = name.to_string();
+        attack.weapon_damage = vec![120.0];
+        attack
+    };
+    let slash = swing("Slash", "offensivePhysicalMin");
+    let burn = swing("Burn", "offensiveFireMin");
+    // The plan proposes the attack of the named type.
+    let proposed = weighting(|_| {});
+    assert_eq!(proposed.job(&slash), Some(Job::Main));
+    assert_eq!(proposed.job(&burn), Some(Job::Second));
+    // A named attack wins over the damage types, and no other is held down.
+    let named = weighting(|q| q.main_attack = "burn".to_string());
+    assert_eq!(named.job(&burn), Some(Job::Main));
+    assert_eq!(named.job(&slash), Some(Job::Second));
+    // A pet build has no main attack; "propose" is none either.
+    let pets = Questions {
+        source: "pets".to_string(),
+        main_attack: "Burn".to_string(),
+        ..Questions::default()
+    };
+    assert_eq!(pets.answers().unwrap().main_attack, None);
+    let asked = Questions {
+        main_attack: "propose".to_string(),
+        ..Questions::default()
+    };
+    assert_eq!(asked.answers().unwrap().main_attack, None);
+    let two = Questions {
+        main_attack: "Slash,Burn".to_string(),
+        ..Questions::default()
+    };
+    assert!(two.answers().is_err());
+}
+
+#[test]
+fn the_attack_that_is_held_down_counts_more_than_any_other() {
+    let swing = |name: &str, field: &str| {
+        let mut attack = node(SkillKind::Attack, &[&[(field, 10.0)]]);
+        attack.name = name.to_string();
+        attack.weapon_damage = vec![120.0];
+        attack
+    };
+    let slash = swing("Slash", "offensivePhysicalMin");
+    let burn = swing("Burn", "offensiveFireMin");
+    let proposed = weighting(|_| {});
+    let named = weighting(|q| q.main_attack = "burn".to_string());
+    // Held down, the fire attack counts with all it deals, whatever the
+    // build names, and as much as the physical one does when it is held.
+    assert!(named.skill(&burn, 1) > 1.25 * proposed.skill(&burn, 1));
+    assert!((named.skill(&burn, 1) - proposed.skill(&slash, 1)).abs() < 1e-3);
+    // An attack that is not held down counts a fifth less.
+    assert!((named.skill(&slash, 1) - proposed.skill(&slash, 1) / 1.25).abs() < 1e-3);
 }
