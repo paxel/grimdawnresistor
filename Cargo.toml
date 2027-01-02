@@ -26,11 +26,11 @@ path = "src/bin/gdr-window.rs"
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
-toml = "0.9"
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
+toml = "1.2"
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
 # The window (`gdr` alone).
-eframe = "0.37"
-egui = "0.37"
+eframe = "0.38"
+egui = "0.38"
 # The terminal front end (`gdr --tui`), with crossterm as its backend.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 # The solver that finds and proves the best resistances; pure Rust.
@@ -45,7 +45,7 @@ rustix = { version = "1", features = ["process"] }
 winresource = "0.1.34"
 
 [dev-dependencies]
-egui_kittest = "0.37"
+egui_kittest = "0.38"
 
 [lints.rust]
 unsafe_code = "forbid"
